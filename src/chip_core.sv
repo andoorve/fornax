@@ -29,7 +29,7 @@ module chip_core #(
     output logic [NUM_BIDIR_PADS-1:0] bidir_pu,   // Pull-up
     output logic [NUM_BIDIR_PADS-1:0] bidir_pd,   // Pull-down
 
-    inout wire [NUM_ANALOG_PADS-1:0] analog_io  // Analog
+    inout wire [NUM_ANALOG_PADS-1:0] analog  // Analog
 );
 
   // Disable pull-up and enable pull-down on dedicated inputs

@@ -1,0 +1,120 @@
+`default_nettype none
+`timescale 1ns / 1ps
+`include "core_defines.vh"
+
+module decode_tb;
+  reg  [31:0]                 instr;
+  wire [`ALU_CTRL_WIDTH-1:0]  alu_ctrl;
+  wire [31:0]                 imm;
+  wire [ 4:0]                 reg_s1, reg_s2, reg_d;
+  wire [ 2:0]                 funct3;
+  wire                        reg_wen, rs2_imm_sel, rs1_pc_sel;
+  wire                        is_branch, is_jalr, is_jal, is_load, is_store, is_scratchpad;
+
+  decode u_dut (
+      .instr        (instr),
+      .alu_ctrl     (alu_ctrl),
+      .imm          (imm),
+      .reg_s1       (reg_s1),
+      .reg_s2       (reg_s2),
+      .reg_d        (reg_d),
+      .funct3       (funct3),
+      .reg_wen      (reg_wen),
+      .rs2_imm_sel  (rs2_imm_sel),
+      .rs1_pc_sel   (rs1_pc_sel),
+      .is_branch    (is_branch),
+      .is_jalr      (is_jalr),
+      .is_jal       (is_jal),
+      .is_load      (is_load),
+      .is_store     (is_store),
+      .is_scratchpad(is_scratchpad)
+  );
+
+  integer errors = 0;
+
+  task check_dec(
+      input [31:0]                in_inst,
+      input [`ALU_CTRL_WIDTH-1:0] exp_alu,
+      input [31:0]                exp_imm,
+      input                       exp_wen,
+      input                       exp_rs1_pc,
+      input                       exp_rs2_imm,
+      input [5:0]                 exp_flags, // {branch, jal, jalr, load, store, sp}
+      input [8*20:1]              name
+  );
+    reg [5:0] got_flags;
+    begin
+      instr = in_inst;
+      #1;
+      got_flags = {is_branch, is_jal, is_jalr, is_load, is_store, is_scratchpad};
+      if (alu_ctrl !== exp_alu || imm !== exp_imm || reg_wen !== exp_wen ||
+          rs1_pc_sel !== exp_rs1_pc || rs2_imm_sel !== exp_rs2_imm || got_flags !== exp_flags) begin
+        $display("FAIL %0s: alu=%h/%h imm=%h/%h wen=%b/%b flags=%b/%b",
+                 name, alu_ctrl, exp_alu, imm, exp_imm, reg_wen, exp_wen, got_flags, exp_flags);
+        errors = errors + 1;
+      end
+    end
+  endtask
+
+  initial begin
+    $dumpfile("tb/decode_tb.vcd");
+    $dumpvars(0, decode_tb);
+    $display("--- Running decode_tb ---");
+    // R-type: all 10 RV32I operations
+    check_dec({7'h00, 5'd2, 5'd1, `F3_OP_ADD,  5'd3, `OP_OP}, `ALU_CTRL_ADD_ADDI,   32'h0000_0002, 1'b1, 1'b0, 1'b0, 6'b000000, "ADD");
+    check_dec({7'h20, 5'd2, 5'd1, `F3_OP_ADD,  5'd3, `OP_OP}, `ALU_CTRL_SUB,        32'h0000_0402, 1'b1, 1'b0, 1'b0, 6'b000000, "SUB");
+    check_dec({7'h00, 5'd2, 5'd1, `F3_OP_SLL,  5'd3, `OP_OP}, `ALU_CTRL_SLL_SLLI,   32'h0000_0002, 1'b1, 1'b0, 1'b0, 6'b000000, "SLL");
+    check_dec({7'h00, 5'd2, 5'd1, `F3_OP_SLT,  5'd3, `OP_OP}, `ALU_CTRL_SLT_SLTI,   32'h0000_0002, 1'b1, 1'b0, 1'b0, 6'b000000, "SLT");
+    check_dec({7'h00, 5'd2, 5'd1, `F3_OP_SLTU, 5'd3, `OP_OP}, `ALU_CTRL_SLTU_SLTIU, 32'h0000_0002, 1'b1, 1'b0, 1'b0, 6'b000000, "SLTU");
+    check_dec({7'h00, 5'd2, 5'd1, `F3_OP_XOR,  5'd3, `OP_OP}, `ALU_CTRL_XOR_XORI,   32'h0000_0002, 1'b1, 1'b0, 1'b0, 6'b000000, "XOR");
+    check_dec({7'h00, 5'd2, 5'd1, `F3_OP_SR,   5'd3, `OP_OP}, `ALU_CTRL_SRL_SRLI,   32'h0000_0002, 1'b1, 1'b0, 1'b0, 6'b000000, "SRL");
+    check_dec({7'h20, 5'd2, 5'd1, `F3_OP_SR,   5'd3, `OP_OP}, `ALU_CTRL_SRA_SRAI,   32'h0000_0402, 1'b1, 1'b0, 1'b0, 6'b000000, "SRA");
+    check_dec({7'h00, 5'd2, 5'd1, `F3_OP_OR,   5'd3, `OP_OP}, `ALU_CTRL_OR_ORI,     32'h0000_0002, 1'b1, 1'b0, 1'b0, 6'b000000, "OR");
+    check_dec({7'h00, 5'd2, 5'd1, `F3_OP_AND,  5'd3, `OP_OP}, `ALU_CTRL_AND_ANDI,   32'h0000_0002, 1'b1, 1'b0, 1'b0, 6'b000000, "AND");
+
+    // I-type OPIMM: all 9 RV32I immediate operations
+    check_dec({12'hFF0, 5'd4, `F3_IMM_ADD,  5'd5, `OP_OPIMM}, `ALU_CTRL_ADD_ADDI,   32'hFFFF_FFF0, 1'b1, 1'b0, 1'b1, 6'b000000, "ADDI");
+    check_dec({12'h004, 5'd4, `F3_IMM_SLL,  5'd5, `OP_OPIMM}, `ALU_CTRL_SLL_SLLI,   32'h0000_0004, 1'b1, 1'b0, 1'b1, 6'b000000, "SLLI");
+    check_dec({12'hFF0, 5'd4, `F3_IMM_SLT,  5'd5, `OP_OPIMM}, `ALU_CTRL_SLT_SLTI,   32'hFFFF_FFF0, 1'b1, 1'b0, 1'b1, 6'b000000, "SLTI");
+    check_dec({12'hFF0, 5'd4, `F3_IMM_SLTU, 5'd5, `OP_OPIMM}, `ALU_CTRL_SLTU_SLTIU, 32'hFFFF_FFF0, 1'b1, 1'b0, 1'b1, 6'b000000, "SLTIU");
+    check_dec({12'h0FF, 5'd4, `F3_IMM_XOR,  5'd5, `OP_OPIMM}, `ALU_CTRL_XOR_XORI,   32'h0000_00FF, 1'b1, 1'b0, 1'b1, 6'b000000, "XORI");
+    check_dec({12'h004, 5'd4, `F3_IMM_SR,   5'd5, `OP_OPIMM}, `ALU_CTRL_SRL_SRLI,   32'h0000_0004, 1'b1, 1'b0, 1'b1, 6'b000000, "SRLI");
+    check_dec({12'h404, 5'd4, `F3_IMM_SR,   5'd5, `OP_OPIMM}, `ALU_CTRL_SRA_SRAI,   32'h0000_0404, 1'b1, 1'b0, 1'b1, 6'b000000, "SRAI");
+    check_dec({12'h0F0, 5'd4, `F3_IMM_OR,   5'd5, `OP_OPIMM}, `ALU_CTRL_OR_ORI,     32'h0000_00F0, 1'b1, 1'b0, 1'b1, 6'b000000, "ORI");
+    check_dec({12'h0F0, 5'd4, `F3_IMM_AND,  5'd5, `OP_OPIMM}, `ALU_CTRL_AND_ANDI,   32'h0000_00F0, 1'b1, 1'b0, 1'b1, 6'b000000, "ANDI");
+
+    // Load (SDRAM & Scratchpad): LW x6, 20(x1) & LWS x6, -4(x1)
+    check_dec({12'd20,  5'd1, `F3_LOAD_W, 5'd6, `OP_LOAD},   `ALU_CTRL_ADD_ADDI, 32'd20,        1'b1, 1'b0, 1'b1, 6'b000100, "LW");
+    check_dec({12'hFFC, 5'd1, `F3_LOAD_W, 5'd6, `OP_LOAD_S}, `ALU_CTRL_ADD_ADDI, 32'hFFFF_FFFC, 1'b1, 1'b0, 1'b1, 6'b000101, "LWS");
+
+    // Store (SDRAM & Scratchpad): SW x2, -8(x1) & SWS x2, 16(x1)
+    check_dec({7'h7F, 5'd2, 5'd1, `F3_STORE_W, 5'h18, `OP_STORE},   `ALU_CTRL_ADD_ADDI, 32'hFFFF_FFF8, 1'b0, 1'b0, 1'b1, 6'b000010, "SW");
+    check_dec({7'h00, 5'd2, 5'd1, `F3_STORE_W, 5'h10, `OP_STORE_S}, `ALU_CTRL_ADD_ADDI, 32'd16,        1'b0, 1'b0, 1'b1, 6'b000011, "SWS");
+
+    // Branch: all 6 RV32I branch operations + default funct3
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BEQ,  4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BEQ,  32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BEQ");
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BNE,  4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BNE,  32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BNE");
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BLT,  4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BLT,  32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BLT");
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BGE,  4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BGE,  32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BGE");
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BLTU, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BLTU, 32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BLTU");
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BGEU, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BGEU, 32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BGEU");
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, 3'h2,            4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BEQ,  32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BR_DFLT");
+
+    // JAL x1, +16  &  JALR x1, 8(x2)
+    check_dec({1'b0, 10'd8, 1'b0, 8'd0, 5'd1, `OP_JAL}, `ALU_CTRL_ADD_ADDI, 32'd16, 1'b1, 1'b1, 1'b1, 6'b010000, "JAL");
+    check_dec({12'd8, 5'd2, 3'h0, 5'd1, `OP_JALR},      `ALU_CTRL_ADD_ADDI, 32'd8,  1'b1, 1'b0, 1'b1, 6'b001000, "JALR");
+
+    // LUI & AUIPC & default opcode
+    check_dec({20'h12345, 5'd7, `OP_LUI},   `ALU_CTRL_LUI,      32'h1234_5000, 1'b1, 1'b0, 1'b1, 6'b000000, "LUI");
+    check_dec({20'hABCDE, 5'd8, `OP_AUIPC}, `ALU_CTRL_AUIPC,    32'hABCD_E000, 1'b1, 1'b1, 1'b1, 6'b000000, "AUIPC");
+    check_dec({12'd0, 5'd0, 3'd0, 5'd0, `OP_FENCE}, `ALU_CTRL_ADD_ADDI, 32'd0, 1'b1, 1'b0, 1'b0, 6'b000000, "DEFAULT_OP");
+
+    if (errors == 0) $display("decode_tb: ALL PASS");
+    else begin
+      $display("decode_tb: FAILURES = %0d", errors);
+      $fatal(1);
+    end
+    $finish;
+  end
+endmodule
+`default_nettype wire

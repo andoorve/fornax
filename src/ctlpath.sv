@@ -1,0 +1,69 @@
+// SPDX-FileCopyrightText: © 2025 XXX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+`default_nettype none
+`include "core_defines.vh"
+
+module ctlpath (
+    // From fetch
+    input wire inst_vld,
+
+    // From backend (decode + execute)
+    input wire [2:0] funct3,
+    input wire       reg_wen_dec,
+    input wire       is_branch,
+    input wire       is_jal,
+    input wire       is_jalr,
+    input wire       is_load,
+    input wire       is_store,
+    input wire       alu_zero,
+
+    // From LSU
+    input wire lsu_req_ready,
+    input wire lsu_resp_valid,
+    input wire lsu_busy,
+
+    // To fetch
+    output wire stall,
+    output wire branch_taken,
+
+    // To backend (writeback)
+    output wire       reg_wen,
+    output reg  [1:0] wb_sel,
+
+    // To LSU
+    output wire lsu_req_valid
+);
+
+  wire is_mem = is_load | is_store;
+  wire take_branch;
+
+  control_transfer u_ctrl_xfer (
+      .result_equal_zero(alu_zero),
+      .is_branch        (is_branch),
+      .inst_funct3      (funct3),
+      .take_branch      (take_branch)
+  );
+
+  // Hold fetch while a valid load/store is waiting for LSU completion
+  assign stall         = inst_vld & is_mem & ~lsu_resp_valid;
+
+  // Redirect fetch on taken branch, JAL, or JALR
+  assign branch_taken  = inst_vld & (take_branch | is_jal | is_jalr);
+
+  // Issue request to LSU when valid load/store has not yet completed
+  assign lsu_req_valid = inst_vld & is_mem & ~lsu_resp_valid;
+
+  // Commit architectural register write only when instruction retires
+  assign reg_wen       = inst_vld & reg_wen_dec & (is_mem ? lsu_resp_valid : 1'b1);
+
+  // Writeback source mux select
+  always @* begin
+    if (is_load) wb_sel = `WB_SEL_MEM;
+    else if (is_jal | is_jalr) wb_sel = `WB_SEL_PC4;
+    else wb_sel = `WB_SEL_ALU;
+  end
+
+endmodule
+
+`default_nettype wire

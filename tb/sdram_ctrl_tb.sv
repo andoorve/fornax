@@ -1,0 +1,297 @@
+`default_nettype none
+`timescale 1ns / 1ps
+
+module sdram_ctrl_tb;
+
+  // 64 MHz controller clock -> 15.625 ns period (half period = 7.8125 ns)
+  localparam integer CLK_FREQ_MHZ = 64;
+  localparam realtime HALF_CLK_NS = 1000.0 / (2.0 * CLK_FREQ_MHZ);
+
+  reg clk = 1'b0;
+  reg resetn = 1'b0;
+  always #(HALF_CLK_NS) clk = ~clk;
+
+  // Controller host bus
+  reg  [24:0] addr     = 25'd0;
+  reg  [31:0] din      = 32'd0;
+  reg  [ 3:0] wmask    = 4'd0;
+  reg         valid    = 1'b0;
+  wire [31:0] dout;
+  wire        ready;
+  wire        init_done;
+
+  // Runtime config bus
+  reg         cfg_wr    = 1'b0;
+  reg         cfg_rd    = 1'b0;
+  reg  [ 5:0] cfg_addr  = 6'd0;
+  reg  [31:0] cfg_wdata = 32'd0;
+  wire [31:0] cfg_rdata;
+  wire        cfg_done;
+
+  // SDRAM physical pins
+  wire        sdram_clk;
+  wire        sdram_cke;
+  wire [ 1:0] sdram_dqm;
+  wire [12:0] sdram_addr;
+  wire [ 1:0] sdram_ba;
+  wire        sdram_csn;
+  wire        sdram_wen;
+  wire        sdram_rasn;
+  wire        sdram_casn;
+  wire [15:0] sdram_dq_in;
+  wire [15:0] sdram_dq_out;
+  wire        sdram_dq_oe;
+
+  // Bidirectional DQ bus between controller IO pad signals and W9825G6KH
+  wire [15:0] sdram_dq = sdram_dq_oe ? sdram_dq_out : 16'hzzzz;
+  assign sdram_dq_in = sdram_dq;
+
+  // DUT: SDRAM Controller
+  sdram_ctrl #(
+      .SDRAM_CLK_FREQ(CLK_FREQ_MHZ),
+      .TRP_NS        (15),
+      .TRCD_NS       (15),
+      .TCH_NS        (2),
+      .CAS           (3'd2),
+      .TRFC_NS       (66),
+      .TREFI_NS      (7800),
+      .KEEP_OPEN_DFLT(1),
+      .READ_NEGEDGE_DFLT(1),
+      .READ_EXTRA_CYC_DFLT(0)
+  ) u_dut (
+      .clk        (clk),
+      .resetn     (resetn),
+      .addr       (addr),
+      .din        (din),
+      .wmask      (wmask),
+      .valid      (valid),
+      .dout       (dout),
+      .ready      (ready),
+      .init_done  (init_done),
+      .cfg_wr     (cfg_wr),
+      .cfg_rd     (cfg_rd),
+      .cfg_addr   (cfg_addr),
+      .cfg_wdata  (cfg_wdata),
+      .cfg_rdata  (cfg_rdata),
+      .cfg_done   (cfg_done),
+      .sdram_clk  (sdram_clk),
+      .sdram_cke  (sdram_cke),
+      .sdram_dqm  (sdram_dqm),
+      .sdram_addr (sdram_addr),
+      .sdram_ba   (sdram_ba),
+      .sdram_csn  (sdram_csn),
+      .sdram_wen  (sdram_wen),
+      .sdram_rasn (sdram_rasn),
+      .sdram_casn (sdram_casn),
+      .sdram_dq_in(sdram_dq_in),
+      .sdram_dq_out(sdram_dq_out),
+      .sdram_dq_oe(sdram_dq_oe)
+  );
+
+  // Winbond W9825G6KH-5 (4M x 4 Banks x 16-bit = 32MB) Vendor Model
+  W9825G6KH u_sdram (
+      .Dq   (sdram_dq),
+      .Addr (sdram_addr),
+      .Bs   (sdram_ba),
+      .Clk  (sdram_clk),
+      .Cke  (sdram_cke),
+      .Cs_n (sdram_csn),
+      .Ras_n(sdram_rasn),
+      .Cas_n(sdram_casn),
+      .We_n (sdram_wen),
+      .Dqm  (sdram_dqm)
+  );
+
+  integer errors = 0;
+
+  task check(input [31:0] got, input [31:0] exp, input [8*48:1] name);
+    begin
+      if (got !== exp) begin
+        $display("FAIL [%0s] @ %0t: got 0x%08h, exp 0x%08h", name, $time, got, exp);
+        errors = errors + 1;
+      end else begin
+        $display("PASS [%0s] @ %0t: 0x%08h", name, $time, got);
+      end
+    end
+  endtask
+
+  task sdram_write(input [24:0] a, input [31:0] d, input [3:0] wm);
+    begin
+      @(posedge clk);
+      addr  <= a;
+      din   <= d;
+      wmask <= wm;
+      valid <= 1'b1;
+      @(posedge clk);
+      while (!ready) @(posedge clk);
+      valid <= 1'b0;
+      wmask <= 4'b0000;
+    end
+  endtask
+
+  task sdram_read_check(input [24:0] a, input [31:0] exp, input [8*48:1] name);
+    reg [31:0] captured;
+    begin
+      @(posedge clk);
+      addr  <= a;
+      wmask <= 4'b0000;
+      valid <= 1'b1;
+      @(posedge clk);
+      while (!ready) @(posedge clk);
+      captured = dout;
+      valid <= 1'b0;
+      check(captured, exp, name);
+    end
+  endtask
+
+  task cfg_write(input [5:0] a, input [31:0] d);
+    begin
+      @(posedge clk);
+      cfg_addr  <= a;
+      cfg_wdata <= d;
+      cfg_wr    <= 1'b1;
+      @(posedge clk);
+      cfg_wr    <= 1'b0;
+      while (!cfg_done) @(posedge clk);
+    end
+  endtask
+
+  task cfg_read_check(input [5:0] a, input [31:0] exp, input [8*48:1] name);
+    begin
+      @(posedge clk);
+      cfg_addr <= a;
+      cfg_rd   <= 1'b1;
+      @(posedge clk);
+      cfg_rd   <= 1'b0;
+      while (!cfg_done) @(posedge clk);
+      check(cfg_rdata, exp, name);
+    end
+  endtask
+
+  // Address helper matching sdram_ctrl mapping:
+  // bank = addr[22:21], row = {addr[24:23], addr[20:10]}, col_word = addr[9:2]
+  function [24:0] make_addr(input [1:0] bank, input [12:0] row, input [7:0] col_word);
+    begin
+      make_addr = {row[12:11], bank, row[10:0], col_word, 2'b00};
+    end
+  endfunction
+
+  initial begin
+    $dumpfile("tb/sdram_ctrl_tb.vcd");
+    $dumpvars(0, sdram_ctrl_tb);
+
+    resetn = 1'b0;
+    repeat (5) @(posedge clk);
+    resetn = 1'b1;
+
+    $display("--- Waiting for SDRAM 200us power-up & init sequence ---");
+    while (!init_done) @(posedge clk);
+    $display("--- init_done asserted @ %0t ---", $time);
+
+    // 1. Verify all config register default readbacks
+    $display("--- 1. Config register readback ---");
+    cfg_read_check(6'h00, 32'd2,   "cfg tRP == 2");
+    cfg_read_check(6'h01, 32'd2,   "cfg tRCD == 2");
+    cfg_read_check(6'h02, 32'd2,   "cfg tMRD == 2");
+    cfg_read_check(6'h03, 32'd5,   "cfg tRFC == 5");
+    cfg_read_check(6'h04, 32'd2,   "cfg tWR == 2");
+    cfg_read_check(6'h05, 32'd4,   "cfg tDAL == 4");
+    cfg_read_check(6'h06, 32'd500, "cfg tREFI == 500");
+    cfg_read_check(6'h07, 32'd2,   "cfg CAS latency == 2");
+    cfg_read_check(6'h08, 32'd1,   "cfg keep_open == 1");
+    cfg_read_check(6'h09, 32'd1,   "cfg read_negedge == 1");
+    cfg_read_check(6'h0A, 32'd0,   "cfg read_extra_cyc == 0");
+    cfg_read_check(6'h0B, 32'd8,   "cfg ref_credits_max == 8");
+    cfg_read_check(6'h0C, 32'd4,   "cfg ref_force_thresh == 4");
+    cfg_read_check(6'h0D, 32'd1,   "cfg ref_soft_thresh == 1");
+    cfg_read_check(6'h11, 32'd1,   "cfg init_done == 1");
+
+    // 2. Basic 32-bit Write & Read (Bank 0, Row 0, Col 0)
+    $display("--- 2. Single word write/read ---");
+    sdram_write(make_addr(2'd0, 13'h000, 8'h00), 32'hDEAD_BEEF, 4'b1111);
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h00), 32'hDEAD_BEEF, "B0 R0 C0 word");
+
+    // 3. Open-page same-row hits (different columns in Bank 0, Row 0)
+    $display("--- 3. Same-row page hits ---");
+    sdram_write(make_addr(2'd0, 13'h000, 8'h01), 32'hCAFE_BABE, 4'b1111);
+    sdram_write(make_addr(2'd0, 13'h000, 8'h7F), 32'h1234_5678, 4'b1111);
+    sdram_write(make_addr(2'd0, 13'h000, 8'hFF), 32'hA5A5_5A5A, 4'b1111);
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h01), 32'hCAFE_BABE, "B0 R0 C1 hit");
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h7F), 32'h1234_5678, "B0 R0 C7F hit");
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'hFF), 32'hA5A5_5A5A, "B0 R0 CFF hit");
+
+    // 4. Byte and Halfword write masks (DQM verification)
+    $display("--- 4. Byte and halfword write masks ---");
+    sdram_write(make_addr(2'd0, 13'h000, 8'h02), 32'h0000_0000, 4'b1111);
+    sdram_write(make_addr(2'd0, 13'h000, 8'h02), 32'h0000_0011, 4'b0001); // byte 0
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h02), 32'h0000_0011, "wmask 0001");
+    sdram_write(make_addr(2'd0, 13'h000, 8'h02), 32'h0000_2200, 4'b0010); // byte 1
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h02), 32'h0000_2211, "wmask 0010");
+    sdram_write(make_addr(2'd0, 13'h000, 8'h02), 32'h0033_0000, 4'b0100); // byte 2
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h02), 32'h0033_2211, "wmask 0100");
+    sdram_write(make_addr(2'd0, 13'h000, 8'h02), 32'h4400_0000, 4'b1000); // byte 3
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h02), 32'h4433_2211, "wmask 1000");
+    sdram_write(make_addr(2'd0, 13'h000, 8'h02), 32'hAAAA_BBBB, 4'b0011); // lower half
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h02), 32'h4433_BBBB, "wmask 0011");
+    sdram_write(make_addr(2'd0, 13'h000, 8'h02), 32'hCCCC_DDDD, 4'b1100); // upper half
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h02), 32'hCCCC_BBBB, "wmask 1100");
+
+    // 5. Multi-bank concurrent open rows (Banks 0, 1, 2, 3)
+    $display("--- 5. Multi-bank interleaving ---");
+    sdram_write(make_addr(2'd0, 13'h010, 8'h04), 32'hB000_0010, 4'b1111);
+    sdram_write(make_addr(2'd1, 13'h020, 8'h04), 32'hB100_0020, 4'b1111);
+    sdram_write(make_addr(2'd2, 13'h030, 8'h04), 32'hB200_0030, 4'b1111);
+    sdram_write(make_addr(2'd3, 13'h040, 8'h04), 32'hB300_0040, 4'b1111);
+
+    sdram_read_check(make_addr(2'd0, 13'h010, 8'h04), 32'hB000_0010, "Bank 0 open row");
+    sdram_read_check(make_addr(2'd1, 13'h020, 8'h04), 32'hB100_0020, "Bank 1 open row");
+    sdram_read_check(make_addr(2'd2, 13'h030, 8'h04), 32'hB200_0030, "Bank 2 open row");
+    sdram_read_check(make_addr(2'd3, 13'h040, 8'h04), 32'hB300_0040, "Bank 3 open row");
+
+    // 6. Row conflict in same bank (Bank 0: Row 0x010 -> Row 0x1ABC -> Row 0x000)
+    $display("--- 6. Row conflicts (PRE_BANK + ACTIVATE) ---");
+    sdram_write(make_addr(2'd0, 13'h1ABC, 8'h10), 32'hF00D_C0DE, 4'b1111);
+    sdram_read_check(make_addr(2'd0, 13'h010, 8'h04), 32'hB000_0010, "Bank 0 switch to R010");
+    sdram_read_check(make_addr(2'd0, 13'h1ABC, 8'h10), 32'hF00D_C0DE, "Bank 0 switch to R1ABC");
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h00), 32'hDEAD_BEEF, "Bank 0 switch to R000");
+
+    // 7. Runtime MRS pulse while banks are open + Closed-page policy (KEEP_OPEN = 0)
+    $display("--- 7. Runtime MRS pulse & Closed-page policy (KEEP_OPEN = 0) ---");
+    cfg_write(6'h10, 32'h1); // ctl_mrs_pulse -> PRE_ALL + INIT_MRS
+    repeat (12) @(posedge clk);
+    cfg_write(6'h08, 32'd0);
+    cfg_read_check(6'h08, 32'd0, "cfg keep_open == 0");
+    sdram_write(make_addr(2'd1, 13'h055, 8'h08), 32'h5555_AAAA, 4'b1111);
+    sdram_read_check(make_addr(2'd1, 13'h055, 8'h08), 32'h5555_AAAA, "Closed-page write/read");
+
+    // 8. Restore open-page policy and test forced refresh under continuous traffic
+    $display("--- 8. Forced refresh under continuous traffic ---");
+    cfg_write(6'h08, 32'd1);
+    cfg_write(6'h06, 32'd10); // accelerate tREFI to 10 cycles so ref_credit hits force_thresh
+    sdram_write(make_addr(2'd2, 13'h077, 8'h01), 32'h1111_2222, 4'b1111);
+    sdram_write(make_addr(2'd2, 13'h077, 8'h02), 32'h3333_4444, 4'b1111);
+    sdram_write(make_addr(2'd2, 13'h077, 8'h03), 32'h5555_6666, 4'b1111);
+    sdram_write(make_addr(2'd2, 13'h077, 8'h04), 32'h7777_8888, 4'b1111);
+    sdram_read_check(make_addr(2'd2, 13'h077, 8'h01), 32'h1111_2222, "Post force-refresh R1");
+    sdram_read_check(make_addr(2'd2, 13'h077, 8'h04), 32'h7777_8888, "Post force-refresh R4");
+    cfg_write(6'h06, 32'd500);
+
+    // 9. Check W9825G6KH internal AC timing / protocol violation counter
+    $display("--- 9. W9825G6KH AC Timing & Protocol Violation Check ---");
+    check(u_sdram.timing_errors, 32'd0, "W9825G6KH timing/protocol errors == 0");
+
+    if (errors == 0 && u_sdram.timing_errors == 0) begin
+      $display("====================================================");
+      $display("ALL SDRAM_CTRL + W9825G6KH-5 TESTS PASSED!");
+      $display("====================================================");
+    end else begin
+      $display("====================================================");
+      $display("TESTS FAILED: %0d error(s)", errors);
+      $display("====================================================");
+      $fatal(1);
+    end
+    $finish;
+  end
+
+endmodule
+`default_nettype wire

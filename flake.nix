@@ -58,6 +58,7 @@
 
               # Simulation
               iverilog
+              verible
               verilator
 
               # Waveform viewing

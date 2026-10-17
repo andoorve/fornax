@@ -32,6 +32,7 @@ PAD ?= gf180mcu_fd_io
 # Available SRAM macros:
 # gf180mcu_fd_ip_sram
 # gf180mcu_ocd_ip_sram
+# none (no SRAM instances in the design)
 
 ifeq ($(SRAM),default)
     SRAM = gf180mcu_fd_ip_sram
@@ -40,12 +41,16 @@ SRAM ?= gf180mcu_fd_ip_sram
 
 ifeq ($(SRAM),gf180mcu_fd_ip_sram)
     MACROS = 5v
-else
+else ifeq ($(SRAM),gf180mcu_ocd_ip_sram)
     MACROS = 3v3
+else ifeq ($(SRAM),none)
+    MACROS = none
+else
+    $(error $(SRAM) does not exist in: gf180mcu_fd_ip_sram gf180mcu_ocd_ip_sram none)
 endif
 
 AVAILABLE_SLOTS = 1x1 0p5x1 1x0p5 0p5x0p5
-DEFAULT_SLOT = 1x1
+DEFAULT_SLOT = 1x0p5
 
 # Slot can be any of AVAILABLE_SLOTS
 SLOT ?= $(DEFAULT_SLOT)
@@ -123,14 +128,31 @@ librelane-padring: clone-pdk defines ## Only create the padring
 	python3 scripts/padring.py ${LIBRELANE_CONFIGS} ${LIBRELANE_OPTS}
 .PHONY: librelane-padring
 
-sim: clone-pdk defines ## Run RTL simulation with cocotb
-	cd cocotb; PDK_ROOT=${PDK_ROOT} PDK=${PDK} SLOT=${SLOT} PAD=${PAD} SCL=${SCL} SRAM=${SRAM} python3 chip_top_tb.py
-.PHONY: sim
+SRC_FILES := $(filter-out src/chip_top.sv,$(wildcard src/*.sv))
 
-sim-gl: clone-pdk defines ## Run gate-level simulation with cocotb (after copy-final)
-	cd cocotb; GL=1 PDK_ROOT=${PDK_ROOT} PDK=${PDK} SLOT=${SLOT} PAD=${PAD} SCL=${SCL} SRAM=${SRAM} python3 chip_top_tb.py
-.PHONY: sim-gl
+lint: ## Lint SystemVerilog sources with Verilator (chip_core as top)
+	verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-TIMESCALEMOD \
+		--top-module chip_core -Isrc \
+		-GNUM_INPUT_PADS=12 -GNUM_BIDIR_PADS=40 -GNUM_ANALOG_PADS=2 \
+		$(SRC_FILES)
+.PHONY: lint
 
-sim-view: ## View simulation waveforms in GTKWave
-	gtkwave cocotb/sim_build/chip_top.fst
-.PHONY: sim-view
+format: ## Format src/*.sv in place with verible
+	verible-verilog-format --inplace src/*.sv
+.PHONY: format
+
+format-check: ## Check formatting without modifying files
+	@for f in src/*.sv; do verible-verilog-format --inplace=false - <"$$f" | diff -q "$$f" - >/dev/null || { echo "not formatted: $$f"; exit 1; }; done && echo "format-check: PASS"
+
+test: ## Run SystemVerilog unit testbenches
+	iverilog -g2012 -I src -I tb -o tb/alu_tb.vvp src/alu.sv tb/alu_tb.sv && vvp tb/alu_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/register_file_tb.vvp src/register_file.sv tb/register_file_tb.sv && vvp tb/register_file_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/decode_tb.vvp src/decode.sv src/extend.sv tb/decode_tb.sv && vvp tb/decode_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/ctlpath_tb.vvp src/ctlpath.sv src/control_transfer.sv tb/ctlpath_tb.sv && vvp tb/ctlpath_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/backend_tb.vvp src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv tb/backend_tb.sv && vvp tb/backend_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/fetch_tb.vvp src/fetch.sv tb/fetch_tb.sv && vvp tb/fetch_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/icache_tb.vvp src/icache.sv src/cache_sram_I.sv src/sram128_sp.sv src/sram128x8m8wm1_wrapper.sv tb/icache_tb.sv && vvp tb/icache_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/lsu_tb.vvp src/lsu.sv src/scratchpad.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv tb/lsu_tb.sv && vvp tb/lsu_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/datapath_tb.vvp src/datapath.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram128_sp.sv src/sram128x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/control_transfer.sv src/lsu.sv src/scratchpad.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv tb/datapath_tb.sv && vvp tb/datapath_tb.vvp
+	iverilog -g2012 -I src -I tb -DT5CL2 -o tb/sdram_ctrl_tb.vvp src/sdram_ctrl.sv tb/W9825G6KH.v tb/sdram_ctrl_tb.sv && vvp tb/sdram_ctrl_tb.vvp
+.PHONY: test

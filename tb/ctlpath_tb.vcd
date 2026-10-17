@@ -1,0 +1,230 @@
+$date
+	Fri Oct 16 21:56:12 2026
+$end
+$version
+	Icarus Verilog
+$end
+$timescale
+	1ps
+$end
+$scope module ctlpath_tb $end
+$var wire 2 ! wb_sel [1:0] $end
+$var wire 1 " stall $end
+$var wire 1 # reg_wen $end
+$var wire 1 $ lsu_req_valid $end
+$var wire 1 % branch_taken $end
+$var reg 1 & alu_zero $end
+$var reg 3 ' funct3 [2:0] $end
+$var reg 1 ( inst_vld $end
+$var reg 1 ) is_branch $end
+$var reg 1 * is_jal $end
+$var reg 1 + is_jalr $end
+$var reg 1 , is_load $end
+$var reg 1 - is_store $end
+$var reg 1 . lsu_busy $end
+$var reg 1 / lsu_req_ready $end
+$var reg 1 0 lsu_resp_valid $end
+$var reg 1 1 reg_wen_dec $end
+$var integer 32 2 errors [31:0] $end
+$scope module u_dut $end
+$var wire 1 & alu_zero $end
+$var wire 1 % branch_taken $end
+$var wire 3 3 funct3 [2:0] $end
+$var wire 1 ( inst_vld $end
+$var wire 1 ) is_branch $end
+$var wire 1 * is_jal $end
+$var wire 1 + is_jalr $end
+$var wire 1 , is_load $end
+$var wire 1 4 is_mem $end
+$var wire 1 - is_store $end
+$var wire 1 . lsu_busy $end
+$var wire 1 / lsu_req_ready $end
+$var wire 1 $ lsu_req_valid $end
+$var wire 1 0 lsu_resp_valid $end
+$var wire 1 # reg_wen $end
+$var wire 1 1 reg_wen_dec $end
+$var wire 1 " stall $end
+$var wire 1 5 take_branch $end
+$var reg 2 6 wb_sel [1:0] $end
+$scope module u_ctrl_xfer $end
+$var wire 3 7 inst_funct3 [2:0] $end
+$var wire 1 ) is_branch $end
+$var wire 1 & result_equal_zero $end
+$var reg 1 5 take_branch $end
+$upscope $end
+$upscope $end
+$scope task check_ctl $end
+$var reg 1 8 exp_br $end
+$var reg 1 9 exp_lsu_req $end
+$var reg 1 : exp_stall $end
+$var reg 2 ; exp_wb [1:0] $end
+$var reg 1 < exp_wen $end
+$var reg 192 = name [192:1] $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+$comment Show the parameter values. $end
+$dumpall
+$end
+#0
+$dumpvars
+b11000100111010101100010011000100110110001100101 =
+0<
+b1 ;
+0:
+09
+08
+b0 7
+b1 6
+05
+14
+b0 3
+b0 2
+11
+00
+1/
+0.
+0-
+1,
+0+
+1*
+0)
+0(
+b0 '
+0&
+0%
+0$
+0#
+0"
+b1 !
+$end
+#1000
+1#
+0"
+0$
+04
+b0 !
+b0 6
+0%
+b11000010110110001110101010111110110111101110000 =
+b0 ;
+1<
+0,
+0*
+1(
+#2000
+1%
+0#
+15
+b11000100110010101110001010111110111010001100001011010110110010101101110 =
+0<
+18
+01
+1)
+#3000
+0%
+05
+b1100010011001010111000101011111011011100110111101110100010111110111010001100001011010110110010101101110 =
+08
+1&
+#4000
+1%
+15
+b11000100110111001100101010111110111010001100001011010110110010101101110 =
+18
+0&
+b1 '
+b1 3
+b1 7
+#5000
+b11000100110110001110100010111110111010001100001011010110110010101101110 =
+b100 '
+b100 3
+b100 7
+#6000
+b11000100110011101100101010111110111010001100001011010110110010101101110 =
+b101 '
+b101 3
+b101 7
+#7000
+b1100010011011000111010001110101010111110111010001100001011010110110010101101110 =
+b110 '
+b110 3
+b110 7
+#8000
+b1100010011001110110010101110101010111110111010001100001011010110110010101101110 =
+b111 '
+b111 3
+b111 7
+#9000
+0%
+05
+b1100010011100100101111101101001011011100111011001100001011011000110100101100100010111110110011000110011 =
+08
+b10 '
+b10 3
+b10 7
+#10000
+1%
+1#
+b10 !
+b10 6
+b11010100110000101101100 =
+b10 ;
+1<
+18
+11
+1*
+0)
+#11000
+b1101010011000010110110001110010 =
+1+
+0*
+#12000
+1"
+1$
+0#
+0%
+14
+b1 !
+b1 6
+b11011000110111101100001011001000101111101110111011000010110100101110100 =
+19
+b1 ;
+0<
+08
+1:
+1,
+0+
+#13000
+0"
+0$
+1#
+b11011000110111101100001011001000101111101100100011011110110111001100101 =
+09
+1<
+0:
+10
+#14000
+1"
+1$
+0#
+b0 !
+b0 6
+b1110011011101000110111101110010011001010101111101110111011000010110100101110100 =
+19
+b0 ;
+0<
+1:
+01
+1-
+00
+0,
+#15000
+0"
+0$
+b1110011011101000110111101110010011001010101111101100100011011110110111001100101 =
+09
+0:
+10
+#16000

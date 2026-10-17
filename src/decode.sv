@@ -1,0 +1,157 @@
+`include "core_defines.vh"
+
+module decode (
+    input wire [31:0] instr,
+
+    output logic [`ALU_CTRL_WIDTH-1:0] alu_ctrl,
+    output logic [31:0] imm,
+
+    output wire [4:0] reg_s1,
+    output wire [4:0] reg_s2,
+    output wire [4:0] reg_d,
+    output wire [2:0] funct3,
+    output reg reg_wen,
+
+    output reg rs2_imm_sel,  // 1: ALU operand B = immediate, 0: register rs2
+    output reg rs1_pc_sel,   // 1: ALU operand A = PC,         0: register rs1
+
+    output reg is_branch,
+    output reg is_jalr,
+    output reg is_jal,
+    output reg is_load,
+    output reg is_store,
+    output reg is_scratchpad
+);
+
+  assign reg_s1 = instr[19:15];
+  assign reg_s2 = instr[24:20];
+  assign reg_d  = instr[11:7];
+  assign funct3 = instr[14:12];
+
+  logic [6:0] opcode;
+  assign opcode = instr[6:0];
+
+  logic [6:0] funct7;
+  assign funct7 = instr[31:25];
+
+  logic [2:0] imm_src;
+
+  extend imm_ext (
+      .instr (instr[31:7]),
+      .immsrc(imm_src),
+      .immext(imm)
+  );
+
+  always_comb begin
+    // Defaults
+    reg_wen       = 1'b1;
+    imm_src       = `IMMSRC_ITYPE;
+    alu_ctrl      = `ALU_CTRL_ADD_ADDI;
+
+    rs2_imm_sel   = 1'b0;
+    rs1_pc_sel    = 1'b0;
+    is_branch     = 1'b0;
+    is_jalr       = 1'b0;
+    is_jal        = 1'b0;
+    is_load       = 1'b0;
+    is_store      = 1'b0;
+    is_scratchpad = 1'b0;
+
+    case (opcode)
+      `OP_OP: begin
+        case (funct3)
+          `F3_OP_ADD:  alu_ctrl = (funct7 == `F7_SUB_SRA) ? `ALU_CTRL_SUB : `ALU_CTRL_ADD_ADDI;
+          `F3_OP_SLL:  alu_ctrl = `ALU_CTRL_SLL_SLLI;
+          `F3_OP_SLT:  alu_ctrl = `ALU_CTRL_SLT_SLTI;
+          `F3_OP_SLTU: alu_ctrl = `ALU_CTRL_SLTU_SLTIU;
+          `F3_OP_XOR:  alu_ctrl = `ALU_CTRL_XOR_XORI;
+          `F3_OP_SR:   alu_ctrl = (funct7 == `F7_SUB_SRA) ? `ALU_CTRL_SRA_SRAI : `ALU_CTRL_SRL_SRLI;
+          `F3_OP_OR:   alu_ctrl = `ALU_CTRL_OR_ORI;
+          `F3_OP_AND:  alu_ctrl = `ALU_CTRL_AND_ANDI;
+          default:     alu_ctrl = `ALU_CTRL_ADD_ADDI;
+        endcase
+      end
+      `OP_OPIMM: begin
+        rs2_imm_sel = 1'b1;
+        case (funct3)
+          `F3_IMM_ADD:  alu_ctrl = `ALU_CTRL_ADD_ADDI;
+          `F3_IMM_SLL:  alu_ctrl = `ALU_CTRL_SLL_SLLI;
+          `F3_IMM_SLT:  alu_ctrl = `ALU_CTRL_SLT_SLTI;
+          `F3_IMM_SLTU: alu_ctrl = `ALU_CTRL_SLTU_SLTIU;
+          `F3_IMM_XOR:  alu_ctrl = `ALU_CTRL_XOR_XORI;
+          `F3_IMM_SR:   alu_ctrl = (funct7 == `F7_SRAI) ? `ALU_CTRL_SRA_SRAI : `ALU_CTRL_SRL_SRLI;
+          `F3_IMM_OR:   alu_ctrl = `ALU_CTRL_OR_ORI;
+          `F3_IMM_AND:  alu_ctrl = `ALU_CTRL_AND_ANDI;
+          default:      alu_ctrl = `ALU_CTRL_ADD_ADDI;
+        endcase
+      end
+      `OP_LOAD: begin
+        is_load     = 1'b1;
+        rs2_imm_sel = 1'b1;
+        alu_ctrl    = `ALU_CTRL_ADD_ADDI;  // addr = rs1 + imm
+      end
+      `OP_LOAD_S: begin
+        is_load       = 1'b1;
+        is_scratchpad = 1'b1;
+        rs2_imm_sel   = 1'b1;
+        alu_ctrl      = `ALU_CTRL_ADD_ADDI;  // addr = rs1 + imm
+      end
+      `OP_STORE: begin
+        is_store    = 1'b1;
+        reg_wen     = 1'b0;
+        imm_src     = `IMMSRC_STYPE;
+        rs2_imm_sel = 1'b1;
+        alu_ctrl    = `ALU_CTRL_ADD_ADDI;  // addr = rs1 + imm
+      end
+      `OP_STORE_S: begin
+        is_store      = 1'b1;
+        is_scratchpad = 1'b1;
+        reg_wen       = 1'b0;
+        imm_src       = `IMMSRC_STYPE;
+        rs2_imm_sel   = 1'b1;
+        alu_ctrl      = `ALU_CTRL_ADD_ADDI;  // addr = rs1 + imm
+      end
+      `OP_BRANCH: begin
+        is_branch = 1'b1;
+        reg_wen   = 1'b0;
+        imm_src   = `IMMSRC_BTYPE;
+        case (funct3)
+          `F3_BRANCH_BEQ:  alu_ctrl = `ALU_CTRL_BEQ;
+          `F3_BRANCH_BNE:  alu_ctrl = `ALU_CTRL_BNE;
+          `F3_BRANCH_BLT:  alu_ctrl = `ALU_CTRL_BLT;
+          `F3_BRANCH_BGE:  alu_ctrl = `ALU_CTRL_BGE;
+          `F3_BRANCH_BLTU: alu_ctrl = `ALU_CTRL_BLTU;
+          `F3_BRANCH_BGEU: alu_ctrl = `ALU_CTRL_BGEU;
+          default:         alu_ctrl = `ALU_CTRL_BEQ;
+        endcase
+      end
+      `OP_JAL: begin
+        is_jal      = 1'b1;
+        imm_src     = `IMMSRC_JTYPE;
+        rs1_pc_sel  = 1'b1;  // target = PC + imm
+        rs2_imm_sel = 1'b1;
+        alu_ctrl    = `ALU_CTRL_ADD_ADDI;
+      end
+      `OP_JALR: begin
+        is_jalr     = 1'b1;
+        rs2_imm_sel = 1'b1;  // target = (rs1 + imm) & ~1
+        alu_ctrl    = `ALU_CTRL_ADD_ADDI;
+      end
+      `OP_LUI: begin
+        imm_src     = `IMMSRC_UTYPE;
+        rs2_imm_sel = 1'b1;
+        alu_ctrl    = `ALU_CTRL_LUI;  // ALU passes operand B through
+      end
+      `OP_AUIPC: begin
+        imm_src     = `IMMSRC_UTYPE;
+        rs1_pc_sel  = 1'b1;
+        rs2_imm_sel = 1'b1;
+        alu_ctrl    = `ALU_CTRL_AUIPC;  // PC + imm
+      end
+      default: begin
+        reg_wen = 1'b1;
+      end
+    endcase
+  end
+
+endmodule

@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: © 2025 XXX Authors
+// SPDX-License-Identifier: Apache-2.0
+//
+// RISC-V32 instruction fetch unit: fetches sequential 32-bit words from a
+// 32-bit imem port.
+//
+// Structure — two register banks
+//   * stream  : imem_addr_r   (address driven on the imem bus)
+//               inflight_pc_r (pc of the word imem_rdata carries)
+//               want_pc_r     (pc of the next word fetch must present)
+//   * present : inst_r / pc_r / vld_r — the word decode sees
+//
+// The stream runs one word ahead of the present bank. imem_rdata is only
+// latched when its tracked pc (inflight_pc_r) exactly equals want_pc_r.
+// That match swallows every stale word — no flush flag needed. Stale
+// data carries the previous address's pc, and the first cycle at a new
+// address is always a mismatch (inflight = old pc), which is exactly the
+// one imem holds the old word.
+//
+// Contract with imem
+//   * The driven address is held while fetch waits for its word.
+//   * For a stable address the 32-bit word appears within 1 cycle and is
+//     held while the address is unchanged.
+//   * After the address changes, the previous word is still presented for
+//     one cycle (fetch rejects it via the pc match).
+//   * imem_ready low: fetch freezes the stream (address held).
+//
+// Contract with decode
+//   * The presented word {inst, pc} is held as long as inst_vld=1.
+//   * !stall (with inst_vld): decode took the word; fetch presents the next
+//     one (pc+4) as soon as it is ready. If no new word is ready yet,
+//     inst_vld drops until it arrives.
+//   * branch_taken: redirect to branch_target; beats stall.
+//   * stall (with inst_vld): hold indefinitely. While decode holds, fetch
+//     keeps want_pc_r queued on imem so it is ready on accept.
+//
+// Throughput: one new instruction every cycle in the sequential hit case
+// (1-cycle imem latency); 1-2 cycle penalty on accept-after-hold and on
+// branch redirect.
+
+`default_nettype none
+
+module fetch #(
+    parameter logic [31:0] RESET_VECTOR = 32'h0000_0000
+) (
+    input wire clk,
+    input wire rst_n, // Sync active-low reset
+
+    // From decode
+    input wire        stall,         // hold: 1 = freeze present bank, 0 = accept word
+    input wire        branch_taken,  // redirect
+    input wire [31:0] branch_target,
+
+    // Instruction memory
+    output wire [31:0] imem_addr,
+    output wire        imem_valid,
+    input  wire [31:0] imem_rdata,
+    input  wire        imem_ready,
+
+    // To decode
+    output wire        inst_vld,
+    output wire [31:0] inst,
+    output wire [31:0] pc         // pc of the presented word
+);
+  // --- stream registers ---
+  logic [31:0] imem_addr_r;  // Address driven on the imem bus
+  logic [31:0] inflight_pc_r;  // Pc of the word imem_rdata carries
+  logic [31:0] want_pc_r;  // Pc of the next word to present
+
+  // --- present registers (decode-facing) ---
+  logic [31:0] inst_r;  // Presented word
+  logic [31:0] pc_r;  // Pc of the presented word
+  logic        vld_r;  // Presented word valid
+
+  assign imem_addr  = imem_addr_r;
+  assign imem_valid = 1'b1;  // Address always driven; data once settled
+  assign inst_vld   = vld_r;
+  assign inst       = inst_r;
+  assign pc         = pc_r;
+
+  logic want;  // Present slot can take a new word
+  logic got;  // Arriving word is exactly the wanted word
+  assign want = !vld_r || !stall;
+  assign got  = want & (inflight_pc_r == want_pc_r);
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      imem_addr_r <= RESET_VECTOR;
+      want_pc_r   <= RESET_VECTOR;
+      inst_r      <= 32'h0000_0013;
+      pc_r        <= RESET_VECTOR;
+      vld_r       <= 1'b0;
+    end else if (branch_taken) begin
+      vld_r       <= 1'b0;
+      imem_addr_r <= branch_target;
+      want_pc_r   <= branch_target;
+    end else if (imem_ready) begin
+      if (got) begin
+        // Latch the wanted word and keep the stream warm.
+        inst_r      <= imem_rdata;
+        pc_r        <= want_pc_r;
+        vld_r       <= 1'b1;
+        want_pc_r   <= want_pc_r + 32'd4;
+        imem_addr_r <= imem_addr_r + 32'd4;
+      end else if (want) begin
+        // Slot free, arriving word not the wanted one (stale or
+        // stream ran ahead): re-steer. If imem_addr_r is already
+        // want_pc_r, it is being fetched now so advance to want_pc_r+4.
+        vld_r       <= 1'b0;
+        imem_addr_r <= (imem_addr_r == want_pc_r) ? (want_pc_r + 32'd4) : want_pc_r;
+      end else begin
+        // Decode holding: hold next wanted address on imem so it is
+        // ready as soon as decode accepts.
+        imem_addr_r <= want_pc_r;
+      end
+    end else if (want) begin
+      // !imem_ready: stream frozen; drop vld_r if decode accepted word.
+      vld_r <= 1'b0;
+    end
+  end
+
+  // Track the pc of the arriving word: the address driven on the last ready cycle.
+  always_ff @(posedge clk) begin
+    if (!rst_n) inflight_pc_r <= ~RESET_VECTOR;
+    else if (imem_ready) inflight_pc_r <= imem_addr_r;
+  end
+
+endmodule
+
+`default_nettype wire

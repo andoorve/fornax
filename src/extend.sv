@@ -19,14 +19,15 @@
  */
 
 `default_nettype none
-`include "core_defines.vh"
+`include "core_defines.svh"
+
 module extend (
-    input  wire [31:7] instr,
-    input  wire [ 2:0] immsrc,
-    output reg  [31:0] immext
+    input  logic [31:7] instr,
+    input  logic [ 2:0] immsrc,
+    output logic [31:0] immext
 );
 
-  always @(*) begin
+  always_comb begin
     case (immsrc)
       `IMMSRC_ITYPE: immext = {{20{instr[31]}}, instr[31:20]};
       `IMMSRC_STYPE: immext = {{20{instr[31]}}, instr[31:25], instr[11:7]};
@@ -36,4 +37,7 @@ module extend (
       default:       immext = 32'b0;
     endcase
   end
+
 endmodule
+
+`default_nettype wire

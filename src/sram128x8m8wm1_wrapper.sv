@@ -22,16 +22,16 @@
 
 module gf180mcu_fd_ip_sram__sram128x8m8wm1_wrapper (
 `ifdef USE_POWER_PINS
-    inout        VDD,
-    inout        VSS,
+    inout  wire        VDD,
+    inout  wire        VSS,
 `endif
-    input        CLK,
-    input        CEN,
-    input        GWEN,
-    input  [7:0] WEN,
-    input  [6:0] A,
-    input  [7:0] D,
-    output [7:0] Q
+    input  logic       CLK,
+    input  logic       CEN,
+    input  logic       GWEN,
+    input  logic [7:0] WEN,
+    input  logic [6:0] A,
+    input  logic [7:0] D,
+    output logic [7:0] Q
 );
 
 `ifdef SRAM_gf180mcu_fd_ip_sram
@@ -61,24 +61,19 @@ module gf180mcu_fd_ip_sram__sram128x8m8wm1_wrapper (
 `else
 
   (* ram_style = "block" *)
-  reg [7:0] mem[0:127];
-  reg [7:0] q_reg;
+  logic [7:0] mem   [0:127];
+  logic [7:0] q_reg;
   assign Q = q_reg;
 
-  integer i;
-  always @(posedge CLK) begin
+  always_ff @(posedge CLK) begin
     if (!CEN) begin
-
       if (!GWEN) begin  // write cycle: Q undefined
-
-        for (i = 0; i < 8; i = i + 1) if (!WEN[i]) mem[A][i] <= D[i];
+        for (int i = 0; i < 8; i = i + 1) if (!WEN[i]) mem[A][i] <= D[i];
         q_reg <= 8'hXX;
       end else begin  // read cycle
-
         q_reg <= mem[A];
       end
     end else begin
-
       q_reg <= 8'hXX;
     end
   end

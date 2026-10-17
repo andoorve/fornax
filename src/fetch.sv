@@ -43,24 +43,24 @@
 module fetch #(
     parameter logic [31:0] RESET_VECTOR = 32'h0000_0000
 ) (
-    input wire clk,
-    input wire rst_n, // Sync active-low reset
+    input logic clk,
+    input logic rst_n, // Sync active-low reset
 
     // From decode
-    input wire        stall,         // hold: 1 = freeze present bank, 0 = accept word
-    input wire        branch_taken,  // redirect
-    input wire [31:0] branch_target,
+    input logic        stall,         // hold: 1 = freeze present bank, 0 = accept word
+    input logic        branch_taken,  // redirect
+    input logic [31:0] branch_target,
 
     // Instruction memory
-    output wire [31:0] imem_addr,
-    output wire        imem_valid,
-    input  wire [31:0] imem_rdata,
-    input  wire        imem_ready,
+    output logic [31:0] imem_addr,
+    output logic        imem_valid,
+    input  logic [31:0] imem_rdata,
+    input  logic        imem_ready,
 
     // To decode
-    output wire        inst_vld,
-    output wire [31:0] inst,
-    output wire [31:0] pc         // pc of the presented word
+    output logic        inst_vld,
+    output logic [31:0] inst,
+    output logic [31:0] pc         // pc of the presented word
 );
   // --- stream registers ---
   logic [31:0] imem_addr_r;  // Address driven on the imem bus

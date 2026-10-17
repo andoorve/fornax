@@ -9,7 +9,7 @@
 //   - SDRAM arbiter (LSU + I$ -> sdram_ctrl)
 
 `default_nettype none
-`include "core_defines.vh"
+`include "core_defines.svh"
 
 module datapath #(
     parameter logic   [31:0] RESET_VECTOR = 32'h0000_0000,
@@ -19,45 +19,45 @@ module datapath #(
     parameter integer        SP_ROWS      = 512,
     parameter integer        SP_ADDR_W    = $clog2(SP_ROWS)
 ) (
-    input wire clk,
-    input wire rst_n,
+    input logic clk,
+    input logic rst_n,
 `ifdef USE_POWER_PINS
-    inout wire VDD,
-    inout wire VSS,
+    inout wire  VDD,
+    inout wire  VSS,
 `endif
-    input wire icache_flush,
+    input logic icache_flush,
 
     // SDRAM controller interface
-    output wire [MEM_ADDR_W-1:0] sdram_addr,
-    output wire [DATA_WIDTH-1:0] sdram_din,
-    output wire [           3:0] sdram_wmask,
-    output wire                  sdram_valid,
-    input  wire [DATA_WIDTH-1:0] sdram_dout,
-    input  wire                  sdram_ready
+    output logic [MEM_ADDR_W-1:0] sdram_addr,
+    output logic [DATA_WIDTH-1:0] sdram_din,
+    output logic [           3:0] sdram_wmask,
+    output logic                  sdram_valid,
+    input  logic [DATA_WIDTH-1:0] sdram_dout,
+    input  logic                  sdram_ready
 );
 
   // -------------------------------------------------------------------------
-  // Fetch <-> I$ wires
+  // Fetch <-> I$ signals
   // -------------------------------------------------------------------------
-  wire [31:0] imem_addr;
-  wire        imem_valid;
-  wire [31:0] imem_rdata;
-  wire        imem_ready;
+  logic [31:0] imem_addr;
+  logic        imem_valid;
+  logic [31:0] imem_rdata;
+  logic        imem_ready;
 
-  wire [31:0] ic_ram_addr;
-  wire [31:0] ic_ram_rdata;
-  wire        ic_ram_valid;
-  wire        ic_ram_ready;
+  logic [31:0] ic_ram_addr;
+  logic [31:0] ic_ram_rdata;
+  logic        ic_ram_valid;
+  logic        ic_ram_ready;
 
   // -------------------------------------------------------------------------
-  // Fetch <-> Backend / Ctlpath wires
+  // Fetch <-> Backend / Ctlpath signals
   // -------------------------------------------------------------------------
-  wire        stall;
-  wire        branch_taken;
-  wire [31:0] branch_target;
-  wire        inst_vld;
-  wire [31:0] inst;
-  wire [31:0] pc;
+  logic        stall;
+  logic        branch_taken;
+  logic [31:0] branch_target;
+  logic        inst_vld;
+  logic [31:0] inst;
+  logic [31:0] pc;
 
   fetch #(
       .RESET_VECTOR(RESET_VECTOR)
@@ -99,28 +99,28 @@ module datapath #(
   );
 
   // -------------------------------------------------------------------------
-  // Backend <-> Ctlpath <-> LSU wires
+  // Backend <-> Ctlpath <-> LSU signals
   // -------------------------------------------------------------------------
-  wire [ 2:0] funct3;
-  wire        reg_wen_dec;
-  wire        reg_wen;
-  wire [ 1:0] wb_sel;
-  wire        is_branch;
-  wire        is_jal;
-  wire        is_jalr;
-  wire        is_load;
-  wire        is_store;
-  wire        is_scratchpad;
-  wire        alu_zero;
+  logic [ 2:0] funct3;
+  logic        reg_wen_dec;
+  logic        reg_wen;
+  logic [ 1:0] wb_sel;
+  logic        is_branch;
+  logic        is_jal;
+  logic        is_jalr;
+  logic        is_load;
+  logic        is_store;
+  logic        is_scratchpad;
+  logic        alu_zero;
 
-  wire        lsu_req_valid;
-  wire        lsu_req_ready;
-  wire [31:0] lsu_addr;
-  wire [31:0] lsu_wdata;
-  wire        lsu_resp_valid;
-  wire        lsu_resp_load;
-  wire [31:0] lsu_resp_data;
-  wire        lsu_busy;
+  logic        lsu_req_valid;
+  logic        lsu_req_ready;
+  logic [31:0] lsu_addr;
+  logic [31:0] lsu_wdata;
+  logic        lsu_resp_valid;
+  logic        lsu_resp_load;
+  logic [31:0] lsu_resp_data;
+  logic        lsu_busy;
 
   backend u_backend (
       .clk          (clk),
@@ -167,18 +167,18 @@ module datapath #(
   // -------------------------------------------------------------------------
   // LSU + Scratchpad
   // -------------------------------------------------------------------------
-  wire [MEM_ADDR_W-1:0] lsu_sdram_addr;
-  wire                  lsu_sdram_valid;
-  wire [DATA_WIDTH-1:0] lsu_sdram_din;
-  wire [           3:0] lsu_sdram_wmask;
-  wire [DATA_WIDTH-1:0] lsu_sdram_dout;
-  wire                  lsu_sdram_ready;
+  logic [MEM_ADDR_W-1:0] lsu_sdram_addr;
+  logic                  lsu_sdram_valid;
+  logic [DATA_WIDTH-1:0] lsu_sdram_din;
+  logic [           3:0] lsu_sdram_wmask;
+  logic [DATA_WIDTH-1:0] lsu_sdram_dout;
+  logic                  lsu_sdram_ready;
 
-  wire [ SP_ADDR_W-1:0] sp_addr;
-  wire                  sp_we;
-  wire [           3:0] sp_wmask;
-  wire [DATA_WIDTH-1:0] sp_wdata;
-  wire [DATA_WIDTH-1:0] sp_rdata;
+  logic [ SP_ADDR_W-1:0] sp_addr;
+  logic                  sp_we;
+  logic [           3:0] sp_wmask;
+  logic [DATA_WIDTH-1:0] sp_wdata;
+  logic [DATA_WIDTH-1:0] sp_rdata;
 
   lsu #(
       .ADDR_WIDTH(ADDR_WIDTH),
@@ -233,13 +233,13 @@ module datapath #(
   // -------------------------------------------------------------------------
   // SDRAM Arbiter (LSU priority over I$, non-preemptive while in-flight)
   // -------------------------------------------------------------------------
-  localparam [1:0] ARB_IDLE = 2'd0;
-  localparam [1:0] ARB_LSU = 2'd1;
-  localparam [1:0] ARB_IC = 2'd2;
+  localparam logic [1:0] ARB_IDLE = 2'd0;
+  localparam logic [1:0] ARB_LSU  = 2'd1;
+  localparam logic [1:0] ARB_IC   = 2'd2;
 
-  reg [1:0] arb_state;
+  logic [1:0] arb_state;
 
-  always @(posedge clk) begin
+  always_ff @(posedge clk) begin
     if (!rst_n) begin
       arb_state <= ARB_IDLE;
     end else begin
@@ -259,19 +259,24 @@ module datapath #(
     end
   end
 
-  wire grant_lsu = (arb_state == ARB_LSU) || ((arb_state == ARB_IDLE) && lsu_sdram_valid);
-  wire grant_ic  = (arb_state == ARB_IC)  || ((arb_state == ARB_IDLE) && !lsu_sdram_valid && ic_ram_valid);
+  logic grant_lsu;
+  logic grant_ic;
+  assign grant_lsu = (arb_state == ARB_LSU) || ((arb_state == ARB_IDLE) && lsu_sdram_valid);
+  assign grant_ic = (arb_state == ARB_IC) || ((arb_state == ARB_IDLE) && !lsu_sdram_valid && ic_ram_valid);
 
-  assign sdram_valid     = grant_lsu ? lsu_sdram_valid : (grant_ic ? ic_ram_valid : 1'b0);
-  assign sdram_addr      = grant_lsu ? lsu_sdram_addr : ic_ram_addr[MEM_ADDR_W-1:0];
-  assign sdram_din       = grant_lsu ? lsu_sdram_din : 32'd0;
-  assign sdram_wmask     = grant_lsu ? lsu_sdram_wmask : 4'b0000;
+  assign sdram_valid = grant_lsu ? lsu_sdram_valid : (grant_ic ? ic_ram_valid : 1'b0);
+  assign sdram_addr = grant_lsu ? lsu_sdram_addr : ic_ram_addr[MEM_ADDR_W-1:0];
+  assign sdram_din = grant_lsu ? lsu_sdram_din : 32'd0;
+  assign sdram_wmask = grant_lsu ? lsu_sdram_wmask : 4'b0000;
 
-  assign lsu_sdram_dout  = sdram_dout;
+  assign lsu_sdram_dout = sdram_dout;
   assign lsu_sdram_ready = grant_lsu & sdram_ready;
 
-  assign ic_ram_rdata    = sdram_dout;
-  assign ic_ram_ready    = grant_ic & sdram_ready;
+  assign ic_ram_rdata = sdram_dout;
+  assign ic_ram_ready = grant_ic & sdram_ready;
+
+  logic _unused_ok;
+  assign _unused_ok = &{1'b0, ic_ram_addr[ADDR_WIDTH-1:MEM_ADDR_W], lsu_resp_load};
 
 endmodule
 

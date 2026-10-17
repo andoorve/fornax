@@ -4,12 +4,12 @@
 //                Marek Materzok, University of Wrocław
 
 `default_nettype none
-`include "core_defines.vh"
+`include "core_defines.svh"
 
 module control_transfer (
-    input  wire        result_equal_zero,
-    input  wire        is_branch,
-    input  wire  [2:0] inst_funct3,
+    input  logic       result_equal_zero,
+    input  logic       is_branch,
+    input  logic [2:0] inst_funct3,
     output logic       take_branch
 );
 

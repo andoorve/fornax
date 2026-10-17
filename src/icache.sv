@@ -30,64 +30,69 @@ module icache #(
     parameter integer HASH_XOR_LO = 0,
     parameter integer HASH_XOR_HI = 1
 ) (
-    input wire clk,
-    input wire resetn,
+    input logic clk,
+    input logic resetn,
 `ifdef USE_POWER_PINS
-    inout      VDD,
-    inout      VSS,
+    inout wire  VDD,
+    inout wire  VSS,
 `endif
-    input wire flush,
+    input logic flush,
 
-    input  wire [ADDR_WIDTH-1:0] cpu_addr_i,
-    input  wire                  cpu_valid_i,
-    output reg  [          31:0] cpu_dout_o,
-    output reg                   cpu_ready_o,
+    input  logic [ADDR_WIDTH-1:0] cpu_addr_i,
+    input  logic                  cpu_valid_i,
+    output logic [          31:0] cpu_dout_o,
+    output logic                  cpu_ready_o,
 
-    output reg  [ADDR_WIDTH-1:0] ram_addr_o,
-    input  wire [          31:0] ram_rdata_i,
-    output reg                   ram_valid_o,
-    input  wire                  ram_ready_i
+    output logic [ADDR_WIDTH-1:0] ram_addr_o,
+    input  logic [          31:0] ram_rdata_i,
+    output logic                  ram_valid_o,
+    input  logic                  ram_ready_i
 );
 
   localparam integer OFFSET_BITS = $clog2(LINE_BYTES);
   localparam integer IDX_BITS = $clog2(NUM_SETS);
   localparam integer TAG_BITS = ADDR_WIDTH - OFFSET_BITS - IDX_BITS;
 
-  wire [IDX_BITS-1:0] idx_raw = cpu_addr_i[OFFSET_BITS+IDX_BITS-1 : OFFSET_BITS];
-  wire [TAG_BITS-1:0] tag = cpu_addr_i[ADDR_WIDTH-1 : OFFSET_BITS+IDX_BITS];
+  logic [IDX_BITS-1:0] idx_raw;
+  logic [TAG_BITS-1:0] tag;
+  assign idx_raw = cpu_addr_i[OFFSET_BITS+IDX_BITS-1 : OFFSET_BITS];
+  assign tag     = cpu_addr_i[ADDR_WIDTH-1 : OFFSET_BITS+IDX_BITS];
 
-  function [IDX_BITS-1:0] fold_tag_to_idx;
-    input [TAG_BITS-1:0] t;
-    integer i;
-    reg [IDX_BITS-1:0] f;
+  function automatic [IDX_BITS-1:0] fold_tag_to_idx(input logic [TAG_BITS-1:0] t);
+    logic [IDX_BITS-1:0] f;
     begin
       f = '0;
-      for (i = 0; i < TAG_BITS; i = i + 1) f[i%IDX_BITS] = f[i%IDX_BITS] ^ t[i];
+      for (int i = 0; i < TAG_BITS; i = i + 1) f[i%IDX_BITS] = f[i%IDX_BITS] ^ t[i];
       fold_tag_to_idx = f;
     end
   endfunction
 
-  function [IDX_BITS-1:0] rot1;
-    input [IDX_BITS-1:0] x;
+  function automatic [IDX_BITS-1:0] rot1(input logic [IDX_BITS-1:0] x);
     begin
       rot1 = {x[0], x[IDX_BITS-1:1]};
     end
   endfunction
 
   localparam integer HASH_WIDTH = (HASH_XOR_HI >= HASH_XOR_LO) ? (HASH_XOR_HI - HASH_XOR_LO + 1) : 0;
-  wire [IDX_BITS-1:0] hash_mask =
-      ((HASH_ON != 0) && (HASH_MODE==1) && (HASH_WIDTH > 0)) ?
+  logic [IDX_BITS-1:0] hash_mask;
+  assign hash_mask =
+      ((HASH_ON != 0) && (HASH_MODE == 1) && (HASH_WIDTH > 0)) ?
           IDX_BITS'(tag[HASH_XOR_HI:HASH_XOR_LO]) :
           '0;
 
-  wire [IDX_BITS-1:0] tag_fold = fold_tag_to_idx(tag);
-  wire [IDX_BITS-1:0] idx_hash_strong = idx_raw ^ tag_fold ^ rot1(tag_fold);
-  wire [IDX_BITS-1:0] idx_hash_xor = idx_raw ^ hash_mask;
+  logic [IDX_BITS-1:0] tag_fold;
+  logic [IDX_BITS-1:0] idx_hash_strong;
+  logic [IDX_BITS-1:0] idx_hash_xor;
+  logic [IDX_BITS-1:0] idx;
 
-  wire [IDX_BITS-1:0] idx =
-        (HASH_ON==0)   ? idx_raw        :
-        (HASH_MODE==2) ? idx_hash_strong:
-        (HASH_MODE==1) ? idx_hash_xor   :
+  assign tag_fold = fold_tag_to_idx(tag);
+  assign idx_hash_strong = idx_raw ^ tag_fold ^ rot1(tag_fold);
+  assign idx_hash_xor = idx_raw ^ hash_mask;
+
+  assign idx =
+      (HASH_ON == 0)   ? idx_raw         :
+      (HASH_MODE == 2) ? idx_hash_strong :
+      (HASH_MODE == 1) ? idx_hash_xor    :
                          idx_raw;
 
   initial begin
@@ -102,10 +107,11 @@ module icache #(
     end
   end
 
-  wire [31:0] cache_rdata;
-  wire        cache_hit;
-  reg cache_re, cache_we;
-  reg [31:0] cache_wdata;
+  logic [31:0] cache_rdata;
+  logic        cache_hit;
+  logic        cache_re;
+  logic        cache_we;
+  logic [31:0] cache_wdata;
 
   cache_sram_I$ #(
       .NUM_LINES (NUM_SETS),
@@ -129,13 +135,13 @@ module icache #(
       .hit   (cache_hit)
   );
 
-  reg [ADDR_WIDTH-1:0] addr_q;
-  reg [          31:0] refill_data_q;
+  logic [ADDR_WIDTH-1:0] addr_q;
+  logic [          31:0] refill_data_q;
 
-  localparam S_IDLE = 2'd0, S_STREAM = 2'd1, S_MREQ = 2'd2, S_REFILL = 2'd3;
+  localparam logic [1:0] S_IDLE = 2'd0, S_STREAM = 2'd1, S_MREQ = 2'd2, S_REFILL = 2'd3;
 
-  reg [1:0] state, next_state;
-  always @(posedge clk) begin
+  logic [1:0] state, next_state;
+  always_ff @(posedge clk) begin
     if (!resetn) begin
       state         <= S_IDLE;
       addr_q        <= '0;
@@ -147,7 +153,7 @@ module icache #(
     end
   end
 
-  always @* begin
+  always_comb begin
     next_state = state;
     case (state)
       S_IDLE: if (cpu_valid_i && !flush) next_state = S_STREAM;
@@ -161,7 +167,7 @@ module icache #(
     endcase
   end
 
-  always @* begin
+  always_comb begin
     cpu_ready_o = 1'b0;
     cpu_dout_o  = 32'b0;
 

@@ -4,49 +4,49 @@
 // Decode + Execute + Writeback stage (backend.sv)
 
 `default_nettype none
-`include "core_defines.vh"
+`include "core_defines.svh"
 
 module backend (
-    input wire clk,
-    input wire rst_n,
+    input logic clk,
+    input logic rst_n,
 
     // From fetch
-    input wire [31:0] inst,
-    input wire [31:0] pc,
+    input logic [31:0] inst,
+    input logic [31:0] pc,
 
     // From ctlpath
-    input wire       reg_wen,
-    input wire [1:0] wb_sel,
+    input logic       reg_wen,
+    input logic [1:0] wb_sel,
 
     // From LSU
-    input wire [31:0] lsu_resp_data,
+    input logic [31:0] lsu_resp_data,
 
     // To ctlpath / LSU
-    output wire [2:0] funct3,
-    output wire       reg_wen_dec,
-    output wire       is_branch,
-    output wire       is_jal,
-    output wire       is_jalr,
-    output wire       is_load,
-    output wire       is_store,
-    output wire       is_scratchpad,
-    output wire       alu_zero,
+    output logic [2:0] funct3,
+    output logic       reg_wen_dec,
+    output logic       is_branch,
+    output logic       is_jal,
+    output logic       is_jalr,
+    output logic       is_load,
+    output logic       is_store,
+    output logic       is_scratchpad,
+    output logic       alu_zero,
 
     // To fetch
-    output wire [31:0] branch_target,
+    output logic [31:0] branch_target,
 
     // To LSU
-    output wire [31:0] lsu_addr,
-    output wire [31:0] lsu_wdata
+    output logic [31:0] lsu_addr,
+    output logic [31:0] lsu_wdata
 );
 
-  wire [`ALU_CTRL_WIDTH-1:0] alu_ctrl;
-  wire [               31:0] imm;
-  wire [                4:0] reg_s1;
-  wire [                4:0] reg_s2;
-  wire [                4:0] reg_d;
-  wire                       rs2_imm_sel;
-  wire                       rs1_pc_sel;
+  logic [`ALU_CTRL_WIDTH-1:0] alu_ctrl;
+  logic [               31:0] imm;
+  logic [                4:0] reg_s1;
+  logic [                4:0] reg_s2;
+  logic [                4:0] reg_d;
+  logic                       rs2_imm_sel;
+  logic                       rs1_pc_sel;
 
   decode u_decode (
       .instr        (inst),
@@ -67,9 +67,9 @@ module backend (
       .is_scratchpad(is_scratchpad)
   );
 
-  wire [31:0] rd1;
-  wire [31:0] rd2;
-  reg  [31:0] wb_data;
+  logic [31:0] rd1;
+  logic [31:0] rd2;
+  logic [31:0] wb_data;
 
   register_file u_regfile (
       .clk(clk),
@@ -82,9 +82,12 @@ module backend (
       .rd2(rd2)
   );
 
-  wire [31:0] alu_a = rs1_pc_sel ? pc : rd1;
-  wire [31:0] alu_b = rs2_imm_sel ? imm : rd2;
-  wire [31:0] alu_result;
+  logic [31:0] alu_a;
+  logic [31:0] alu_b;
+  logic [31:0] alu_result;
+
+  assign alu_a = rs1_pc_sel ? pc : rd1;
+  assign alu_b = rs2_imm_sel ? imm : rd2;
 
   alu u_alu (
       .a         (alu_a),
@@ -98,23 +101,28 @@ module backend (
   //   - JALR:   (rs1 + imm) & ~1
   //   - BRANCH: pc + imm
   //   - JAL:    pc + imm
-  wire [31:0] pc_plus_imm = pc + imm;
-  wire [31:0] pc_plus_4 = pc + 32'd4;
+  logic [31:0] pc_plus_imm;
+  logic [31:0] pc_plus_4;
 
+  assign pc_plus_imm   = pc + imm;
+  assign pc_plus_4     = pc + 32'd4;
   assign branch_target = is_jalr ? {alu_result[31:1], 1'b0} : pc_plus_imm;
 
   // LSU address and store data
-  assign lsu_addr = alu_result;
-  assign lsu_wdata = rd2;
+  assign lsu_addr      = alu_result;
+  assign lsu_wdata     = rd2;
 
   // Writeback mux
-  always @* begin
+  always_comb begin
     case (wb_sel)
       `WB_SEL_MEM: wb_data = lsu_resp_data;
       `WB_SEL_PC4: wb_data = pc_plus_4;
       default:     wb_data = alu_result;
     endcase
   end
+
+  logic _unused_ok;
+  assign _unused_ok = &{1'b0, rst_n};
 
 endmodule
 

@@ -24,17 +24,17 @@ module sram512_sp #(
     parameter integer DEPTH = 512,
     parameter integer WIDTH = 32
 ) (
-    input  wire                     clk,
-    input  wire                     resetn,
-    input  wire                     we,
-    input  wire [    (WIDTH/8)-1:0] wmask,
+    input  logic                     clk,
+    input  logic                     resetn,
+    input  logic                     we,
+    input  logic [    (WIDTH/8)-1:0] wmask,
 `ifdef USE_POWER_PINS
-    inout                           VDD,
-    inout                           VSS,
+    inout  wire                      VDD,
+    inout  wire                      VSS,
 `endif
-    input  wire [$clog2(DEPTH)-1:0] addr,
-    input  wire [        WIDTH-1:0] din,
-    output wire [        WIDTH-1:0] dout
+    input  logic [$clog2(DEPTH)-1:0] addr,
+    input  logic [        WIDTH-1:0] din,
+    output logic [        WIDTH-1:0] dout
 );
   localparam integer ROWS = 512;
   localparam integer ROW_BITS = 9;
@@ -46,50 +46,53 @@ module sram512_sp #(
     if ((WIDTH % 8) != 0) $fatal(1, "sram_sp: WIDTH (%0d) must be a multiple of 8.", WIDTH);
   end
 
-  wire [ROW_BITS-1:0] row = addr[ROW_BITS-1:0];
+  logic [ROW_BITS-1:0] row;
+  assign row = addr[ROW_BITS-1:0];
 
   localparam integer BANKS = DEPTH / ROWS;
   localparam integer BANK_BITS_BUS = (ADDR_BITS > ROW_BITS) ? (ADDR_BITS - ROW_BITS) : 0;
   localparam integer BANK_BITS_EFF = (BANK_BITS_BUS == 0) ? 1 : BANK_BITS_BUS;
   localparam integer BANKS_POW2 = (BANK_BITS_BUS == 0) ? 1 : (1 << BANK_BITS_BUS);
-  localparam BANKS_IS_POW2 = (BANKS_POW2 == BANKS);
+  localparam logic BANKS_IS_POW2 = (BANKS_POW2 == BANKS);
 
-  wire [BANK_BITS_EFF-1:0] bank_raw;
-  generate
-    if (BANK_BITS_BUS == 0) begin : g_bank0
-      assign bank_raw = {BANK_BITS_EFF{1'b0}};
-    end else begin : g_bankN
-      assign bank_raw = addr[ADDR_BITS-1 : ROW_BITS];
-    end
-  endgenerate
-
-  wire [BANK_BITS_EFF-1:0] bank_sel;
+  logic [BANK_BITS_EFF-1:0] bank_sel;
   generate
     if (BANKS <= 1) begin : g_bank_single
       assign bank_sel = {BANK_BITS_EFF{1'b0}};
-    end else if (BANKS_IS_POW2) begin : g_bank_pow2
-      assign bank_sel = bank_raw;
-    end else begin : g_bank_wrap
-      wire [31:0] bank_u = {{(32 - BANK_BITS_EFF) {1'b0}}, bank_raw};
-      localparam [31:0] BANKS_U32 = 32'h0 + BANKS;
-      wire        ge = (bank_u >= BANKS_U32);
-      wire [31:0] sub_u = bank_u - BANKS_U32;
-      assign bank_sel = ge ? sub_u[BANK_BITS_EFF-1:0] : bank_raw;
+    end else begin : g_bank_multi
+      logic [BANK_BITS_EFF-1:0] bank_raw;
+      if (BANK_BITS_BUS == 0) begin : g_bank0
+        assign bank_raw = {BANK_BITS_EFF{1'b0}};
+      end else begin : g_bankN
+        assign bank_raw = addr[ADDR_BITS-1 : ROW_BITS];
+      end
+
+      if (BANKS_IS_POW2) begin : g_bank_pow2
+        assign bank_sel = bank_raw;
+      end else begin : g_bank_wrap
+        logic [31:0] bank_u;
+        assign bank_u = {{(32 - BANK_BITS_EFF) {1'b0}}, bank_raw};
+        localparam logic [31:0] BANKS_U32 = 32'h0 + BANKS;
+        logic        ge;
+        logic [31:0] sub_u;
+        assign ge       = (bank_u >= BANKS_U32);
+        assign sub_u    = bank_u - BANKS_U32;
+        assign bank_sel = ge ? sub_u[BANK_BITS_EFF-1:0] : bank_raw;
+      end
     end
   endgenerate
-
-  reg [BANK_BITS_EFF-1:0] bank_q;
-  always @(posedge clk) bank_q <= bank_sel;
 
   wire [7:0] q_byte[0:BANKS-1][0:BYTES-1];
 
   genvar b, j;
   generate
     for (b = 0; b < BANKS; b = b + 1) begin : gen_bank
-      localparam [BANK_BITS_EFF-1:0] BIDX = b[BANK_BITS_EFF-1:0];
+      localparam logic [BANK_BITS_EFF-1:0] BIDX = b[BANK_BITS_EFF-1:0];
       for (j = 0; j < BYTES; j = j + 1) begin : gen_lane
-        wire [7:0] din8 = din[j*8+:8];
-        wire       we_this = we && wmask[j] && (bank_sel == BIDX);
+        logic [7:0] din8;
+        logic       we_this;
+        assign din8    = din[j*8+:8];
+        assign we_this = we && wmask[j] && (bank_sel == BIDX);
         gf180mcu_fd_ip_sram__sram512x8m8wm1_wrapper u_tile (
             .CLK (clk),
             .CEN (~resetn),
@@ -121,6 +124,8 @@ module sram512_sp #(
     if (BANKS <= 1) begin : g_out_single
       assign dout = bank_vec[0];
     end else begin : g_out_multi
+      logic [BANK_BITS_EFF-1:0] bank_q;
+      always_ff @(posedge clk) bank_q <= bank_sel;
       assign dout = bank_vec[bank_q];
     end
   endgenerate

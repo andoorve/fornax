@@ -1,6 +1,6 @@
 `default_nettype none
 `timescale 1ns / 1ps
-`include "core_defines.vh"
+`include "core_defines.svh"
 
 module alu_tb;
   reg  [31:0]                 a;

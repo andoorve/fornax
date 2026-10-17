@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: © 2025 XXX Authors
+// SPDX-License-Identifier: Apache-2.0
+
 `default_nettype none
 
 module scratchpad #(
@@ -5,18 +8,18 @@ module scratchpad #(
     parameter integer ADDR_WIDTH = $clog2(ROWS),
     parameter integer DATA_WIDTH = 32
 ) (
-    input wire                      clk,
-    input wire                      resetn,
+    input logic                      clk,
+    input logic                      resetn,
 `ifdef USE_POWER_PINS
-    inout                           VDD,
-    inout                           VSS,
+    inout wire                       VDD,
+    inout wire                       VSS,
 `endif
-    input wire [    ADDR_WIDTH-1:0] addr,
-    input wire                      we,
-    input wire [(DATA_WIDTH/8)-1:0] wmask,
-    input wire [    DATA_WIDTH-1:0] wdata,
+    input logic [    ADDR_WIDTH-1:0] addr,
+    input logic                      we,
+    input logic [(DATA_WIDTH/8)-1:0] wmask,
+    input logic [    DATA_WIDTH-1:0] wdata,
 
-    output wire [DATA_WIDTH-1:0] rdata
+    output logic [DATA_WIDTH-1:0] rdata
 );
 
   sram512_sp #(
@@ -37,4 +40,5 @@ module scratchpad #(
   );
 
 endmodule
+
 `default_nettype wire

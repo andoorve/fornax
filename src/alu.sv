@@ -19,19 +19,23 @@
  */
 
 `default_nettype none
-`include "core_defines.vh"
+`include "core_defines.svh"
+
 module alu (
-    input wire [31:0] a,
-    input wire [31:0] b,
-    input wire [`ALU_CTRL_WIDTH -1:0] alucontrol,
-    output reg [31:0] result,
-    output wire zero
+    input  logic [               31:0] a,
+    input  logic [               31:0] b,
+    input  logic [`ALU_CTRL_WIDTH-1:0] alucontrol,
+    output logic [               31:0] result,
+    output logic                       zero
 );
 
-  wire signed [31:0] signed_a = $signed(a);
-  wire signed [31:0] signed_b = $signed(b);
+  logic signed [31:0] signed_a;
+  logic signed [31:0] signed_b;
 
-  always @* begin
+  assign signed_a = $signed(a);
+  assign signed_b = $signed(b);
+
+  always_comb begin
     case (alucontrol)
       `ALU_CTRL_AUIPC, `ALU_CTRL_ADD_ADDI: result = a + b;
       `ALU_CTRL_SUB:                       result = a - b;
@@ -55,4 +59,7 @@ module alu (
   end
 
   assign zero = !result[0];
+
 endmodule
+
+`default_nettype wire

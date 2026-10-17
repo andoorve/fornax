@@ -1,6 +1,6 @@
 `default_nettype none
 `timescale 1ns / 1ps
-`include "core_defines.vh"
+`include "core_defines.svh"
 
 module ctlpath_tb;
   reg        inst_vld      = 1'b0;

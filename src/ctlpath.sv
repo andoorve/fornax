@@ -2,41 +2,43 @@
 // SPDX-License-Identifier: Apache-2.0
 
 `default_nettype none
-`include "core_defines.vh"
+`include "core_defines.svh"
 
 module ctlpath (
     // From fetch
-    input wire inst_vld,
+    input logic inst_vld,
 
     // From backend (decode + execute)
-    input wire [2:0] funct3,
-    input wire       reg_wen_dec,
-    input wire       is_branch,
-    input wire       is_jal,
-    input wire       is_jalr,
-    input wire       is_load,
-    input wire       is_store,
-    input wire       alu_zero,
+    input logic [2:0] funct3,
+    input logic       reg_wen_dec,
+    input logic       is_branch,
+    input logic       is_jal,
+    input logic       is_jalr,
+    input logic       is_load,
+    input logic       is_store,
+    input logic       alu_zero,
 
     // From LSU
-    input wire lsu_req_ready,
-    input wire lsu_resp_valid,
-    input wire lsu_busy,
+    input logic lsu_req_ready,
+    input logic lsu_resp_valid,
+    input logic lsu_busy,
 
     // To fetch
-    output wire stall,
-    output wire branch_taken,
+    output logic stall,
+    output logic branch_taken,
 
     // To backend (writeback)
-    output wire       reg_wen,
-    output reg  [1:0] wb_sel,
+    output logic       reg_wen,
+    output logic [1:0] wb_sel,
 
     // To LSU
-    output wire lsu_req_valid
+    output logic lsu_req_valid
 );
 
-  wire is_mem = is_load | is_store;
-  wire take_branch;
+  logic is_mem;
+  logic take_branch;
+
+  assign is_mem = is_load | is_store;
 
   control_transfer u_ctrl_xfer (
       .result_equal_zero(alu_zero),
@@ -58,11 +60,14 @@ module ctlpath (
   assign reg_wen       = inst_vld & reg_wen_dec & (is_mem ? lsu_resp_valid : 1'b1);
 
   // Writeback source mux select
-  always @* begin
+  always_comb begin
     if (is_load) wb_sel = `WB_SEL_MEM;
     else if (is_jal | is_jalr) wb_sel = `WB_SEL_PC4;
     else wb_sel = `WB_SEL_ALU;
   end
+
+  logic _unused_ok;
+  assign _unused_ok = &{1'b0, lsu_req_ready, lsu_busy};
 
 endmodule
 

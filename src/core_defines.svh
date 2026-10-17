@@ -1,5 +1,5 @@
 //-----------------------------------------------------------------------------
-// core_defines.vh
+// core_defines.svh
 //
 // RV32I opcode / funct3 / funct7 encodings and per-instruction match
 // constants. SystemVerilog-compatible (`include from .sv files).
@@ -15,8 +15,8 @@
 //   U-type:  imm[31:12] | rd | opcode
 //   J-type:  imm[20].. | rd | opcode
 //-----------------------------------------------------------------------------
-`ifndef CORE_DEFINES_VH
-`define CORE_DEFINES_VH
+`ifndef CORE_DEFINES_SVH
+`define CORE_DEFINES_SVH
 
 //-----------------------------------------------------------------------------
 // Word width (RV32)
@@ -194,4 +194,4 @@
 //   LUI, AUIPC
 // Synchronization / control (I-type)
 //   FENCE, ECALL, EBREAK
-`endif // CORE_DEFINES_VH
+`endif // CORE_DEFINES_SVH

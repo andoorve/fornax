@@ -34,17 +34,17 @@
 
 module chip_top #(
     // Power/ground pads for I/O
-    parameter NUM_DVDD_PADS = `NUM_DVDD_PADS,
-    parameter NUM_DVSS_PADS = `NUM_DVSS_PADS,
+    parameter integer NUM_DVDD_PADS = `NUM_DVDD_PADS,
+    parameter integer NUM_DVSS_PADS = `NUM_DVSS_PADS,
 
     // Power/ground pads for core
-    parameter NUM_VDD_PADS = `NUM_VDD_PADS,
-    parameter NUM_VSS_PADS = `NUM_VSS_PADS,
+    parameter integer NUM_VDD_PADS = `NUM_VDD_PADS,
+    parameter integer NUM_VSS_PADS = `NUM_VSS_PADS,
 
     // Signal pads
-    parameter NUM_INPUT_PADS  = `NUM_INPUT_PADS,
-    parameter NUM_BIDIR_PADS  = `NUM_BIDIR_PADS,
-    parameter NUM_ANALOG_PADS = `NUM_ANALOG_PADS
+    parameter integer NUM_INPUT_PADS  = `NUM_INPUT_PADS,
+    parameter integer NUM_BIDIR_PADS  = `NUM_BIDIR_PADS,
+    parameter integer NUM_ANALOG_PADS = `NUM_ANALOG_PADS
 ) (
 `ifdef USE_POWER_PINS
     inout wire VDD,
@@ -62,21 +62,21 @@ module chip_top #(
     inout wire [NUM_ANALOG_PADS-1:0] analog_PAD
 );
 
-  wire clk_PAD2CORE;
-  wire rst_n_PAD2CORE;
+  logic clk_PAD2CORE;
+  logic rst_n_PAD2CORE;
 
-  wire [NUM_INPUT_PADS-1:0] input_PAD2CORE;
-  wire [NUM_INPUT_PADS-1:0] input_CORE2PAD_PU;
-  wire [NUM_INPUT_PADS-1:0] input_CORE2PAD_PD;
+  logic [NUM_INPUT_PADS-1:0] input_PAD2CORE;
+  logic [NUM_INPUT_PADS-1:0] input_CORE2PAD_PU;
+  logic [NUM_INPUT_PADS-1:0] input_CORE2PAD_PD;
 
-  wire [NUM_BIDIR_PADS-1:0] bidir_PAD2CORE;
-  wire [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD;
-  wire [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_OE;
-  wire [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_CS;
-  wire [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_SL;
-  wire [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_IE;
-  wire [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_PU;
-  wire [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_PD;
+  logic [NUM_BIDIR_PADS-1:0] bidir_PAD2CORE;
+  logic [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD;
+  logic [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_OE;
+  logic [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_CS;
+  logic [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_SL;
+  logic [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_IE;
+  logic [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_PU;
+  logic [NUM_BIDIR_PADS-1:0] bidir_CORE2PAD_PD;
 
   // In the foundry pads, the I/O and
   // core voltage domains are shorted

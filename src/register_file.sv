@@ -21,25 +21,26 @@
 `default_nettype none
 
 module register_file (
-    input  wire        clk,
-    input  wire        we,
-    input  wire [ 4:0] A1,
-    input  wire [ 4:0] A2,
-    input  wire [ 4:0] A3,
-    input  wire [31:0] wd,
-    output wire [31:0] rd1,
-    output wire [31:0] rd2
+    input  logic        clk,
+    input  logic        we,
+    input  logic [ 4:0] A1,
+    input  logic [ 4:0] A2,
+    input  logic [ 4:0] A3,
+    input  logic [31:0] wd,
+    output logic [31:0] rd1,
+    output logic [31:0] rd2
 );
-  reg [31:0] registers[1:31];
+  logic [31:0] registers[1:31];
 
-  always @(posedge clk) begin
-
-    if (we && A3 != 0) begin
+  always_ff @(posedge clk) begin
+    if (we && A3 != 5'd0) begin
       registers[A3] <= wd;
     end
   end
 
-  assign rd1 = A1 != 0 ? registers[A1] : 32'b0;
-  assign rd2 = A2 != 0 ? registers[A2] : 32'b0;
+  assign rd1 = (A1 != 5'd0) ? registers[A1] : 32'b0;
+  assign rd2 = (A2 != 5'd0) ? registers[A2] : 32'b0;
 
 endmodule
+
+`default_nettype wire

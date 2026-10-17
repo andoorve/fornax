@@ -18,7 +18,7 @@
  * limitations under the License.
  */
 
-`default_nettype none `timescale 1ns / 1ps
+`default_nettype none
 
 module sdram_ctrl #(
 
@@ -27,7 +27,7 @@ module sdram_ctrl #(
     parameter integer       TRP_NS   = 15,    // Verified
     parameter integer       TRCD_NS  = 15,    // Verified
     parameter integer       TCH_NS   = 2,     // Verified
-    parameter         [2:0] CAS      = 3'd2,  // CAS Latency 2
+    parameter logic   [2:0] CAS      = 3'd2,  // CAS Latency 2
     parameter integer       TRFC_NS  = 66,    // Datasheet TRC_NS = 55
     // parameter integer       TWR_NS   = 15, Deleted
     parameter integer       TREFI_NS = 7800,  // Verified
@@ -41,41 +41,39 @@ module sdram_ctrl #(
     parameter integer READ_NEGEDGE_DFLT   = 1,
     parameter integer READ_EXTRA_CYC_DFLT = 0
 ) (
-    input wire clk,
-    input wire resetn,
+    input logic clk,
+    input logic resetn,
 
-    input  wire [24:0] addr,
-    input  wire [31:0] din,
-    input  wire [ 3:0] wmask,
-    input  wire        valid,
-    output reg  [31:0] dout,
-    output reg         ready,
-    output reg         init_done,
+    input  logic [24:0] addr,
+    input  logic [31:0] din,
+    input  logic [ 3:0] wmask,
+    input  logic        valid,
+    output logic [31:0] dout,
+    output logic        ready,
+    output logic        init_done,
 
-    input  wire        cfg_wr,
-    input  wire        cfg_rd,
-    input  wire [ 5:0] cfg_addr,
-    input  wire [31:0] cfg_wdata,
-    output reg  [31:0] cfg_rdata,
-    output reg         cfg_done,
+    input  logic        cfg_wr,
+    input  logic        cfg_rd,
+    input  logic [ 5:0] cfg_addr,
+    input  logic [31:0] cfg_wdata,
+    output logic [31:0] cfg_rdata,
+    output logic        cfg_done,
 
-    output wire        sdram_clk,
-    output wire        sdram_cke,
-    output wire [ 1:0] sdram_dqm,
-    output wire [12:0] sdram_addr,
-    output wire [ 1:0] sdram_ba,
-    output wire        sdram_csn,
-    output wire        sdram_wen,
-    output wire        sdram_rasn,
-    output wire        sdram_casn,
-    input  wire [15:0] sdram_dq_in,
-    output wire [15:0] sdram_dq_out,
-    output wire        sdram_dq_oe
+    output logic        sdram_clk,
+    output logic        sdram_cke,
+    output logic [ 1:0] sdram_dqm,
+    output logic [12:0] sdram_addr,
+    output logic [ 1:0] sdram_ba,
+    output logic        sdram_csn,
+    output logic        sdram_wen,
+    output logic        sdram_rasn,
+    output logic        sdram_casn,
+    input  logic [15:0] sdram_dq_in,
+    output logic [15:0] sdram_dq_out,
+    output logic        sdram_dq_oe
 );
 
-  function integer ns2cyc;
-    input integer ns;
-    input integer f_mhz;
+  function automatic integer ns2cyc(input integer ns, input integer f_mhz);
     integer num;
     begin
       num = ns * f_mhz + 999;
@@ -104,15 +102,17 @@ module sdram_ctrl #(
   localparam integer TDAL_CYC_DFLT = TWR_CYC_DFLT + TRP_CYC_DFLT;
   localparam integer TREFI_CYC_DFLT = ns2cyc(TREFI_NS, SDRAM_CLK_FREQ);
 
-  localparam [2:0] BURST_LENGTH = 3'b001;  // A[2:0]
-  localparam ACCESS_TYPE = 1'b0;  // A[3:3]
+  localparam logic [2:0] BURST_LENGTH = 3'b001;  // A[2:0]
+  localparam logic ACCESS_TYPE = 1'b0;  // A[3:3]
   // CAS LATENCY A[6:4]
-  localparam [1:0] OP_MODE = 2'b00;  // A[8:7] UNUSED
-  localparam NO_WRITE_BURST = 1'b0;  // A[9:9]
+  localparam logic [1:0] OP_MODE = 2'b00;  // A[8:7] UNUSED
+  localparam logic NO_WRITE_BURST = 1'b0;  // A[9:9]
   // BS[1:0] and A[12:10] should be 0
 
-  wire [12:0] col_ap = {3'b001, addr[10:2], 1'b0};
-  wire [12:0] col_ko = {3'b000, addr[10:2], 1'b0};
+  logic [12:0] col_ap;
+  logic [12:0] col_ko;
+  assign col_ap = {3'b001, addr[10:2], 1'b0};
+  assign col_ko = {3'b000, addr[10:2], 1'b0};
 
   initial begin
     $display("====================================================");
@@ -145,116 +145,118 @@ module sdram_ctrl #(
     $display("====================================================");
   end
 
-  localparam [3:0] CMD_MRS = 4'b0000;
-  localparam [3:0] CMD_ACT = 4'b0011;
-  localparam [3:0] CMD_READ = 4'b0101;
-  localparam [3:0] CMD_WRITE = 4'b0100;
-  localparam [3:0] CMD_BST = 4'b0110;
-  localparam [3:0] CMD_PRE = 4'b0010;
-  localparam [3:0] CMD_REF = 4'b0001;
-  localparam [3:0] CMD_NOP = 4'b0111;
+  localparam logic [3:0] CMD_MRS   = 4'b0000;
+  localparam logic [3:0] CMD_ACT   = 4'b0011;
+  localparam logic [3:0] CMD_READ  = 4'b0101;
+  localparam logic [3:0] CMD_WRITE = 4'b0100;
+  localparam logic [3:0] CMD_PRE   = 4'b0010;
+  localparam logic [3:0] CMD_REF   = 4'b0001;
+  localparam logic [3:0] CMD_NOP   = 4'b0111;
 
-  reg [3:0] command, command_nxt;
-  reg cke, cke_nxt;
-  reg [1:0] dqm, dqm_nxt;
-  reg [12:0] saddr, saddr_nxt;
-  reg [1:0] ba, ba_nxt;
-  reg [15:0] dq, dq_nxt;
-  reg oe, oe_nxt;
+  logic [3:0] command, command_nxt;
+  logic cke, cke_nxt;
+  logic [1:0] dqm, dqm_nxt;
+  logic [12:0] saddr, saddr_nxt;
+  logic [1:0] ba, ba_nxt;
+  logic [15:0] dq, dq_nxt;
+  logic oe, oe_nxt;
 
-  assign sdram_clk = ~clk;
+  assign sdram_clk                                      = ~clk;
 
-  assign sdram_cke   = cke;
-  assign sdram_addr  = saddr;
-  assign sdram_dqm   = dqm;
+  assign sdram_cke                                      = cke;
+  assign sdram_addr                                     = saddr;
+  assign sdram_dqm                                      = dqm;
   assign {sdram_csn, sdram_rasn, sdram_casn, sdram_wen} = command;
-  assign sdram_ba    = ba;
-  assign sdram_dq_oe = oe;
-  assign sdram_dq_out= dq;
+  assign sdram_ba                                       = ba;
+  assign sdram_dq_oe                                    = oe;
+  assign sdram_dq_out                                   = dq;
 
-  reg [15:0] dq_negedge;
-  always @(negedge clk) begin
+  logic [15:0] dq_negedge;
+  always_ff @(negedge clk) begin
     if (!resetn) dq_negedge <= 16'h0000;
     else dq_negedge <= sdram_dq_in;
   end
-  wire [15:0] dq_rd;
+  logic [15:0] dq_rd;
 
-  reg [2:0] cap_cas_lat, cap_cas_lat_nxt;
-  reg cap_read_negedge, cap_read_negedge_nxt;
-  reg [3:0] cap_read_extra_cyc, cap_read_extra_cyc_nxt;
+  logic [2:0] cap_cas_lat, cap_cas_lat_nxt;
+  logic cap_read_negedge, cap_read_negedge_nxt;
+  logic [3:0] cap_read_extra_cyc, cap_read_extra_cyc_nxt;
   assign dq_rd = (cap_read_negedge) ? dq_negedge : sdram_dq_in;
 
-  localparam RESET = 0;
-  localparam ASSERT_CKE = 1;
-  localparam INIT_PRE_ALL = 2;
-  localparam INIT_REF0 = 3;
-  localparam INIT_REF1 = 4;
-  localparam INIT_MRS = 5;
-  localparam IDLE = 6;
-  localparam ACTIVATE = 7;
-  localparam PRE_BANK = 8;
-  localparam PRE_ALL = 9;
-  localparam REFRESH = 10;
-  localparam READ_CMD = 11;
-  localparam READ_L = 12;
-  localparam READ_H = 13;
-  localparam WRITE_L = 14;
-  localparam WRITE_H = 15;
-  localparam WAIT_STATE = 16;
+  localparam integer STATE_W = 5;
+  localparam logic [STATE_W-1:0] RESET = 5'd0;
+  localparam logic [STATE_W-1:0] ASSERT_CKE = 5'd1;
+  localparam logic [STATE_W-1:0] INIT_PRE_ALL = 5'd2;
+  localparam logic [STATE_W-1:0] INIT_REF0 = 5'd3;
+  localparam logic [STATE_W-1:0] INIT_REF1 = 5'd4;
+  localparam logic [STATE_W-1:0] INIT_MRS = 5'd5;
+  localparam logic [STATE_W-1:0] IDLE = 5'd6;
+  localparam logic [STATE_W-1:0] ACTIVATE = 5'd7;
+  localparam logic [STATE_W-1:0] PRE_BANK = 5'd8;
+  localparam logic [STATE_W-1:0] PRE_ALL = 5'd9;
+  localparam logic [STATE_W-1:0] REFRESH = 5'd10;
+  localparam logic [STATE_W-1:0] READ_CMD = 5'd11;
+  localparam logic [STATE_W-1:0] READ_L = 5'd12;
+  localparam logic [STATE_W-1:0] READ_H = 5'd13;
+  localparam logic [STATE_W-1:0] WRITE_L = 5'd14;
+  localparam logic [STATE_W-1:0] WRITE_H = 5'd15;
+  localparam logic [STATE_W-1:0] WAIT_STATE = 5'd16;
 
-  localparam STATE_W = 5;
-  reg [STATE_W-1:0] state, state_nxt;
-  reg [STATE_W-1:0] ret_state, ret_state_nxt;
-  localparam WAIT_W = 16;
-  reg [WAIT_W-1:0] wait_cnt, wait_cnt_nxt;
+  logic [STATE_W-1:0] state, state_nxt;
+  logic [STATE_W-1:0] ret_state, ret_state_nxt;
+  localparam integer WAIT_W = 16;
+  logic [WAIT_W-1:0] wait_cnt, wait_cnt_nxt;
 
-  reg        ready_nxt;
-  reg [31:0] dout_nxt;
-  reg update_ready, update_ready_nxt;
-  reg init_done_nxt;
+  logic        ready_nxt;
+  logic [31:0] dout_nxt;
+  logic update_ready, update_ready_nxt;
+  logic init_done_nxt;
 
-  reg [15:0] ref_timer, ref_timer_nxt;
-  reg [3:0] ref_credit, ref_credit_nxt;
+  logic [15:0] ref_timer, ref_timer_nxt;
+  logic [3:0] ref_credit, ref_credit_nxt;
 
-  wire [ 1:0] cur_bank_w = addr[22:21];
-  wire [12:0] cur_row_w = {addr[24:23], addr[20:10]};
+  logic [ 1:0] cur_bank_w;
+  logic [12:0] cur_row_w;
+  assign cur_bank_w = addr[22:21];
+  assign cur_row_w  = {addr[24:23], addr[20:10]};
 
-  reg [3:0] bank_open_valid, bank_open_valid_nxt;
-  reg [12:0] open_row0, open_row1, open_row2, open_row3;
-  reg [12:0] open_row0_nxt, open_row1_nxt, open_row2_nxt, open_row3_nxt;
+  logic [3:0] bank_open_valid, bank_open_valid_nxt;
+  logic [12:0] open_row0, open_row1, open_row2, open_row3;
+  logic [12:0] open_row0_nxt, open_row1_nxt, open_row2_nxt, open_row3_nxt;
 
-  reg [12:0] open_row_cur;
-  always @* begin
+  logic [12:0] open_row_cur;
+  always_comb begin
     case (cur_bank_w)
-      2'd0: open_row_cur = open_row0;
-      2'd1: open_row_cur = open_row1;
-      2'd2: open_row_cur = open_row2;
+      2'd0:    open_row_cur = open_row0;
+      2'd1:    open_row_cur = open_row1;
+      2'd2:    open_row_cur = open_row2;
       default: open_row_cur = open_row3;
     endcase
   end
-  wire same_row_hit = (bank_open_valid[cur_bank_w] == 1'b1) && (open_row_cur == cur_row_w);
+  logic same_row_hit;
+  assign same_row_hit = (bank_open_valid[cur_bank_w] == 1'b1) && (open_row_cur == cur_row_w);
 
-  reg [15:0] tim_trp_cyc, tim_trp_cyc_nxt;
-  reg [15:0] tim_trcd_cyc, tim_trcd_cyc_nxt;
-  reg [15:0] tim_tmrd_cyc, tim_tmrd_cyc_nxt;
-  reg [15:0] tim_trfc_cyc, tim_trfc_cyc_nxt;
-  reg [15:0] tim_twr_cyc, tim_twr_cyc_nxt;
-  reg [15:0] tim_tdal_cyc, tim_tdal_cyc_nxt;
-  reg [15:0] tim_trefi_cyc, tim_trefi_cyc_nxt;
+  logic [15:0] tim_trp_cyc, tim_trp_cyc_nxt;
+  logic [15:0] tim_trcd_cyc, tim_trcd_cyc_nxt;
+  logic [15:0] tim_tmrd_cyc, tim_tmrd_cyc_nxt;
+  logic [15:0] tim_trfc_cyc, tim_trfc_cyc_nxt;
+  logic [15:0] tim_twr_cyc, tim_twr_cyc_nxt;
+  logic [15:0] tim_tdal_cyc, tim_tdal_cyc_nxt;
+  logic [15:0] tim_trefi_cyc, tim_trefi_cyc_nxt;
 
-  reg pol_keep_open, pol_keep_open_nxt;
+  logic pol_keep_open, pol_keep_open_nxt;
 
-  reg [3:0] ref_credits_max, ref_credits_max_nxt;
-  reg [3:0] ref_force_thresh, ref_force_thresh_nxt;
-  reg [3:0] ref_soft_thresh, ref_soft_thresh_nxt;
+  logic [3:0] ref_credits_max, ref_credits_max_nxt;
+  logic [3:0] ref_force_thresh, ref_force_thresh_nxt;
+  logic [3:0] ref_soft_thresh, ref_soft_thresh_nxt;
 
-  reg ctl_mrs_pulse, ctl_mrs_pulse_nxt;
-  reg ctl_reinit_pulse, ctl_reinit_pulse_nxt;
+  logic ctl_mrs_pulse, ctl_mrs_pulse_nxt;
+  logic ctl_reinit_pulse, ctl_reinit_pulse_nxt;
 
-  reg [31:0] cfg_rdata_nxt;
-  reg        cfg_done_nxt;
+  logic [31:0] cfg_rdata_nxt;
+  logic        cfg_done_nxt;
 
-  always @(posedge clk) begin
+  always_ff @(posedge clk) begin
     if (!resetn) begin
       state              <= RESET;
       ret_state          <= RESET;
@@ -352,7 +354,7 @@ module sdram_ctrl #(
     end
   end
 
-  always @* begin
+  always_comb begin
 
     state_nxt           = state;
     init_done_nxt       = init_done;
@@ -434,22 +436,22 @@ module sdram_ctrl #(
 
     if (cfg_rd) begin
       case (cfg_addr)
-        6'h00:   cfg_rdata_nxt <= {16'h0, tim_trp_cyc};
-        6'h01:   cfg_rdata_nxt <= {16'h0, tim_trcd_cyc};
-        6'h02:   cfg_rdata_nxt <= {16'h0, tim_tmrd_cyc};
-        6'h03:   cfg_rdata_nxt <= {16'h0, tim_trfc_cyc};
-        6'h04:   cfg_rdata_nxt <= {16'h0, tim_twr_cyc};
-        6'h05:   cfg_rdata_nxt <= {16'h0, tim_tdal_cyc};
-        6'h06:   cfg_rdata_nxt <= {16'h0, tim_trefi_cyc};
-        6'h07:   cfg_rdata_nxt <= {29'h0, cap_cas_lat};
-        6'h08:   cfg_rdata_nxt <= {31'h0, pol_keep_open};
-        6'h09:   cfg_rdata_nxt <= {31'h0, cap_read_negedge};
-        6'h0A:   cfg_rdata_nxt <= {28'h0, cap_read_extra_cyc};
-        6'h0B:   cfg_rdata_nxt <= {28'h0, ref_credits_max};
-        6'h0C:   cfg_rdata_nxt <= {28'h0, ref_force_thresh};
-        6'h0D:   cfg_rdata_nxt <= {28'h0, ref_soft_thresh};
-        6'h11:   cfg_rdata_nxt <= {31'h0, init_done};
-        default: cfg_rdata_nxt <= 32'h0;
+        6'h00:   cfg_rdata_nxt = {16'h0, tim_trp_cyc};
+        6'h01:   cfg_rdata_nxt = {16'h0, tim_trcd_cyc};
+        6'h02:   cfg_rdata_nxt = {16'h0, tim_tmrd_cyc};
+        6'h03:   cfg_rdata_nxt = {16'h0, tim_trfc_cyc};
+        6'h04:   cfg_rdata_nxt = {16'h0, tim_twr_cyc};
+        6'h05:   cfg_rdata_nxt = {16'h0, tim_tdal_cyc};
+        6'h06:   cfg_rdata_nxt = {16'h0, tim_trefi_cyc};
+        6'h07:   cfg_rdata_nxt = {29'h0, cap_cas_lat};
+        6'h08:   cfg_rdata_nxt = {31'h0, pol_keep_open};
+        6'h09:   cfg_rdata_nxt = {31'h0, cap_read_negedge};
+        6'h0A:   cfg_rdata_nxt = {28'h0, cap_read_extra_cyc};
+        6'h0B:   cfg_rdata_nxt = {28'h0, ref_credits_max};
+        6'h0C:   cfg_rdata_nxt = {28'h0, ref_force_thresh};
+        6'h0D:   cfg_rdata_nxt = {28'h0, ref_soft_thresh};
+        6'h11:   cfg_rdata_nxt = {31'h0, init_done};
+        default: cfg_rdata_nxt = 32'h0;
       endcase
       cfg_done_nxt = 1'b1;
     end
@@ -489,7 +491,7 @@ module sdram_ctrl #(
       end
       INIT_MRS: begin
         command_nxt   = CMD_MRS;
-        saddr_nxt     = {1'b0, NO_WRITE_BURST, OP_MODE, cap_cas_lat, ACCESS_TYPE, BURST_LENGTH};
+        saddr_nxt     = {3'b000, NO_WRITE_BURST, OP_MODE, cap_cas_lat, ACCESS_TYPE, BURST_LENGTH};
         wait_cnt_nxt  = tim_tmrd_cyc;
         ret_state_nxt = IDLE;
         state_nxt     = WAIT_STATE;
@@ -604,7 +606,7 @@ module sdram_ctrl #(
         dqm_nxt       = 2'b00;
         ba_nxt        = cur_bank_w;
         saddr_nxt     = pol_keep_open ? col_ko : col_ap;
-        wait_cnt_nxt  = cap_cas_lat + cap_read_extra_cyc;
+        wait_cnt_nxt  = 16'(cap_cas_lat) + 16'(cap_read_extra_cyc);
         ret_state_nxt = READ_L;
         state_nxt     = WAIT_STATE;
       end
@@ -688,6 +690,9 @@ module sdram_ctrl #(
       end
     endcase
   end
+
+  logic _unused_ok;
+  assign _unused_ok = &{1'b0, addr[1:0], cfg_wdata[31:16]};
 
 endmodule
 

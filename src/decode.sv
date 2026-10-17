@@ -1,26 +1,30 @@
-`include "core_defines.vh"
+// SPDX-FileCopyrightText: © 2025 XXX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+`default_nettype none
+`include "core_defines.svh"
 
 module decode (
-    input wire [31:0] instr,
+    input logic [31:0] instr,
 
     output logic [`ALU_CTRL_WIDTH-1:0] alu_ctrl,
-    output logic [31:0] imm,
+    output logic [               31:0] imm,
 
-    output wire [4:0] reg_s1,
-    output wire [4:0] reg_s2,
-    output wire [4:0] reg_d,
-    output wire [2:0] funct3,
-    output reg reg_wen,
+    output logic [4:0] reg_s1,
+    output logic [4:0] reg_s2,
+    output logic [4:0] reg_d,
+    output logic [2:0] funct3,
+    output logic       reg_wen,
 
-    output reg rs2_imm_sel,  // 1: ALU operand B = immediate, 0: register rs2
-    output reg rs1_pc_sel,   // 1: ALU operand A = PC,         0: register rs1
+    output logic rs2_imm_sel,  // 1: ALU operand B = immediate, 0: register rs2
+    output logic rs1_pc_sel,   // 1: ALU operand A = PC,         0: register rs1
 
-    output reg is_branch,
-    output reg is_jalr,
-    output reg is_jal,
-    output reg is_load,
-    output reg is_store,
-    output reg is_scratchpad
+    output logic is_branch,
+    output logic is_jalr,
+    output logic is_jal,
+    output logic is_load,
+    output logic is_store,
+    output logic is_scratchpad
 );
 
   assign reg_s1 = instr[19:15];
@@ -155,3 +159,5 @@ module decode (
   end
 
 endmodule
+
+`default_nettype wire

@@ -9,7 +9,7 @@ module scratchpad #(
     parameter integer DATA_WIDTH = 32
 ) (
     input logic                      clk,
-    input logic                      resetn,
+    input logic                      rst_n,
 `ifdef USE_POWER_PINS
     inout wire                       VDD,
     inout wire                       VSS,
@@ -26,17 +26,17 @@ module scratchpad #(
       .DEPTH(ROWS),
       .WIDTH(DATA_WIDTH)
   ) u_mem (
-      .clk   (clk),
-      .resetn(resetn),
-      .we    (we),
-      .wmask (wmask),
+      .clk  (clk),
+      .rst_n(rst_n),
+      .we   (we),
+      .wmask(wmask),
 `ifdef USE_POWER_PINS
-      .VDD   (VDD),
-      .VSS   (VSS),
+      .VDD  (VDD),
+      .VSS  (VSS),
 `endif
-      .addr  (addr),
-      .din   (wdata),
-      .dout  (rdata)
+      .addr (addr),
+      .din  (wdata),
+      .dout (rdata)
   );
 
 endmodule

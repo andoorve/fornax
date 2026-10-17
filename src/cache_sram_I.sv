@@ -20,14 +20,14 @@
 
 `default_nettype none
 
-module cache_sram_I$ #(
+module cache_sram_I #(
     parameter integer NUM_LINES  = 128,
     parameter integer LINE_BYTES = 4,
     parameter integer ADDR_WIDTH = 32,
     parameter integer DATA_WIDTH = 32
 ) (
     input logic clk,
-    input logic resetn,
+    input logic rst_n,
 `ifdef USE_POWER_PINS
     inout wire  VDD,
     inout wire  VSS,
@@ -56,11 +56,11 @@ module cache_sram_I$ #(
 
   initial begin
     if ((NUM_LINES % 128) != 0)
-      $fatal(1, "cache_sram_I$: NUM_LINES (%0d) must be a multiple of 128.", NUM_LINES);
+      $fatal(1, "cache_sram_I: NUM_LINES (%0d) must be a multiple of 128.", NUM_LINES);
     if ((LINE_BYTES * 8) != DATA_WIDTH)
       $fatal(
           1,
-          "cache_sram_I$: LINE_BYTES*8 (%0d) must equal DATA_WIDTH (%0d).",
+          "cache_sram_I: LINE_BYTES*8 (%0d) must equal DATA_WIDTH (%0d).",
           LINE_BYTES * 8,
           DATA_WIDTH
       );
@@ -75,7 +75,7 @@ module cache_sram_I$ #(
   logic [ TAG_BITS-1:0] tag_q;
 
   always_ff @(posedge clk) begin
-    if (!resetn || flush) begin
+    if (!rst_n || flush) begin
       idx_q <= '0;
       tag_q <= '0;
     end else if (re) begin
@@ -95,29 +95,29 @@ module cache_sram_I$ #(
   logic write_sel_way0, write_sel_way1;
 
   sram128_sp u_mem_way0 (
-      .clk   (clk),
-      .resetn(resetn),
-      .we    (write_sel_way0),
+      .clk  (clk),
+      .rst_n(rst_n),
+      .we   (write_sel_way0),
 `ifdef USE_POWER_PINS
-      .VDD   (VDD),
-      .VSS   (VSS),
+      .VDD  (VDD),
+      .VSS  (VSS),
 `endif
-      .addr  (sram_idx),
-      .din   ({PAD_BITS'(0), sram_tag, wdata}),
-      .dout  (packed_out0)
+      .addr (sram_idx),
+      .din  ({PAD_BITS'(0), sram_tag, wdata}),
+      .dout (packed_out0)
   );
 
   sram128_sp u_mem_way1 (
-      .clk   (clk),
-      .resetn(resetn),
-      .we    (write_sel_way1),
+      .clk  (clk),
+      .rst_n(rst_n),
+      .we   (write_sel_way1),
 `ifdef USE_POWER_PINS
-      .VDD   (VDD),
-      .VSS   (VSS),
+      .VDD  (VDD),
+      .VSS  (VSS),
 `endif
-      .addr  (sram_idx),
-      .din   ({PAD_BITS'(0), sram_tag, wdata}),
-      .dout  (packed_out1)
+      .addr (sram_idx),
+      .din  ({PAD_BITS'(0), sram_tag, wdata}),
+      .dout (packed_out1)
   );
 
   localparam integer DATA_LO = 0;
@@ -166,7 +166,7 @@ module cache_sram_I$ #(
   end
 
   always_ff @(posedge clk) begin
-    if (!resetn) begin
+    if (!rst_n) begin
       valid0 <= '0;
       valid1 <= '0;
       lru    <= '0;
@@ -207,7 +207,7 @@ module cache_sram_I$ #(
 
   logic re_q;
   always_ff @(posedge clk) begin
-    if (!resetn || flush) re_q <= 1'b0;
+    if (!rst_n || flush) re_q <= 1'b0;
     else re_q <= re;
   end
   logic re_rise;
@@ -215,7 +215,7 @@ module cache_sram_I$ #(
 
   logic hit_q, re_rise_d;
   always_ff @(posedge clk) begin
-    if (!resetn || flush) begin
+    if (!rst_n || flush) begin
       hit_q     <= 1'b0;
       re_rise_d <= 1'b0;
     end else begin
@@ -237,7 +237,7 @@ module cache_sram_I$ #(
   real hr_tot, hr_win, occ_tot, occ_win;
 
   always_ff @(posedge clk) begin
-    if (!resetn || flush) begin
+    if (!rst_n || flush) begin
       cnt_access       <= 0;
       cnt_hit          <= 0;
       cnt_miss         <= 0;

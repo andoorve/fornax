@@ -2,16 +2,16 @@
 `timescale 1ns / 1ps
 
 module register_file_tb;
-  reg         clk = 1'b0;
+  logic clk = 1'b0;
   always #5 clk = ~clk;
 
-  reg         we = 1'b0;
-  reg  [ 4:0] A1 = 5'd0;
-  reg  [ 4:0] A2 = 5'd0;
-  reg  [ 4:0] A3 = 5'd0;
-  reg  [31:0] wd = 32'd0;
-  wire [31:0] rd1;
-  wire [31:0] rd2;
+  logic        we = 1'b0;
+  logic [ 4:0] A1 = 5'd0;
+  logic [ 4:0] A2 = 5'd0;
+  logic [ 4:0] A3 = 5'd0;
+  logic [31:0] wd = 32'd0;
+  logic [31:0] rd1;
+  logic [31:0] rd2;
 
   register_file u_dut (
       .clk(clk),
@@ -33,9 +33,14 @@ module register_file_tb;
 
     // 1. x0 must always read 0 even after write attempt
     @(negedge clk);
-    we = 1'b1; A3 = 5'd0; wd = 32'hDEAD_BEEF;
-    @(posedge clk); #1;
-    A1 = 5'd0; A2 = 5'd0; #1;
+    we = 1'b1;
+    A3 = 5'd0;
+    wd = 32'hDEAD_BEEF;
+    @(posedge clk);
+    #1;
+    A1 = 5'd0;
+    A2 = 5'd0;
+    #1;
     if (rd1 !== 32'd0 || rd2 !== 32'd0) begin
       $display("FAIL x0 write protection: rd1=%h rd2=%h", rd1, rd2);
       errors = errors + 1;
@@ -69,9 +74,13 @@ module register_file_tb;
 
     // 4. Verify we=0 does not overwrite
     @(negedge clk);
-    we = 1'b0; A3 = 5'd5; wd = 32'hFFFF_FFFF;
-    @(posedge clk); #1;
-    A1 = 5'd5; #1;
+    we = 1'b0;
+    A3 = 5'd5;
+    wd = 32'hFFFF_FFFF;
+    @(posedge clk);
+    #1;
+    A1 = 5'd5;
+    #1;
     if (rd1 === 32'hFFFF_FFFF) begin
       $display("FAIL we=0 overwrote x5");
       errors = errors + 1;

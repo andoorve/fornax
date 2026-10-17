@@ -2,20 +2,20 @@
 `timescale 1ns / 1ps
 
 module icache_tb;
-  reg         clk = 1'b0;
-  reg         resetn = 1'b0;
+  logic clk = 1'b0;
+  logic rst_n = 1'b0;
   always #5 clk = ~clk;
 
-  reg         flush       = 1'b0;
-  reg  [31:0] cpu_addr_i  = 32'd0;
-  reg         cpu_valid_i = 1'b0;
-  wire [31:0] cpu_dout_o;
-  wire        cpu_ready_o;
+  logic        flush = 1'b0;
+  logic [31:0] cpu_addr_i = 32'd0;
+  logic        cpu_valid_i = 1'b0;
+  logic [31:0] cpu_dout_o;
+  logic        cpu_ready_o;
 
-  wire [31:0] ram_addr_o;
-  reg  [31:0] ram_rdata_i = 32'd0;
-  wire        ram_valid_o;
-  reg         ram_ready_i = 1'b0;
+  logic [31:0] ram_addr_o;
+  logic [31:0] ram_rdata_i = 32'd0;
+  logic        ram_valid_o;
+  logic        ram_ready_i = 1'b0;
 
   icache #(
       .NUM_SETS  (128),
@@ -23,7 +23,7 @@ module icache_tb;
       .ADDR_WIDTH(32)
   ) u_dut (
       .clk        (clk),
-      .resetn     (resetn),
+      .rst_n      (rst_n),
       .flush      (flush),
       .cpu_addr_i (cpu_addr_i),
       .cpu_valid_i(cpu_valid_i),
@@ -37,9 +37,9 @@ module icache_tb;
 
   // Backing RAM model: 2-cycle latency on ram_valid_o, returns 0xC0DE_0000 ^ ram_addr_o
   integer ram_req_cnt = 0;
-  reg [1:0] ram_wait = 2'd0;
-  always @(posedge clk) begin
-    if (!resetn) begin
+  logic [1:0] ram_wait = 2'd0;
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
       ram_ready_i <= 1'b0;
       ram_rdata_i <= 32'd0;
       ram_wait    <= 2'd0;
@@ -63,7 +63,8 @@ module icache_tb;
   integer errors = 0;
 
   // Perform a single-word fetch from I$ (from IDLE -> STREAM/REFILL -> IDLE)
-  task icache_fetch(input [31:0] addr, input [31:0] exp_data, input [8*24:1] name);
+  task icache_fetch(input logic [31:0] addr, input logic [31:0] exp_data,
+                    input logic [8*24:1] name);
     begin
       @(negedge clk);
       cpu_addr_i  = addr;
@@ -73,9 +74,9 @@ module icache_tb;
         @(posedge clk);
         @(negedge clk);
       end
-      @(posedge clk); // latch cache_re
+      @(posedge clk);  // latch cache_re
       @(negedge clk);
-      cpu_valid_i = 1'b0; // return to IDLE after word arrives
+      cpu_valid_i = 1'b0;  // return to IDLE after word arrives
       // Wait for data ready in S_STREAM (hit) or S_REFILL (miss)
       while (!cpu_ready_o) begin
         @(posedge clk);
@@ -95,9 +96,9 @@ module icache_tb;
     $dumpfile("tb/icache_tb.vcd");
     $dumpvars(0, icache_tb);
     $display("--- Running icache_tb ---");
-    resetn = 1'b0;
+    rst_n = 1'b0;
     repeat (4) @(posedge clk);
-    resetn = 1'b1;
+    rst_n = 1'b1;
     repeat (2) @(posedge clk);
 
     // 1. Cold miss on 0x0000_0010

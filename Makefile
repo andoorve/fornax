@@ -131,18 +131,18 @@ librelane-padring: clone-pdk defines ## Only create the padring
 SRC_FILES := $(filter-out src/chip_top.sv,$(wildcard src/*.sv))
 
 lint: ## Lint SystemVerilog sources with Verilator (chip_core as top)
-	verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-TIMESCALEMOD \
+	verilator --lint-only -Wall -Wno-PINCONNECTEMPTY \
 		--top-module chip_core -Isrc \
 		-GNUM_INPUT_PADS=12 -GNUM_BIDIR_PADS=40 -GNUM_ANALOG_PADS=2 \
 		$(SRC_FILES)
 .PHONY: lint
 
-format: ## Format src/*.sv in place with verible
-	verible-verilog-format --inplace src/*.sv
+format: ## Format src/*.sv and tb/*.sv in place with verible
+	verible-verilog-format --inplace src/*.sv tb/*.sv
 .PHONY: format
 
 format-check: ## Check formatting without modifying files
-	@for f in src/*.sv; do verible-verilog-format --inplace=false - <"$$f" | diff -q "$$f" - >/dev/null || { echo "not formatted: $$f"; exit 1; }; done && echo "format-check: PASS"
+	@for f in src/*.sv tb/*.sv; do verible-verilog-format --inplace=false - <"$$f" | diff -q "$$f" - >/dev/null || { echo "not formatted: $$f"; exit 1; }; done && echo "format-check: PASS"
 
 test: ## Run SystemVerilog unit testbenches
 	iverilog -g2012 -I src -I tb -o tb/alu_tb.vvp src/alu.sv tb/alu_tb.sv && vvp tb/alu_tb.vvp

@@ -31,7 +31,7 @@ module icache #(
     parameter integer HASH_XOR_HI = 1
 ) (
     input logic clk,
-    input logic resetn,
+    input logic rst_n,
 `ifdef USE_POWER_PINS
     inout wire  VDD,
     inout wire  VSS,
@@ -113,26 +113,26 @@ module icache #(
   logic        cache_we;
   logic [31:0] cache_wdata;
 
-  cache_sram_I$ #(
+  cache_sram_I #(
       .NUM_LINES (NUM_SETS),
       .LINE_BYTES(LINE_BYTES),
       .ADDR_WIDTH(ADDR_WIDTH),
       .DATA_WIDTH(32)
   ) cache_I (
-      .clk   (clk),
-      .resetn(resetn),
+      .clk  (clk),
+      .rst_n(rst_n),
 `ifdef USE_POWER_PINS
-      .VDD   (VDD),
-      .VSS   (VSS),
+      .VDD  (VDD),
+      .VSS  (VSS),
 `endif
-      .flush (flush),
-      .idx   (idx),
-      .tag   (tag),
-      .we    (cache_we),
-      .re    (cache_re),
-      .wdata (cache_wdata),
-      .rdata (cache_rdata),
-      .hit   (cache_hit)
+      .flush(flush),
+      .idx  (idx),
+      .tag  (tag),
+      .we   (cache_we),
+      .re   (cache_re),
+      .wdata(cache_wdata),
+      .rdata(cache_rdata),
+      .hit  (cache_hit)
   );
 
   logic [ADDR_WIDTH-1:0] addr_q;
@@ -142,7 +142,7 @@ module icache #(
 
   logic [1:0] state, next_state;
   always_ff @(posedge clk) begin
-    if (!resetn) begin
+    if (!rst_n) begin
       state         <= S_IDLE;
       addr_q        <= '0;
       refill_data_q <= 32'b0;

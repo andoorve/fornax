@@ -42,7 +42,7 @@ module sdram_ctrl #(
     parameter integer READ_EXTRA_CYC_DFLT = 0
 ) (
     input logic clk,
-    input logic resetn,
+    input logic rst_n,
 
     input  logic [24:0] addr,
     input  logic [31:0] din,
@@ -173,7 +173,7 @@ module sdram_ctrl #(
 
   logic [15:0] dq_negedge;
   always_ff @(negedge clk) begin
-    if (!resetn) dq_negedge <= 16'h0000;
+    if (!rst_n) dq_negedge <= 16'h0000;
     else dq_negedge <= sdram_dq_in;
   end
   logic [15:0] dq_rd;
@@ -257,7 +257,7 @@ module sdram_ctrl #(
   logic        cfg_done_nxt;
 
   always_ff @(posedge clk) begin
-    if (!resetn) begin
+    if (!rst_n) begin
       state              <= RESET;
       ret_state          <= RESET;
       ready              <= 1'b0;

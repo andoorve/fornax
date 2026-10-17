@@ -12,7 +12,7 @@ module lsu #(
     parameter integer SP_ADDR_W  = 9
 ) (
     input logic clk,
-    input logic resetn,
+    input logic rst_n,
 
     // Pipeline interface
     input  logic                  req_valid,
@@ -136,7 +136,7 @@ module lsu #(
   assign resp_data  = op_store ? 32'd0 : load_ext;
 
   always_ff @(posedge clk) begin
-    if (!resetn) begin
+    if (!rst_n) begin
       state         <= S_IDLE;
       op_store      <= 1'b0;
       op_scratchpad <= 1'b0;

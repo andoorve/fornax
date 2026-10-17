@@ -25,7 +25,7 @@ module sram512_sp #(
     parameter integer WIDTH = 32
 ) (
     input  logic                     clk,
-    input  logic                     resetn,
+    input  logic                     rst_n,
     input  logic                     we,
     input  logic [    (WIDTH/8)-1:0] wmask,
 `ifdef USE_POWER_PINS
@@ -93,9 +93,9 @@ module sram512_sp #(
         logic       we_this;
         assign din8    = din[j*8+:8];
         assign we_this = we && wmask[j] && (bank_sel == BIDX);
-        gf180mcu_fd_ip_sram__sram512x8m8wm1_wrapper u_tile (
+        sram512x8m8wm1_wrapper u_tile (
             .CLK (clk),
-            .CEN (~resetn),
+            .CEN (~rst_n),
             .GWEN(~we_this),
             .WEN (we_this ? 8'h00 : 8'hFF),
             .A   (row),

@@ -20,7 +20,7 @@
 
 `default_nettype none
 
-module gf180mcu_fd_ip_sram__sram128x8m8wm1_wrapper (
+module sram128x8m8wm1_wrapper (
 `ifdef USE_POWER_PINS
     inout  wire        VDD,
     inout  wire        VSS,

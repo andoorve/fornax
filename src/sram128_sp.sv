@@ -25,7 +25,7 @@ module sram128_sp #(
     parameter integer WIDTH = 56
 ) (
     input  logic                     clk,
-    input  logic                     resetn,
+    input  logic                     rst_n,
     input  logic                     we,
 `ifdef USE_POWER_PINS
     inout  wire                      VDD,
@@ -92,9 +92,9 @@ module sram128_sp #(
         logic       we_this;
         assign din8    = din[j*8+:8];
         assign we_this = we && (bank_sel == BIDX);
-        gf180mcu_fd_ip_sram__sram128x8m8wm1_wrapper u_tile (
+        sram128x8m8wm1_wrapper u_tile (
             .CLK (clk),
-            .CEN (~resetn),
+            .CEN (~rst_n),
             .GWEN(~we_this),
             .WEN (we_this ? 8'h00 : 8'hFF),
             .A   (row),

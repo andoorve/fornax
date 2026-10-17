@@ -1,53 +1,53 @@
 `default_nettype none
 // LSU protocol test against fake multi-cycle SDRAM memory
-`timescale 1ns/1ps
+`timescale 1ns / 1ps
 
 module lsu_tb;
-  reg clk = 0, resetn = 0;
+  logic clk = 1'b0, rst_n = 1'b0;
   always #5 clk = ~clk;
 
   // pipeline side
-  reg                  req_valid = 0;
-  wire                 req_ready;
-  reg                  req_store = 0;
-  reg                  req_scratchpad = 0;
-  reg  [2:0]           req_ldtype = 0;
-  reg  [31:0]          req_addr = 0;
-  reg  [31:0]          req_wdata = 0;
-  wire                 resp_valid;
-  wire                 resp_load;
-  wire [31:0]          resp_data;
-  wire                 busy;
+  logic        req_valid = 1'b0;
+  logic        req_ready;
+  logic        req_store = 1'b0;
+  logic        req_scratchpad = 1'b0;
+  logic [ 2:0] req_ldtype = 3'd0;
+  logic [31:0] req_addr = 32'd0;
+  logic [31:0] req_wdata = 32'd0;
+  logic        resp_valid;
+  logic        resp_load;
+  logic [31:0] resp_data;
+  logic        busy;
 
   // scratchpad backend
-  wire [8:0]  sp_addr;
-  wire        sp_we;
-  wire [3:0]  sp_wmask;
-  wire [31:0] sp_wdata;
-  wire [31:0] sp_rdata;
+  logic [ 8:0] sp_addr;
+  logic        sp_we;
+  logic [ 3:0] sp_wmask;
+  logic [31:0] sp_wdata;
+  logic [31:0] sp_rdata;
 
   scratchpad u_sp (
-    .clk   (clk),
-    .resetn(resetn),
-    .addr  (sp_addr),
-    .we    (sp_we),
-    .wmask (sp_wmask),
-    .wdata (sp_wdata),
-    .rdata (sp_rdata)
+      .clk  (clk),
+      .rst_n(rst_n),
+      .addr (sp_addr),
+      .we   (sp_we),
+      .wmask(sp_wmask),
+      .wdata(sp_wdata),
+      .rdata(sp_rdata)
   );
 
   // fake sdram backend
-  wire [24:0] sd_addr;
-  wire        sd_valid;
-  wire [31:0] sd_din;
-  wire [3:0]  sd_wmask;
-  reg  [31:0] sd_dout = 0;
-  reg         sd_ready = 0;
+  logic   [24:0] sd_addr;
+  logic          sd_valid;
+  logic   [31:0] sd_din;
+  logic   [ 3:0] sd_wmask;
+  logic   [31:0] sd_dout = 32'd0;
+  logic          sd_ready = 1'b0;
 
-  reg [31:0] mem [0:63];
+  logic   [31:0] mem             [0:63];
 
   // emulate: request accepted, N cycles later ready+dout
-  integer i;
+  integer        i;
   always @(posedge clk) begin
     sd_ready <= 0;
     if (sd_valid && !sd_ready) begin
@@ -55,36 +55,48 @@ module lsu_tb;
       #(0);
       for (i = 0; i < 4; i = i + 1) @(posedge clk);
       if (sd_wmask == 4'b0) begin
-        sd_dout  <= mem[sd_addr >> 2];
+        sd_dout  <= mem[sd_addr>>2];
         sd_ready <= 1;
       end else begin
         // apply byte writes
-        if (sd_wmask[0]) mem[sd_addr >> 2][7:0]   = sd_din[7:0];
-        if (sd_wmask[1]) mem[sd_addr >> 2][15:8]  = sd_din[15:8];
-        if (sd_wmask[2]) mem[sd_addr >> 2][23:16] = sd_din[23:16];
-        if (sd_wmask[3]) mem[sd_addr >> 2][31:24] = sd_din[31:24];
+        if (sd_wmask[0]) mem[sd_addr>>2][7:0] = sd_din[7:0];
+        if (sd_wmask[1]) mem[sd_addr>>2][15:8] = sd_din[15:8];
+        if (sd_wmask[2]) mem[sd_addr>>2][23:16] = sd_din[23:16];
+        if (sd_wmask[3]) mem[sd_addr>>2][31:24] = sd_din[31:24];
         sd_ready <= 1;
       end
     end
   end
 
   lsu u (
-    .clk(clk), .resetn(resetn),
-    .req_valid(req_valid), .req_ready(req_ready),
-    .req_store(req_store), .req_scratchpad(req_scratchpad), .req_ldtype(req_ldtype),
-    .req_addr(req_addr), .req_wdata(req_wdata),
-    .resp_valid(resp_valid), .resp_load(resp_load),
-    .resp_data(resp_data), .busy(busy),
-    .sdram_addr(sd_addr), .sdram_valid(sd_valid),
-    .sdram_din(sd_din), .sdram_wmask(sd_wmask),
-    .sdram_dout(sd_dout), .sdram_ready(sd_ready),
-    .sp_addr(sp_addr), .sp_we(sp_we),
-    .sp_wmask(sp_wmask), .sp_wdata(sp_wdata),
-    .sp_rdata(sp_rdata)
+      .clk           (clk),
+      .rst_n         (rst_n),
+      .req_valid     (req_valid),
+      .req_ready     (req_ready),
+      .req_store     (req_store),
+      .req_scratchpad(req_scratchpad),
+      .req_ldtype    (req_ldtype),
+      .req_addr      (req_addr),
+      .req_wdata     (req_wdata),
+      .resp_valid    (resp_valid),
+      .resp_load     (resp_load),
+      .resp_data     (resp_data),
+      .busy          (busy),
+      .sdram_addr    (sd_addr),
+      .sdram_valid   (sd_valid),
+      .sdram_din     (sd_din),
+      .sdram_wmask   (sd_wmask),
+      .sdram_dout    (sd_dout),
+      .sdram_ready   (sd_ready),
+      .sp_addr       (sp_addr),
+      .sp_we         (sp_we),
+      .sp_wmask      (sp_wmask),
+      .sp_wdata      (sp_wdata),
+      .sp_rdata      (sp_rdata)
   );
 
   integer errors = 0;
-  task check(input [31:0] got, input [31:0] exp, input [8*40:1] name);
+  task check(input logic [31:0] got, input logic [31:0] exp, input logic [8*40:1] name);
     begin
       if (got !== exp) begin
         $display("FAIL %0s: got %h exp %h", name, got, exp);
@@ -93,10 +105,14 @@ module lsu_tb;
     end
   endtask
 
-  task do_load(input [2:0] f3, input [31:0] addr, input [31:0] exp);
+  task do_load(input logic [2:0] f3, input logic [31:0] addr, input logic [31:0] exp);
     begin
       @(posedge clk);
-      req_valid  <= 1; req_store <= 0; req_ldtype <= f3; req_addr <= addr; req_wdata <= 0;
+      req_valid  <= 1;
+      req_store  <= 0;
+      req_ldtype <= f3;
+      req_addr   <= addr;
+      req_wdata  <= 0;
       @(posedge clk);
       while (!req_ready) @(posedge clk);
       req_valid <= 1;
@@ -108,47 +124,69 @@ module lsu_tb;
     end
   endtask
 
-  task do_store(input [2:0] f3, input [31:0] addr, input [31:0] data);
+  task do_store(input logic [2:0] f3, input logic [31:0] addr, input logic [31:0] data);
     begin
       @(posedge clk);
-      req_valid  <= 1; req_store <= 1; req_ldtype <= f3; req_addr <= addr; req_wdata <= data;
+      req_valid  <= 1;
+      req_store  <= 1;
+      req_ldtype <= f3;
+      req_addr   <= addr;
+      req_wdata  <= data;
       @(posedge clk);
       while (!req_ready) @(posedge clk);
       req_valid <= 1;
       @(negedge clk);
       while (!resp_valid) @(negedge clk);
-      if (resp_load !== 1'b0) begin $display("FAIL store resp_load", ); errors = errors+1; end
+      if (resp_load !== 1'b0) begin
+        $display("FAIL store resp_load");
+        errors = errors + 1;
+      end
       req_valid <= 0;
       @(posedge clk);
     end
   endtask
 
-  task do_load_sp(input [2:0] f3, input [31:0] addr, input [31:0] exp);
+  task do_load_sp(input logic [2:0] f3, input logic [31:0] addr, input logic [31:0] exp);
     begin
       @(posedge clk);
-      req_valid <= 1; req_store <= 0; req_scratchpad <= 1; req_ldtype <= f3; req_addr <= addr; req_wdata <= 0;
+      req_valid <= 1;
+      req_store <= 0;
+      req_scratchpad <= 1;
+      req_ldtype <= f3;
+      req_addr <= addr;
+      req_wdata <= 0;
       @(posedge clk);
       while (!req_ready) @(posedge clk);
       req_valid <= 1;
       @(negedge clk);
       while (!resp_valid) @(negedge clk);
       check(resp_data, exp, "load_s");
-      req_valid <= 0; req_scratchpad <= 0;
+      req_valid <= 0;
+      req_scratchpad <= 0;
       @(posedge clk);
     end
   endtask
 
-  task do_store_sp(input [2:0] f3, input [31:0] addr, input [31:0] data);
+  task do_store_sp(input logic [2:0] f3, input logic [31:0] addr, input logic [31:0] data);
     begin
       @(posedge clk);
-      req_valid <= 1; req_store <= 1; req_scratchpad <= 1; req_ldtype <= f3; req_addr <= addr; req_wdata <= data;
+      req_valid <= 1;
+      req_store <= 1;
+      req_scratchpad <= 1;
+      req_ldtype <= f3;
+      req_addr <= addr;
+      req_wdata <= data;
       @(posedge clk);
       while (!req_ready) @(posedge clk);
       req_valid <= 1;
       @(negedge clk);
       while (!resp_valid) @(negedge clk);
-      if (resp_load !== 1'b0) begin $display("FAIL store_s resp_load"); errors = errors+1; end
-      req_valid <= 0; req_scratchpad <= 0;
+      if (resp_load !== 1'b0) begin
+        $display("FAIL store_s resp_load");
+        errors = errors + 1;
+      end
+      req_valid <= 0;
+      req_scratchpad <= 0;
       @(posedge clk);
     end
   endtask
@@ -156,10 +194,10 @@ module lsu_tb;
   initial begin
     $dumpfile("tb/lsu_tb.vcd");
     $dumpvars(0, lsu_tb);
-    resetn = 0;
+    rst_n = 1'b0;
     for (i = 0; i < 64; i = i + 1) mem[i] = 32'h0;
     repeat (4) @(posedge clk);
-    resetn = 1;
+    rst_n = 1'b1;
     repeat (2) @(posedge clk);
 
     $display("--- LW known word ---");
@@ -187,7 +225,7 @@ module lsu_tb;
     do_load(3'h4, 32'd0, 32'h0000_0000);
     do_load(3'h4, 32'd2, 32'h0000_00AA);
     do_load(3'h2, 32'd0, 32'h00AA_0000);
-    
+
     $display("--- SH upper half of word2 ---");
     do_store(3'h1, 32'd10, 32'hCAFEBABE);
     do_load(3'h2, 32'd8, 32'hBABE_0000);
@@ -210,7 +248,7 @@ module lsu_tb;
     do_load_sp(3'h2, 32'd20, 32'hBABE_0000);
 
     if (errors == 0) $display("ALL PASS");
-    else             $display("FAILURES: %0d", errors);
+    else $display("FAILURES: %0d", errors);
     $finish;
   end
 

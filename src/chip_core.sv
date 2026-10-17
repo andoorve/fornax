@@ -88,7 +88,7 @@ module chip_core #(
 
   sdram_ctrl u_sdram_ctrl (
       .clk         (clk),
-      .resetn      (rst_n_sdram),
+      .rst_n       (rst_n_sdram),
       .addr        (mem_addr),
       .din         (mem_din),
       .wmask       (mem_wmask),

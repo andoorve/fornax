@@ -2,26 +2,26 @@
 `timescale 1ns / 1ps
 
 module fetch_tb;
-  reg         clk = 1'b0;
-  reg         rst_n = 1'b0;
+  logic clk = 1'b0;
+  logic rst_n = 1'b0;
   always #5 clk = ~clk;
 
-  reg         stall         = 1'b0;
-  reg         branch_taken  = 1'b0;
-  reg  [31:0] branch_target = 32'd0;
+  logic        stall = 1'b0;
+  logic        branch_taken = 1'b0;
+  logic [31:0] branch_target = 32'd0;
 
-  wire [31:0] imem_addr;
-  wire        imem_valid;
-  reg  [31:0] imem_rdata    = 32'd0;
-  reg         imem_ready    = 1'b1;
+  logic [31:0] imem_addr;
+  logic        imem_valid;
+  logic [31:0] imem_rdata = 32'd0;
+  logic        imem_ready = 1'b1;
 
-  wire        inst_vld;
-  wire [31:0] inst;
-  wire [31:0] pc;
+  logic        inst_vld;
+  logic [31:0] inst;
+  logic [31:0] pc;
 
   // 1-cycle synchronous instruction memory model:
   // returns 0xA000_0000 | addr_sampled_on_posedge
-  always @(posedge clk) begin
+  always_ff @(posedge clk) begin
     if (!rst_n) imem_rdata <= 32'd0;
     else if (imem_valid && imem_ready) imem_rdata <= 32'hA000_0000 | imem_addr;
   end
@@ -45,7 +45,7 @@ module fetch_tb;
 
   integer errors = 0;
 
-  task expect_retire(input [31:0] exp_pc);
+  task expect_retire(input logic [31:0] exp_pc);
     begin
       @(negedge clk);
       while (!inst_vld) begin
@@ -53,8 +53,8 @@ module fetch_tb;
         @(negedge clk);
       end
       if (pc !== exp_pc || inst !== (32'hA000_0000 | exp_pc)) begin
-        $display("FAIL retire: got pc=%h inst=%h, exp pc=%h inst=%h",
-                 pc, inst, exp_pc, 32'hA000_0000 | exp_pc);
+        $display("FAIL retire: got pc=%h inst=%h, exp pc=%h inst=%h", pc, inst, exp_pc,
+                 32'hA000_0000 | exp_pc);
         errors = errors + 1;
       end
       @(posedge clk);
@@ -77,7 +77,10 @@ module fetch_tb;
 
     // 2. Stall hold on PC = 0x10 for 3 cycles, then resume
     @(negedge clk);
-    while (!inst_vld) begin @(posedge clk); @(negedge clk); end
+    while (!inst_vld) begin
+      @(posedge clk);
+      @(negedge clk);
+    end
     stall = 1'b1;
     repeat (3) begin
       @(posedge clk);
@@ -88,7 +91,7 @@ module fetch_tb;
       end
     end
     stall = 1'b0;
-    @(posedge clk); // accept 0x10
+    @(posedge clk);  // accept 0x10
 
     // Next must be 0x14, 0x18 without skipping or repeating
     expect_retire(32'h14);
@@ -99,7 +102,7 @@ module fetch_tb;
     branch_taken  <= 1'b1;
     branch_target <= 32'h0000_0200;
     @(posedge clk);
-    branch_taken  <= 1'b0;
+    branch_taken <= 1'b0;
 
     expect_retire(32'h200);
     expect_retire(32'h204);

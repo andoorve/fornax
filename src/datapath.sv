@@ -82,7 +82,7 @@ module datapath #(
       .ADDR_WIDTH(ADDR_WIDTH)
   ) u_icache (
       .clk        (clk),
-      .resetn     (rst_n),
+      .rst_n      (rst_n),
 `ifdef USE_POWER_PINS
       .VDD        (VDD),
       .VSS        (VSS),
@@ -187,7 +187,7 @@ module datapath #(
       .SP_ADDR_W (SP_ADDR_W)
   ) u_lsu (
       .clk           (clk),
-      .resetn        (rst_n),
+      .rst_n         (rst_n),
       .req_valid     (lsu_req_valid),
       .req_ready     (lsu_req_ready),
       .req_store     (is_store),
@@ -217,8 +217,8 @@ module datapath #(
       .ADDR_WIDTH(SP_ADDR_W),
       .DATA_WIDTH(DATA_WIDTH)
   ) u_scratchpad (
-      .clk   (clk),
-      .resetn(rst_n),
+      .clk  (clk),
+      .rst_n(rst_n),
 `ifdef USE_POWER_PINS
       .VDD  (VDD),
       .VSS  (VSS),

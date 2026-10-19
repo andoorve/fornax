@@ -104,6 +104,10 @@
 `define F3_SYS_ECALL     3'h0    // ECALL / EBREAK (see imm)
 `define F3_SYS_CSRR       3'h2    // CSRRW / CSRRS / CSRRC
 `define F3_SYS_CSRI       3'h2    // CSRRWI / CSRRSI / CSRRCI
+//
+// FENCE (OP_FENCE):
+`define F3_FENCE         3'h0    // FENCE
+`define F3_FENCE_I       3'h1    // FENCE.I
 
 //-----------------------------------------------------------------------------
 // funct7 field [31:25]

@@ -8,7 +8,7 @@ module decode_tb;
   logic [4:0] reg_s1, reg_s2, reg_d;
   logic [2:0] funct3;
   logic reg_wen, rs2_imm_sel, rs1_pc_sel;
-  logic is_branch, is_jalr, is_jal, is_load, is_store, is_scratchpad;
+  logic is_branch, is_jalr, is_jal, is_load, is_store, is_scratchpad, is_fence_i;
 
   decode u_dut (
       .instr        (instr),
@@ -26,7 +26,8 @@ module decode_tb;
       .is_jal       (is_jal),
       .is_load      (is_load),
       .is_store     (is_store),
-      .is_scratchpad(is_scratchpad)
+      .is_scratchpad(is_scratchpad),
+      .is_fence_i   (is_fence_i)
   );
 
   integer errors = 0;
@@ -130,12 +131,24 @@ module decode_tb;
     check_dec({12'd8, 5'd2, 3'h0, 5'd1, `OP_JALR}, `ALU_CTRL_ADD_ADDI, 32'd8, 1'b1, 1'b0, 1'b1,
               6'b001000, "JALR");
 
-    // LUI & AUIPC & default opcode
+    // LUI & AUIPC & FENCE / FENCE.I & default opcode
     check_dec({20'h12345, 5'd7, `OP_LUI}, `ALU_CTRL_LUI, 32'h1234_5000, 1'b1, 1'b0, 1'b1, 6'b000000,
               "LUI");
     check_dec({20'hABCDE, 5'd8, `OP_AUIPC}, `ALU_CTRL_AUIPC, 32'hABCD_E000, 1'b1, 1'b1, 1'b1,
               6'b000000, "AUIPC");
-    check_dec({12'd0, 5'd0, 3'd0, 5'd0, `OP_FENCE}, `ALU_CTRL_ADD_ADDI, 32'd0, 1'b1, 1'b0, 1'b0,
+    check_dec({12'd0, 5'd0, `F3_FENCE, 5'd0, `OP_FENCE}, `ALU_CTRL_ADD_ADDI, 32'd0, 1'b0, 1'b0,
+              1'b0, 6'b000000, "FENCE");
+    if (is_fence_i !== 1'b0) begin
+      $display("FAIL FENCE: is_fence_i=%b exp 0", is_fence_i);
+      errors = errors + 1;
+    end
+    check_dec({12'd0, 5'd0, `F3_FENCE_I, 5'd0, `OP_FENCE}, `ALU_CTRL_ADD_ADDI, 32'd0, 1'b0, 1'b0,
+              1'b0, 6'b000000, "FENCE_I");
+    if (is_fence_i !== 1'b1) begin
+      $display("FAIL FENCE_I: is_fence_i=%b exp 1", is_fence_i);
+      errors = errors + 1;
+    end
+    check_dec({12'd0, 5'd0, 3'd0, 5'd0, 7'h7F}, `ALU_CTRL_ADD_ADDI, 32'd0, 1'b1, 1'b0, 1'b0,
               6'b000000, "DEFAULT_OP");
 
     if (errors == 0) $display("decode_tb: ALL PASS");

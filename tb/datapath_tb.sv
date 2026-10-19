@@ -6,7 +6,6 @@ module datapath_tb;
   logic rst_n = 1'b0;
   always #5 clk = ~clk;
 
-  logic        icache_flush = 1'b0;
   logic [24:0] sdram_addr;
   logic [31:0] sdram_din;
   logic [ 3:0] sdram_wmask;
@@ -17,15 +16,14 @@ module datapath_tb;
   datapath #(
       .RESET_VECTOR(32'h0000_0000)
   ) u_dut (
-      .clk         (clk),
-      .rst_n       (rst_n),
-      .icache_flush(icache_flush),
-      .sdram_addr  (sdram_addr),
-      .sdram_din   (sdram_din),
-      .sdram_wmask (sdram_wmask),
-      .sdram_valid (sdram_valid),
-      .sdram_dout  (sdram_dout),
-      .sdram_ready (sdram_ready)
+      .clk        (clk),
+      .rst_n      (rst_n),
+      .sdram_addr (sdram_addr),
+      .sdram_din  (sdram_din),
+      .sdram_wmask(sdram_wmask),
+      .sdram_valid(sdram_valid),
+      .sdram_dout (sdram_dout),
+      .sdram_ready(sdram_ready)
   );
 
   // Unified instruction + data SDRAM model (2-cycle latency)
@@ -108,19 +106,37 @@ module datapath_tb;
     mem[11] = {1'b0, 10'd4, 1'b0, 8'd0, 5'd6, `OP_JAL};
     // 0x30: ADDI x5, x0, 999 (skipped)
     mem[12] = {12'd999, 5'd0, `F3_IMM_ADD, 5'd5, `OP_OPIMM};
-    // 0x34: BEQ  x0, x0, 0   (halt spin loop)
-    mem[13] = {1'b0, 6'd0, 5'd0, 5'd0, `F3_BRANCH_BEQ, 4'd0, 1'b0, `OP_BRANCH};
+    // 0x34: Self-modifying code + FENCE.I test:
+    //       0x38 is executed once (cached in I$ as ADDI x7, x0, 1), then overwritten
+    //       in SDRAM with ADDI x7, x0, 42, followed by FENCE.I and jump back to 0x38.
+    // 0x34: LW   x8, 260(x0) (load replacement instruction ADDI x7, x0, 42 from mem[65])
+    mem[13] = {12'd260, 5'd0, `F3_LOAD_W, 5'd8, `OP_LOAD};
+    // 0x38: ADDI x7, x0, 1   (cached on pass 1; overwritten with ADDI x7, x0, 42 for pass 2)
+    mem[14] = {12'd1, 5'd0, `F3_IMM_ADD, 5'd7, `OP_OPIMM};
+    // 0x3C: ADDI x9, x0, 42
+    mem[15] = {12'd42, 5'd0, `F3_IMM_ADD, 5'd9, `OP_OPIMM};
+    // 0x40: BEQ  x7, x9, +16 (if x7 == 42, jump to halt @ 0x50)
+    mem[16] = {1'b0, 6'd0, 5'd9, 5'd7, `F3_BRANCH_BEQ, 4'd8, 1'b0, `OP_BRANCH};
+    // 0x44: SW   x8, 56(x0)  (overwrite instruction @ 0x38 = mem[14])
+    mem[17] = {7'd1, 5'd8, 5'd0, `F3_STORE_W, 5'd24, `OP_STORE};
+    // 0x48: FENCE.I          (invalidate I$ so 0x38 is refetched from SDRAM)
+    mem[18] = {12'd0, 5'd0, `F3_FENCE_I, 5'd0, `OP_FENCE};
+    // 0x4C: JAL  x0, -20     (jump back to 0x38; -20 = 0x1FFEC)
+    mem[19] = {1'b1, 10'h3F6, 1'b1, 8'hFF, 5'd0, `OP_JAL};
+    // 0x50: BEQ  x0, x0, 0   (halt spin loop)
+    mem[20] = {1'b0, 6'd0, 5'd0, 5'd0, `F3_BRANCH_BEQ, 4'd0, 1'b0, `OP_BRANCH};
+
+    // Replacement instruction stored in data memory @ byte 260 (mem[65]): ADDI x7, x0, 42
+    mem[65] = {12'd42, 5'd0, `F3_IMM_ADD, 5'd7, `OP_OPIMM};
 
     rst_n   = 1'b0;
     repeat (4) @(posedge clk);
     rst_n  = 1'b1;
 
-    // Wait until CPU reaches halt PC (0x34) and retires it; pulse icache_flush mid-run
+    // Wait until CPU reaches halt PC (0x50) and retires it
     cycles = 0;
-    while (!(u_dut.inst_vld && u_dut.pc == 32'h0000_0034) && cycles < 500) begin
+    while (!(u_dut.inst_vld && u_dut.pc == 32'h0000_0050) && cycles < 500) begin
       @(posedge clk);
-      if (cycles == 25) icache_flush <= 1'b1;
-      else icache_flush <= 1'b0;
       cycles = cycles + 1;
     end
     repeat (2) @(posedge clk);
@@ -131,6 +147,7 @@ module datapath_tb;
     check_reg(5'd4, 32'h1234_500F, "LUI+ADD x4");
     check_reg(5'd5, 32'h1234_500F, "SDRAM LW x5");
     check_reg(5'd6, 32'h0000_0030, "JAL link x6");
+    check_reg(5'd7, 32'd42, "FENCE.I SMC x7");
 
     if (mem[64] !== 32'h1234_500F) begin
       $display("FAIL SDRAM mem[64]: got %h exp 1234500f", mem[64]);

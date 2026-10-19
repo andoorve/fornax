@@ -16,6 +16,7 @@ module ctlpath (
     input logic       is_jalr,
     input logic       is_load,
     input logic       is_store,
+    input logic       is_fence_i,
     input logic       alu_zero,
 
     // From LSU
@@ -23,9 +24,10 @@ module ctlpath (
     input logic lsu_resp_valid,
     input logic lsu_busy,
 
-    // To fetch
+    // To fetch / icache
     output logic stall,
     output logic branch_taken,
+    output logic icache_flush,
 
     // To backend (writeback)
     output logic       reg_wen,
@@ -50,8 +52,11 @@ module ctlpath (
   // Hold fetch while a valid load/store is waiting for LSU completion
   assign stall         = inst_vld & is_mem & ~lsu_resp_valid;
 
-  // Redirect fetch on taken branch, JAL, or JALR
-  assign branch_taken  = inst_vld & (take_branch | is_jal | is_jalr);
+  // Redirect fetch on taken branch, JAL, JALR, or FENCE.I
+  assign branch_taken  = inst_vld & (take_branch | is_jal | is_jalr | is_fence_i);
+
+  // Invalidate instruction cache on FENCE.I
+  assign icache_flush  = inst_vld & is_fence_i;
 
   // Issue request to LSU when valid load/store has not yet completed
   assign lsu_req_valid = inst_vld & is_mem & ~lsu_resp_valid;

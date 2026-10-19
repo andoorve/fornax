@@ -24,7 +24,8 @@ module decode (
     output logic is_jal,
     output logic is_load,
     output logic is_store,
-    output logic is_scratchpad
+    output logic is_scratchpad,
+    output logic is_fence_i
 );
 
   assign reg_s1 = instr[19:15];
@@ -60,6 +61,7 @@ module decode (
     is_load       = 1'b0;
     is_store      = 1'b0;
     is_scratchpad = 1'b0;
+    is_fence_i    = 1'b0;
 
     case (opcode)
       `OP_OP: begin
@@ -151,6 +153,10 @@ module decode (
         rs1_pc_sel  = 1'b1;
         rs2_imm_sel = 1'b1;
         alu_ctrl    = `ALU_CTRL_AUIPC;  // PC + imm
+      end
+      `OP_FENCE: begin
+        reg_wen    = 1'b0;
+        is_fence_i = (funct3 == `F3_FENCE_I);
       end
       default: begin
         reg_wen = 1'b1;

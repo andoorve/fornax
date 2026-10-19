@@ -13,7 +13,16 @@ module backend_tb;
   logic [31:0] lsu_resp_data = 32'd0;
 
   logic [ 2:0] funct3;
-  logic reg_wen_dec, is_branch, is_jal, is_jalr, is_load, is_store, is_scratchpad, alu_zero;
+  logic
+      reg_wen_dec,
+      is_branch,
+      is_jal,
+      is_jalr,
+      is_load,
+      is_store,
+      is_scratchpad,
+      is_fence_i,
+      alu_zero;
   logic [31:0] branch_target, lsu_addr, lsu_wdata;
 
   backend u_dut (
@@ -32,6 +41,7 @@ module backend_tb;
       .is_load      (is_load),
       .is_store     (is_store),
       .is_scratchpad(is_scratchpad),
+      .is_fence_i   (is_fence_i),
       .alu_zero     (alu_zero),
       .branch_target(branch_target),
       .lsu_addr     (lsu_addr),
@@ -125,6 +135,17 @@ module backend_tb;
     #1;
     check32(lsu_addr, 32'hCAFE_BABE + 32'h118, "x4 + x5 readback");
     check32(lsu_wdata, 32'h0000_0118, "x5 PC+4 readback");
+
+    // 7. FENCE.I -> is_fence_i = 1, reg_wen_dec = 0, branch_target = pc + 4
+    @(negedge clk);
+    pc   = 32'h118;
+    inst = {12'h010, 5'd1, `F3_FENCE_I, 5'd0, `OP_FENCE};
+    #1;
+    check32(branch_target, 32'h0000_011C, "FENCE.I branch_target PC+4");
+    if (is_fence_i !== 1'b1 || reg_wen_dec !== 1'b0) begin
+      $display("FAIL FENCE.I flags: is_fence_i=%b reg_wen_dec=%b", is_fence_i, reg_wen_dec);
+      errors = errors + 1;
+    end
 
     if (errors == 0) $display("backend_tb: ALL PASS");
     else begin

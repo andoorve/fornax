@@ -71,19 +71,18 @@ module chip_core #(
   end
 
   datapath u_datapath (
-      .clk         (clk),
-      .rst_n       (rst_n_datapath),
+      .clk        (clk),
+      .rst_n      (rst_n_datapath),
 `ifdef USE_POWER_PINS
-      .VDD         (VDD),
-      .VSS         (VSS),
+      .VDD        (VDD),
+      .VSS        (VSS),
 `endif
-      .icache_flush(input_in[0]),
-      .sdram_addr  (mem_addr),
-      .sdram_din   (mem_din),
-      .sdram_wmask (mem_wmask),
-      .sdram_valid (mem_valid),
-      .sdram_dout  (mem_dout),
-      .sdram_ready (mem_ready)
+      .sdram_addr (mem_addr),
+      .sdram_din  (mem_din),
+      .sdram_wmask(mem_wmask),
+      .sdram_valid(mem_valid),
+      .sdram_dout (mem_dout),
+      .sdram_ready(mem_ready)
   );
 
   sdram_ctrl u_sdram_ctrl (
@@ -153,7 +152,7 @@ module chip_core #(
   assign bidir_out = {{(NUM_BIDIR_PADS - 40) {1'b0}}, sdram_ctrl_pins, sdram_dq_out};
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, input_in[NUM_INPUT_PADS-1:1], bidir_in[NUM_BIDIR_PADS-1:16]};
+  assign _unused_ok = &{1'b0, input_in, bidir_in[NUM_BIDIR_PADS-1:16]};
 
 endmodule
 

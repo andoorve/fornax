@@ -30,6 +30,7 @@ module backend (
     output logic       is_load,
     output logic       is_store,
     output logic       is_scratchpad,
+    output logic       is_fence_i,
     output logic       alu_zero,
 
     // To fetch
@@ -64,7 +65,8 @@ module backend (
       .is_jal       (is_jal),
       .is_load      (is_load),
       .is_store     (is_store),
-      .is_scratchpad(is_scratchpad)
+      .is_scratchpad(is_scratchpad),
+      .is_fence_i   (is_fence_i)
   );
 
   logic [31:0] rd1;
@@ -98,19 +100,20 @@ module backend (
   );
 
   // Branch / jump target address:
-  //   - JALR:   (rs1 + imm) & ~1
-  //   - BRANCH: pc + imm
-  //   - JAL:    pc + imm
+  //   - FENCE.I: pc + 4
+  //   - JALR:    (rs1 + imm) & ~1
+  //   - BRANCH:  pc + imm
+  //   - JAL:     pc + imm
   logic [31:0] pc_plus_imm;
   logic [31:0] pc_plus_4;
 
-  assign pc_plus_imm   = pc + imm;
-  assign pc_plus_4     = pc + 32'd4;
-  assign branch_target = is_jalr ? {alu_result[31:1], 1'b0} : pc_plus_imm;
+  assign pc_plus_imm = pc + imm;
+  assign pc_plus_4 = pc + 32'd4;
+  assign branch_target = is_fence_i ? pc_plus_4 : (is_jalr ? {alu_result[31:1], 1'b0} : pc_plus_imm);
 
   // LSU address and store data
-  assign lsu_addr      = alu_result;
-  assign lsu_wdata     = rd2;
+  assign lsu_addr = alu_result;
+  assign lsu_wdata = rd2;
 
   // Writeback mux
   always_comb begin

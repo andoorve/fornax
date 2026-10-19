@@ -123,6 +123,7 @@ module fetch #(
   always_ff @(posedge clk) begin
     if (!rst_n) inflight_pc_r <= ~RESET_VECTOR;
     else if (imem_ready) inflight_pc_r <= imem_addr_r;
+    else if (branch_taken) inflight_pc_r <= ~branch_target;
   end
 
 endmodule

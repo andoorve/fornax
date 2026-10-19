@@ -25,7 +25,6 @@ module datapath #(
     inout wire  VDD,
     inout wire  VSS,
 `endif
-    input logic icache_flush,
 
     // SDRAM controller interface
     output logic [MEM_ADDR_W-1:0] sdram_addr,
@@ -54,6 +53,7 @@ module datapath #(
   // -------------------------------------------------------------------------
   logic        stall;
   logic        branch_taken;
+  logic        icache_flush;
   logic [31:0] branch_target;
   logic        inst_vld;
   logic [31:0] inst;
@@ -111,6 +111,7 @@ module datapath #(
   logic        is_load;
   logic        is_store;
   logic        is_scratchpad;
+  logic        is_fence_i;
   logic        alu_zero;
 
   logic        lsu_req_valid;
@@ -138,6 +139,7 @@ module datapath #(
       .is_load      (is_load),
       .is_store     (is_store),
       .is_scratchpad(is_scratchpad),
+      .is_fence_i   (is_fence_i),
       .alu_zero     (alu_zero),
       .branch_target(branch_target),
       .lsu_addr     (lsu_addr),
@@ -153,12 +155,14 @@ module datapath #(
       .is_jalr       (is_jalr),
       .is_load       (is_load),
       .is_store      (is_store),
+      .is_fence_i    (is_fence_i),
       .alu_zero      (alu_zero),
       .lsu_req_ready (lsu_req_ready),
       .lsu_resp_valid(lsu_resp_valid),
       .lsu_busy      (lsu_busy),
       .stall         (stall),
       .branch_taken  (branch_taken),
+      .icache_flush  (icache_flush),
       .reg_wen       (reg_wen),
       .wb_sel        (wb_sel),
       .lsu_req_valid (lsu_req_valid)

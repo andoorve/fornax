@@ -10,6 +10,7 @@ module ctlpath_tb;
   logic       is_jalr = 1'b0;
   logic       is_load = 1'b0;
   logic       is_store = 1'b0;
+  logic       is_fence_i = 1'b0;
   logic       alu_zero = 1'b0;
   logic       lsu_req_ready = 1'b1;
   logic       lsu_resp_valid = 1'b0;
@@ -17,6 +18,7 @@ module ctlpath_tb;
 
   logic       stall;
   logic       branch_taken;
+  logic       icache_flush;
   logic       reg_wen;
   logic [1:0] wb_sel;
   logic       lsu_req_valid;
@@ -30,12 +32,14 @@ module ctlpath_tb;
       .is_jalr       (is_jalr),
       .is_load       (is_load),
       .is_store      (is_store),
+      .is_fence_i    (is_fence_i),
       .alu_zero      (alu_zero),
       .lsu_req_ready (lsu_req_ready),
       .lsu_resp_valid(lsu_resp_valid),
       .lsu_busy      (lsu_busy),
       .stall         (stall),
       .branch_taken  (branch_taken),
+      .icache_flush  (icache_flush),
       .reg_wen       (reg_wen),
       .wb_sel        (wb_sel),
       .lsu_req_valid (lsu_req_valid)
@@ -133,6 +137,22 @@ module ctlpath_tb;
     check_ctl(1'b1, 1'b0, 1'b0, `WB_SEL_ALU, 1'b1, "store_wait");
     lsu_resp_valid = 1;
     check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_ALU, 1'b0, "store_done");
+    is_store = 0;
+    lsu_resp_valid = 0;
+
+    // 7. FENCE.I -> branch_taken = 1, icache_flush = 1, reg_wen = 0
+    is_fence_i = 1;
+    check_ctl(1'b0, 1'b1, 1'b0, `WB_SEL_ALU, 1'b0, "fence_i");
+    if (icache_flush !== 1'b1) begin
+      $display("FAIL fence_i: icache_flush=%b exp 1", icache_flush);
+      errors = errors + 1;
+    end
+    inst_vld = 0;
+    #1;
+    if (icache_flush !== 1'b0) begin
+      $display("FAIL fence_i bubble: icache_flush=%b exp 0", icache_flush);
+      errors = errors + 1;
+    end
 
     if (errors == 0) $display("ctlpath_tb: ALL PASS");
     else begin

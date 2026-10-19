@@ -234,8 +234,8 @@ module datapath #(
   // SDRAM Arbiter (LSU priority over I$, non-preemptive while in-flight)
   // -------------------------------------------------------------------------
   localparam logic [1:0] ARB_IDLE = 2'd0;
-  localparam logic [1:0] ARB_LSU  = 2'd1;
-  localparam logic [1:0] ARB_IC   = 2'd2;
+  localparam logic [1:0] ARB_LSU = 2'd1;
+  localparam logic [1:0] ARB_IC = 2'd2;
 
   logic [1:0] arb_state;
 

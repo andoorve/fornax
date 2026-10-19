@@ -145,13 +145,13 @@ module sdram_ctrl #(
     $display("====================================================");
   end
 
-  localparam logic [3:0] CMD_MRS   = 4'b0000;
-  localparam logic [3:0] CMD_ACT   = 4'b0011;
-  localparam logic [3:0] CMD_READ  = 4'b0101;
+  localparam logic [3:0] CMD_MRS = 4'b0000;
+  localparam logic [3:0] CMD_ACT = 4'b0011;
+  localparam logic [3:0] CMD_READ = 4'b0101;
   localparam logic [3:0] CMD_WRITE = 4'b0100;
-  localparam logic [3:0] CMD_PRE   = 4'b0010;
-  localparam logic [3:0] CMD_REF   = 4'b0001;
-  localparam logic [3:0] CMD_NOP   = 4'b0111;
+  localparam logic [3:0] CMD_PRE = 4'b0010;
+  localparam logic [3:0] CMD_REF = 4'b0001;
+  localparam logic [3:0] CMD_NOP = 4'b0111;
 
   logic [3:0] command, command_nxt;
   logic cke, cke_nxt;

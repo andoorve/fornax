@@ -1,4 +1,4 @@
-# SRAM macros (all 18 instances placed in N orientation)
+# SRAM macros (all 11 instances placed in N orientation)
 
 define_pdn_grid \
     -macro \

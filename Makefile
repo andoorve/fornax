@@ -137,12 +137,14 @@ lint: ## Lint SystemVerilog sources with Verilator (chip_core as top)
 		$(SRC_FILES)
 .PHONY: lint
 
-format: ## Format src/*.sv and tb/*.sv in place with verible
-	verible-verilog-format --inplace src/*.sv tb/*.sv
+FORMAT_FILES := $(filter-out src/chip_top.sv src/chip_core.sv,$(wildcard src/*.sv)) $(wildcard tb/*.sv)
+
+format: ## Format SystemVerilog sources in place with verible
+	verible-verilog-format --inplace $(FORMAT_FILES)
 .PHONY: format
 
 format-check: ## Check formatting without modifying files
-	@for f in src/*.sv tb/*.sv; do verible-verilog-format --inplace=false - <"$$f" | diff -q "$$f" - >/dev/null || { echo "not formatted: $$f"; exit 1; }; done && echo "format-check: PASS"
+	@for f in $(FORMAT_FILES); do verible-verilog-format --inplace=false - <"$$f" | diff -q "$$f" - >/dev/null || { echo "not formatted: $$f"; exit 1; }; done && echo "format-check: PASS"
 
 test: ## Run SystemVerilog unit testbenches
 	iverilog -g2012 -I src -I tb -o tb/alu_tb.vvp src/alu.sv tb/alu_tb.sv && vvp tb/alu_tb.vvp

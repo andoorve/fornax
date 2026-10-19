@@ -67,9 +67,6 @@ module cache_sram_I #(
   end
 
   (* keep *)logic [NUM_LINES-1:0] valid0;
-  (* keep *)logic [NUM_LINES-1:0] valid1;
-
-  (* keep *)logic [NUM_LINES-1:0] lru;
 
   logic [ IDX_BITS-1:0] idx_q;
   logic [ TAG_BITS-1:0] tag_q;
@@ -89,15 +86,12 @@ module cache_sram_I #(
   assign sram_idx = we ? idx_q : idx;
   assign sram_tag = we ? tag_q : tag;
 
-  logic [PACK_BITS-1:0] packed_out0, packed_out1;
-
-  logic target_way;
-  logic write_sel_way0, write_sel_way1;
+  logic [PACK_BITS-1:0] packed_out0;
 
   sram128_sp u_mem_way0 (
       .clk  (clk),
       .rst_n(rst_n),
-      .we   (write_sel_way0),
+      .we   (we),
 `ifdef USE_POWER_PINS
       .VDD  (VDD),
       .VSS  (VSS),
@@ -107,82 +101,39 @@ module cache_sram_I #(
       .dout (packed_out0)
   );
 
-  sram128_sp u_mem_way1 (
-      .clk  (clk),
-      .rst_n(rst_n),
-      .we   (write_sel_way1),
-`ifdef USE_POWER_PINS
-      .VDD  (VDD),
-      .VSS  (VSS),
-`endif
-      .addr (sram_idx),
-      .din  ({PAD_BITS'(0), sram_tag, wdata}),
-      .dout (packed_out1)
-  );
-
   localparam integer DATA_LO = 0;
   localparam integer DATA_HI = DATA_LO + DATA_WIDTH - 1;
-  localparam integer TAG_LO  = DATA_HI + 1;
-  localparam integer TAG_HI  = TAG_LO + TAG_BITS - 1;
+  localparam integer TAG_LO = DATA_HI + 1;
+  localparam integer TAG_HI = TAG_LO + TAG_BITS - 1;
 
   logic [DATA_WIDTH-1:0] data0;
-  logic [DATA_WIDTH-1:0] data1;
   logic [  TAG_BITS-1:0] tag0;
-  logic [  TAG_BITS-1:0] tag1;
 
   assign data0 = packed_out0[DATA_HI:DATA_LO];
-  assign data1 = packed_out1[DATA_HI:DATA_LO];
   assign tag0  = packed_out0[TAG_HI:TAG_LO];
-  assign tag1  = packed_out1[TAG_HI:TAG_LO];
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, packed_out0[PACK_BITS-1:SUM_BITS], packed_out1[PACK_BITS-1:SUM_BITS]};
+  assign _unused_ok = &{1'b0, packed_out0[PACK_BITS-1:SUM_BITS]};
 
   logic way0_match;
-  logic way1_match;
   logic hit_comb;
-  logic hit_way;
-  logic both_valid;
-  logic miss_sel;
 
-  assign way0_match     = valid0[idx_q] && (tag0 == tag_q);
-  assign way1_match     = valid1[idx_q] && (tag1 == tag_q);
-
-  assign hit_comb       = way0_match | way1_match;
-  assign hit_way        = way1_match ? 1'b1 : 1'b0;
-
-  assign both_valid     = valid0[idx_q] & valid1[idx_q];
-  assign miss_sel       = both_valid ? lru[idx_q] : (valid0[idx_q] ? 1'b1 : 1'b0);
-  assign target_way     = hit_comb ? hit_way : miss_sel;
-
-  assign write_sel_way0 = we && (target_way == 1'b0);
-  assign write_sel_way1 = we && (target_way == 1'b1);
+  assign way0_match = valid0[idx_q] && (tag0 == tag_q);
+  assign hit_comb   = way0_match;
 
   always_comb begin
     hit = hit_comb;
     if (way0_match) rdata = data0;
-    else if (way1_match) rdata = data1;
     else rdata = '0;
   end
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       valid0 <= '0;
-      valid1 <= '0;
-      lru    <= '0;
     end else if (flush) begin
       valid0 <= '0;
-      valid1 <= '0;
-      lru    <= '0;
     end else begin
-      if (write_sel_way0) valid0[idx_q] <= 1'b1;
-      if (write_sel_way1) valid1[idx_q] <= 1'b1;
-
-      if (we) begin
-        lru[idx_q] <= ~target_way;
-      end else if (hit_comb) begin
-        lru[idx_q] <= ~hit_way;
-      end
+      if (we) valid0[idx_q] <= 1'b1;
     end
   end
 
@@ -200,8 +151,8 @@ module cache_sram_I #(
   initial begin
     $display("[I$] Geometry: SETS=%0d LINE_BYTES=%0d TAG_BITS=%0d DATA_BITS=%0d", NUM_LINES,
              LINE_BYTES, TAG_BITS, DATA_WIDTH);
-    $display("[I$] SRAM tiles: ways=2 banks=%0d bytes/word=%0d tiles/way=%0d total_tiles=%0d",
-             DBG_BANKS, PACK_BYTES, TILES_PER_WAY, 2 * TILES_PER_WAY);
+    $display("[I$] SRAM tiles: ways=1 banks=%0d bytes/word=%0d tiles/way=%0d total_tiles=%0d",
+             DBG_BANKS, PACK_BYTES, TILES_PER_WAY, TILES_PER_WAY);
     $display("[I$] Debug period: %0d cycles (10 × %0d)", DBG_PERIOD, DBG_PERIOD_BASE);
   end
 
@@ -226,11 +177,11 @@ module cache_sram_I #(
 
   logic [63:0] cnt_access, cnt_hit, cnt_miss;
   logic [63:0] cnt_fills, cnt_new, cnt_evict;
-  logic [31:0] valid_count_way0, valid_count_way1;
+  logic [31:0] valid_count_way0;
 
   logic [63:0] snap_access, snap_hit, snap_miss;
   logic [63:0] snap_fills, snap_new, snap_evict;
-  logic [31:0] snap_valid0, snap_valid1;
+  logic [31:0] snap_valid0;
 
   logic [63:0] cyc, next_cyc;
 
@@ -245,7 +196,6 @@ module cache_sram_I #(
       cnt_new          <= 0;
       cnt_evict        <= 0;
       valid_count_way0 <= 0;
-      valid_count_way1 <= 0;
 
       snap_access      <= 0;
       snap_hit         <= 0;
@@ -254,7 +204,6 @@ module cache_sram_I #(
       snap_new         <= 0;
       snap_evict       <= 0;
       snap_valid0      <= 0;
-      snap_valid1      <= 0;
 
       cyc              <= 0;
       next_cyc         <= DBG_PERIOD;
@@ -267,7 +216,7 @@ module cache_sram_I #(
         else cnt_miss <= cnt_miss + 64'd1;
       end
 
-      if (write_sel_way0) begin
+      if (we) begin
         cnt_fills <= cnt_fills + 64'd1;
         if (!valid0[idx_q]) begin
           cnt_new          <= cnt_new + 64'd1;
@@ -276,19 +225,10 @@ module cache_sram_I #(
           cnt_evict <= cnt_evict + 64'd1;
         end
       end
-      if (write_sel_way1) begin
-        cnt_fills <= cnt_fills + 64'd1;
-        if (!valid1[idx_q]) begin
-          cnt_new          <= cnt_new + 64'd1;
-          valid_count_way1 <= valid_count_way1 + 32'd1;
-        end else begin
-          cnt_evict <= cnt_evict + 64'd1;
-        end
-      end
 
       if (DBG_PERIOD != 0 && cyc >= next_cyc) begin
         logic [63:0] d_acc, d_hit, d_miss, d_fill, d_new, d_evict;
-        logic [31:0] d_valid0, d_valid1;
+        logic [31:0] d_valid0;
         logic [31:0] valid_total, d_valid_total;
 
         d_acc = cnt_access - snap_access;
@@ -299,24 +239,22 @@ module cache_sram_I #(
         d_evict = cnt_evict - snap_evict;
 
         d_valid0 = valid_count_way0 - snap_valid0;
-        d_valid1 = valid_count_way1 - snap_valid1;
 
-        valid_total = valid_count_way0 + valid_count_way1;
-        d_valid_total = d_valid0 + d_valid1;
+        valid_total = valid_count_way0;
+        d_valid_total = d_valid0;
 
         hr_tot = (cnt_access != 0) ? (100.0 * cnt_hit) / cnt_access : 0.0;
         hr_win = (d_acc != 0) ? (100.0 * d_hit) / d_acc : 0.0;
-        occ_tot = (2.0 * NUM_LINES != 0.0) ? (100.0 * valid_total) / (2.0 * NUM_LINES) : 0.0;
-        occ_win = (2.0 * NUM_LINES != 0.0) ? (100.0 * d_valid_total) / (2.0 * NUM_LINES) : 0.0;
+        occ_tot = (1.0 * NUM_LINES != 0.0) ? (100.0 * valid_total) / (1.0 * NUM_LINES) : 0.0;
+        occ_win = (1.0 * NUM_LINES != 0.0) ? (100.0 * d_valid_total) / (1.0 * NUM_LINES) : 0.0;
 
         if (d_acc != 0 || d_fill != 0 || d_evict != 0 || d_valid_total != 0) begin
-          $display("\n[I$] cyc=%0d  acc=%0d hit=%0d miss=%0d  HR=%.2f%%  occ=%0d/%0d (%.2f%%)", cyc,
-                   cnt_access, cnt_hit, cnt_miss, hr_tot, valid_total, 2 * NUM_LINES, occ_tot);
+          $display("\n[I$] cyc=%0d  acc=%0d hit=%0d miss=%0d  HR=%.2f%%  occ=%0d/%0d (%.2f%%)",
+                   cyc, cnt_access, cnt_hit, cnt_miss, hr_tot, valid_total, NUM_LINES, occ_tot);
           $display(
               "[I$] Δacc=%0d Δhit=%0d Δmiss=%0d  HR(win)=%.2f%%  |  Δfills=%0d Δnew=%0d Δevict=%0d  |  Δocc=%0d (%.2f%%)",
               d_acc, d_hit, d_miss, hr_win, d_fill, d_new, d_evict, d_valid_total, occ_win);
-          $display("[I$] occ per way: way0=%0d way1=%0d  (Δway0=%0d Δway1=%0d)",
-                   valid_count_way0, valid_count_way1, d_valid0, d_valid1);
+          $display("[I$] occ way0=%0d (Δway0=%0d)", valid_count_way0, d_valid0);
 
           if (d_fill != 0 && d_new == 0 && ((100 * d_evict) / d_fill) >= 90)
             $display(
@@ -331,7 +269,6 @@ module cache_sram_I #(
         snap_new    <= cnt_new;
         snap_evict  <= cnt_evict;
         snap_valid0 <= valid_count_way0;
-        snap_valid1 <= valid_count_way1;
 
         next_cyc    <= next_cyc + DBG_PERIOD;
       end

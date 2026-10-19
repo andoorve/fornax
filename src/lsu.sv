@@ -44,7 +44,7 @@ module lsu #(
 );
 
   localparam logic [1:0] S_IDLE = 2'd0;
-  localparam logic [1:0] S_MEM  = 2'd1;
+  localparam logic [1:0] S_MEM = 2'd1;
   localparam logic [1:0] S_RESP = 2'd2;
 
   logic [           1:0] state;

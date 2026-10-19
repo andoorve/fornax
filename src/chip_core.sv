@@ -34,7 +34,7 @@ module chip_core #(
 
   // Disable pull-up and enable pull-down on dedicated inputs
   assign input_pu = '0;
-  assign input_pd = {(NUM_INPUT_PADS) {1'b1}};
+  assign input_pd = '1;
 
   // SDRAM interface signals between datapath and sdram_ctrl
   logic [24:0] mem_addr;

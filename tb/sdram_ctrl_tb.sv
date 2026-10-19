@@ -1,11 +1,10 @@
-`default_nettype none
-`timescale 1ns / 1ps
+`default_nettype none `timescale 1ns / 1ps
 
 module sdram_ctrl_tb;
 
   // 64 MHz controller clock -> 15.625 ns period (half period = 7.8125 ns)
-  localparam integer  CLK_FREQ_MHZ = 64;
-  localparam realtime HALF_CLK_NS  = 1000.0 / (2.0 * CLK_FREQ_MHZ);
+  localparam integer CLK_FREQ_MHZ = 64;
+  localparam realtime HALF_CLK_NS = 1000.0 / (2.0 * CLK_FREQ_MHZ);
 
   logic clk = 1'b0;
   logic rst_n = 1'b0;

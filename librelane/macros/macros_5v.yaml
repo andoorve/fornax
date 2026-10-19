@@ -108,7 +108,7 @@ MACROS:
         location: [1950, 1540]
         orientation: N
 
-  # 5V SRAM (128x8) - Instruction Cache (14 instances: 2 ways x 7 lanes)
+  # 5V SRAM (128x8) - Instruction Cache (7 instances: 1 way x 7 lanes)
   gf180mcu_fd_ip_sram__sram128x8m8wm1:
     gds:
       - pdk_dir::libs.ref/gf180mcu_fd_ip_sram/gds/gf180mcu_fd_ip_sram__sram128x8m8wm1.gds
@@ -145,30 +145,9 @@ MACROS:
       "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[6].u_tile.u_prim":
         location: [2440, 1540]
         orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way1.gen_bank[0].gen_lane[0].u_tile.u_prim":
-        location: [480, 500]
-        orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way1.gen_bank[0].gen_lane[1].u_tile.u_prim":
-        location: [970, 500]
-        orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way1.gen_bank[0].gen_lane[2].u_tile.u_prim":
-        location: [1460, 500]
-        orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way1.gen_bank[0].gen_lane[3].u_tile.u_prim":
-        location: [1950, 500]
-        orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way1.gen_bank[0].gen_lane[4].u_tile.u_prim":
-        location: [2440, 500]
-        orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way1.gen_bank[0].gen_lane[5].u_tile.u_prim":
-        location: [2930, 500]
-        orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way1.gen_bank[0].gen_lane[6].u_tile.u_prim":
-        location: [2930, 1540]
-        orientation: N
 
 # This is an alternative method compared to
 # specifying the power connections in the RTL
 PDN_MACRO_CONNECTIONS:
 - "i_chip_core\\.u_datapath\\.u_scratchpad\\.u_mem\\.gen_bank\\\\\\[0\\\\\\]\\.gen_lane\\\\\\[[0-3]\\\\\\]\\.u_tile\\.u_prim VDD VSS VDD VSS"
-- "i_chip_core\\.u_datapath\\.u_icache\\.cache_I\\.u_mem_way[01]\\.gen_bank\\\\\\[0\\\\\\]\\.gen_lane\\\\\\[[0-6]\\\\\\]\\.u_tile\\.u_prim VDD VSS VDD VSS"
+- "i_chip_core\\.u_datapath\\.u_icache\\.cache_I\\.u_mem_way0\\.gen_bank\\\\\\[0\\\\\\]\\.gen_lane\\\\\\[[0-6]\\\\\\]\\.u_tile\\.u_prim VDD VSS VDD VSS"

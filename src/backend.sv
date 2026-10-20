@@ -21,17 +21,24 @@ module backend (
     // From LSU
     input logic [31:0] lsu_resp_data,
 
-    // To ctlpath / LSU
-    output logic [2:0] funct3,
-    output logic       reg_wen_dec,
-    output logic       is_branch,
-    output logic       is_jal,
-    output logic       is_jalr,
-    output logic       is_load,
-    output logic       is_store,
-    output logic       is_scratchpad,
-    output logic       is_fence_i,
-    output logic       alu_zero,
+    // From collective interconnect
+    input logic [31:0] coll_rdata,
+
+    // To ctlpath / LSU / collective interconnect
+    output logic [               2:0] funct3,
+    output logic                      reg_wen_dec,
+    output logic                      is_branch,
+    output logic                      is_jal,
+    output logic                      is_jalr,
+    output logic                      is_load,
+    output logic                      is_store,
+    output logic                      is_scratchpad,
+    output logic                      is_fence_i,
+    output logic                      is_coll,
+    output logic [`COLL_OP_WIDTH-1:0] coll_op,
+    output logic [              31:0] coll_data,
+    output logic [               5:0] coll_meta,
+    output logic                      alu_zero,
 
     // To fetch
     output logic [31:0] branch_target,
@@ -66,7 +73,9 @@ module backend (
       .is_load      (is_load),
       .is_store     (is_store),
       .is_scratchpad(is_scratchpad),
-      .is_fence_i   (is_fence_i)
+      .is_fence_i   (is_fence_i),
+      .is_coll      (is_coll),
+      .coll_op      (coll_op)
   );
 
   logic [31:0] rd1;
@@ -115,12 +124,17 @@ module backend (
   assign lsu_addr = alu_result;
   assign lsu_wdata = rd2;
 
+  // Collective interconnect operands
+  assign coll_data = rd1;
+  assign coll_meta = rd2[5:0];
+
   // Writeback mux
   always_comb begin
     case (wb_sel)
-      `WB_SEL_MEM: wb_data = lsu_resp_data;
-      `WB_SEL_PC4: wb_data = pc_plus_4;
-      default:     wb_data = alu_result;
+      `WB_SEL_MEM:  wb_data = lsu_resp_data;
+      `WB_SEL_PC4:  wb_data = pc_plus_4;
+      `WB_SEL_COLL: wb_data = coll_rdata;
+      default:      wb_data = alu_result;
     endcase
   end
 

@@ -78,7 +78,8 @@ MACROS:
         location: [26, "expr::$DIE_AREA[3] - 169.25"]
         orientation: N
 
-  # 3.3V SRAM (512x8) - Scratchpad (4 instances)
+  # 3.3V SRAM (512x8) - 2x 2KB Shared TDM Scratchpads (8 instances: 2 groups x 4 lanes)
+  # First 256 rows -> Even Core (0, 2); Next 256 rows -> Odd Core (1, 3)
   gf180mcu_ocd_ip_sram__sram512x8m8wm1:
     gds:
       - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/gds/gf180mcu_ocd_ip_sram__sram512x8m8wm1.gds
@@ -94,21 +95,33 @@ MACROS:
       "*_ss_125C_*":
         - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram512x8m8wm1__ss_125C_3v00.lib
     instances:
-      # Make sure to specify the SRAMs in pdn_3v3_sram.tcl
-      "i_chip_core.u_datapath.u_scratchpad.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
-        location: [480, 1540]
+      # Row 2 (Y=1660): Shared SMEM0 for Cores 0-1 (left, lanes 0..3) + Shared SMEM1 for Cores 2-3 (right, lanes 0..3)
+      "i_chip_core.u_datapath.gen_ic[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
+        location: [480, 1660]
         orientation: N
-      "i_chip_core.u_datapath.u_scratchpad.u_mem.gen_bank[0].gen_lane[1].u_tile.u_prim":
-        location: [910, 1540]
+      "i_chip_core.u_datapath.gen_ic[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[1].u_tile.u_prim":
+        location: [820, 1660]
         orientation: N
-      "i_chip_core.u_datapath.u_scratchpad.u_mem.gen_bank[0].gen_lane[2].u_tile.u_prim":
-        location: [1340, 1540]
+      "i_chip_core.u_datapath.gen_ic[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[2].u_tile.u_prim":
+        location: [1160, 1660]
         orientation: N
-      "i_chip_core.u_datapath.u_scratchpad.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
-        location: [1770, 1540]
+      "i_chip_core.u_datapath.gen_ic[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
+        location: [1500, 1660]
+        orientation: N
+      "i_chip_core.u_datapath.gen_ic[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
+        location: [2040, 1660]
+        orientation: N
+      "i_chip_core.u_datapath.gen_ic[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[1].u_tile.u_prim":
+        location: [2380, 1660]
+        orientation: N
+      "i_chip_core.u_datapath.gen_ic[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[2].u_tile.u_prim":
+        location: [2720, 1660]
+        orientation: N
+      "i_chip_core.u_datapath.gen_ic[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
+        location: [3060, 1660]
         orientation: N
 
-  # 3.3V SRAM (256x8) - Instruction Cache (7 instances: 1 way x 7 lanes)
+  # 3.3V SRAM (256x8) - 2x 1KB Shared TDM I$ (14 instances: 2 groups x 7 lanes)
   gf180mcu_ocd_ip_sram__sram256x8m8wm1:
     gds:
       - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/gds/gf180mcu_ocd_ip_sram__sram256x8m8wm1.gds
@@ -124,30 +137,54 @@ MACROS:
       "*_ss_125C_*":
         - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram256x8m8wm1__ss_125C_3v00.lib
     instances:
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[0].u_tile.u_prim":
-        location: [480, 1010]
+      # Row 0 (Y=500): Shared I$0 for Cores 0-1 (lanes 0..6)
+      "i_chip_core.u_datapath.gen_ic[0].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[0].u_tile.u_prim":
+        location: [480, 500]
         orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[1].u_tile.u_prim":
-        location: [910, 1010]
+      "i_chip_core.u_datapath.gen_ic[0].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[1].u_tile.u_prim":
+        location: [910, 500]
         orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[2].u_tile.u_prim":
-        location: [1340, 1010]
+      "i_chip_core.u_datapath.gen_ic[0].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[2].u_tile.u_prim":
+        location: [1340, 500]
         orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[3].u_tile.u_prim":
-        location: [1770, 1010]
+      "i_chip_core.u_datapath.gen_ic[0].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[3].u_tile.u_prim":
+        location: [1770, 500]
         orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[4].u_tile.u_prim":
-        location: [2200, 1010]
+      "i_chip_core.u_datapath.gen_ic[0].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[4].u_tile.u_prim":
+        location: [2200, 500]
         orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[5].u_tile.u_prim":
-        location: [2630, 1010]
+      "i_chip_core.u_datapath.gen_ic[0].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[5].u_tile.u_prim":
+        location: [2630, 500]
         orientation: N
-      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[6].u_tile.u_prim":
-        location: [3060, 1010]
+      "i_chip_core.u_datapath.gen_ic[0].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[6].u_tile.u_prim":
+        location: [3060, 500]
+        orientation: N
+
+      # Row 1 (Y=900): Shared I$1 for Cores 2-3 (lanes 0..6)
+      "i_chip_core.u_datapath.gen_ic[1].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[0].u_tile.u_prim":
+        location: [480, 900]
+        orientation: N
+      "i_chip_core.u_datapath.gen_ic[1].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[1].u_tile.u_prim":
+        location: [910, 900]
+        orientation: N
+      "i_chip_core.u_datapath.gen_ic[1].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[2].u_tile.u_prim":
+        location: [1340, 900]
+        orientation: N
+      "i_chip_core.u_datapath.gen_ic[1].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[3].u_tile.u_prim":
+        location: [1770, 900]
+        orientation: N
+      "i_chip_core.u_datapath.gen_ic[1].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[4].u_tile.u_prim":
+        location: [2200, 900]
+        orientation: N
+      "i_chip_core.u_datapath.gen_ic[1].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[5].u_tile.u_prim":
+        location: [2630, 900]
+        orientation: N
+      "i_chip_core.u_datapath.gen_ic[1].u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[6].u_tile.u_prim":
+        location: [3060, 900]
         orientation: N
 
 # This is an alternative method compared to
 # specifying the power connections in the RTL
 PDN_MACRO_CONNECTIONS:
-- "i_chip_core\\.u_datapath\\.u_scratchpad\\.u_mem\\.gen_bank\\\\\\[0\\\\\\]\\.gen_lane\\\\\\[[0-3]\\\\\\]\\.u_tile\\.u_prim VDD VSS VDD VSS"
-- "i_chip_core\\.u_datapath\\.u_icache\\.cache_I\\.u_mem_way0\\.gen_bank\\\\\\[0\\\\\\]\\.gen_lane\\\\\\[[0-6]\\\\\\]\\.u_tile\\.u_prim VDD VSS VDD VSS"
+- "i_chip_core\\.u_datapath\\.gen_ic\\\\\\[[0-1]\\\\\\]\\.u_scratchpad\\.g_sp512\\.u_mem\\.gen_bank\\\\\\[0\\\\\\]\\.gen_lane\\\\\\[[0-3]\\\\\\]\\.u_tile\\.u_prim VDD VSS VDD VSS"
+- "i_chip_core\\.u_datapath\\.gen_ic\\\\\\[[0-1]\\\\\\]\\.u_icache\\.cache_I\\.u_mem_way0\\.gen_bank\\\\\\[0\\\\\\]\\.gen_lane\\\\\\[[0-6]\\\\\\]\\.u_tile\\.u_prim VDD VSS VDD VSS"

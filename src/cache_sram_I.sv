@@ -83,8 +83,8 @@ module cache_sram_I #(
 
   logic [IDX_BITS-1:0] sram_idx;
   logic [TAG_BITS-1:0] sram_tag;
-  assign sram_idx = we ? idx_q : idx;
-  assign sram_tag = we ? tag_q : tag;
+  assign sram_idx = idx;
+  assign sram_tag = tag;
 
   logic [PACK_BITS-1:0] packed_out0;
 
@@ -95,6 +95,7 @@ module cache_sram_I #(
       .clk  (clk),
       .rst_n(rst_n),
       .we   (we),
+      .wmask({PACK_BYTES{1'b1}}),
 `ifdef USE_POWER_PINS
       .VDD  (VDD),
       .VSS  (VSS),
@@ -136,7 +137,7 @@ module cache_sram_I #(
     end else if (flush) begin
       valid0 <= '0;
     end else begin
-      if (we) valid0[idx_q] <= 1'b1;
+      if (we) valid0[sram_idx] <= 1'b1;
     end
   end
 
@@ -221,7 +222,7 @@ module cache_sram_I #(
 
       if (we) begin
         cnt_fills <= cnt_fills + 64'd1;
-        if (!valid0[idx_q]) begin
+        if (!valid0[sram_idx]) begin
           cnt_new          <= cnt_new + 64'd1;
           valid_count_way0 <= valid_count_way0 + 32'd1;
         end else begin

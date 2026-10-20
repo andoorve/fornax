@@ -19,25 +19,35 @@ module lsu_tb;
   logic [31:0] resp_data;
   logic        busy;
 
-  // scratchpad backend
-  logic [ 8:0] sp_addr;
+  // 1 KB scratchpad backend (ROWS = 256, SP_ADDR_W = 8)
+  logic [ 7:0] sp_addr;
   logic        sp_we;
   logic [ 3:0] sp_wmask;
   logic [31:0] sp_wdata;
   logic [31:0] sp_rdata;
 
-  scratchpad u_sp (
-      .clk  (clk),
-      .rst_n(rst_n),
-      .addr (sp_addr),
-      .we   (sp_we),
-      .wmask(sp_wmask),
-      .wdata(sp_wdata),
-      .rdata(sp_rdata)
+  scratchpad #(
+      .ROWS      (256),
+      .ADDR_WIDTH(8)
+  ) u_sp (
+      .clk       (clk),
+      .clk_2x    (1'b0),
+      .clk_div_en(1'b1),
+      .rst_n     (rst_n),
+      .addr      (sp_addr),
+      .we        (sp_we),
+      .wmask     (sp_wmask),
+      .wdata     (sp_wdata),
+      .rdata     (sp_rdata),
+      .addr1_i   (8'd0),
+      .we1_i     (1'b0),
+      .wmask1_i  (4'd0),
+      .wdata1_i  (32'd0),
+      .rdata1_o  ()
   );
 
   // fake sdram backend
-  logic   [27:0] sd_addr;
+  logic   [25:0] sd_addr;
   logic          sd_valid;
   logic   [31:0] sd_din;
   logic   [ 3:0] sd_wmask;
@@ -68,7 +78,10 @@ module lsu_tb;
     end
   end
 
-  lsu u (
+  lsu #(
+      .MEM_ADDR_W(26),
+      .SP_ADDR_W (8)
+  ) u (
       .clk           (clk),
       .rst_n         (rst_n),
       .req_valid     (req_valid),

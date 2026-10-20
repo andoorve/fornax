@@ -49,6 +49,8 @@ module chip_core #(
   logic        ready_hold;
   logic [31:0] dout_hold;
   logic        sdram_init_done;
+  logic [31:0] cfg_rdata;
+  logic        cfg_done;
 
   // External SDRAM pin signals
   logic        sdram_clk;
@@ -133,6 +135,8 @@ module chip_core #(
 
   datapath u_datapath (
       .clk        (clk_cpu),
+      .clk_2x     (clk),
+      .clk_div_en (clk_div_en),
       .rst_n      (rst_n_datapath),
 `ifdef USE_POWER_PINS
       .VDD        (VDD),
@@ -160,8 +164,8 @@ module chip_core #(
       .cfg_rd      (1'b0),
       .cfg_addr    (6'd0),
       .cfg_wdata   (32'd0),
-      .cfg_rdata   (),
-      .cfg_done    (),
+      .cfg_rdata   (cfg_rdata),
+      .cfg_done    (cfg_done),
       .sdram_clk   (sdram_clk),
       .sdram_cke   (sdram_cke),
       .sdram_dqm   (sdram_dqm),
@@ -216,7 +220,7 @@ module chip_core #(
   assign bidir_out = {{(NUM_BIDIR_PADS - 43) {1'b0}}, sdram_ctrl_pins, sdram_dq_out};
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, input_in, bidir_in[NUM_BIDIR_PADS-1:16]};
+  assign _unused_ok = &{1'b0, input_in, bidir_in[NUM_BIDIR_PADS-1:16], cfg_rdata, cfg_done};
 
 endmodule
 

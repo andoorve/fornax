@@ -28,9 +28,12 @@ module icache #(
     parameter integer HASH_ON     = 0,
     parameter integer HASH_MODE   = 2,
     parameter integer HASH_XOR_LO = 0,
-    parameter integer HASH_XOR_HI = 1
+    parameter integer HASH_XOR_HI = 1,
+    parameter integer TDM_DUAL    = 0
 ) (
     input logic clk,
+    input logic clk_2x,
+    input logic clk_div_en,
     input logic rst_n,
 `ifdef USE_POWER_PINS
     inout wire  VDD,
@@ -38,6 +41,7 @@ module icache #(
 `endif
     input logic flush,
 
+    // Port 0 (Even core in TDM mode, or sole core when TDM_DUAL=0)
     input  logic [ADDR_WIDTH-1:0] cpu_addr_i,
     input  logic                  cpu_valid_i,
     output logic [          31:0] cpu_dout_o,
@@ -46,17 +50,38 @@ module icache #(
     output logic [ADDR_WIDTH-1:0] ram_addr_o,
     input  logic [          31:0] ram_rdata_i,
     output logic                  ram_valid_o,
-    input  logic                  ram_ready_i
+    input  logic                  ram_ready_i,
+
+    // Port 1 (Odd core in TDM mode; unused when TDM_DUAL=0)
+    input  logic                  flush1_i,
+    input  logic [ADDR_WIDTH-1:0] cpu1_addr_i,
+    input  logic                  cpu1_valid_i,
+    output logic [          31:0] cpu1_dout_o,
+    output logic                  cpu1_ready_o,
+
+    output logic [ADDR_WIDTH-1:0] ram1_addr_o,
+    input  logic [          31:0] ram1_rdata_i,
+    output logic                  ram1_valid_o,
+    input  logic                  ram1_ready_i
 );
 
   localparam integer OFFSET_BITS = $clog2(LINE_BYTES);
   localparam integer IDX_BITS = $clog2(NUM_SETS);
   localparam integer TAG_BITS = ADDR_WIDTH - OFFSET_BITS - IDX_BITS;
 
-  logic [IDX_BITS-1:0] idx_raw;
-  logic [TAG_BITS-1:0] tag;
-  assign idx_raw = cpu_addr_i[OFFSET_BITS+IDX_BITS-1 : OFFSET_BITS];
-  assign tag     = cpu_addr_i[ADDR_WIDTH-1 : OFFSET_BITS+IDX_BITS];
+  logic [ADDR_WIDTH-1:0] sram_addr;
+  logic                  sram_clk;
+  logic                  sram_re;
+  logic                  sram_we;
+  logic [          31:0] sram_wdata;
+
+  logic [  IDX_BITS-1:0] idx_raw;
+  logic [  TAG_BITS-1:0] tag;
+  assign idx_raw = sram_addr[OFFSET_BITS+IDX_BITS-1 : OFFSET_BITS];
+  assign tag     = sram_addr[ADDR_WIDTH-1 : OFFSET_BITS+IDX_BITS];
+
+  logic _unused_sram_addr;
+  assign _unused_sram_addr = &{1'b0, sram_addr[OFFSET_BITS-1:0]};
 
   function automatic [IDX_BITS-1:0] fold_tag_to_idx(input logic [TAG_BITS-1:0] t);
     logic [IDX_BITS-1:0] f;
@@ -112,6 +137,11 @@ module icache #(
   logic        cache_re;
   logic        cache_we;
   logic [31:0] cache_wdata;
+  logic [31:0] p0_rdata;
+  logic        p0_hit;
+  logic        sram_flush;
+
+  assign sram_flush = (TDM_DUAL == 0) ? flush : (flush | flush1_i);
 
   cache_sram_I #(
       .NUM_LINES (NUM_SETS),
@@ -119,18 +149,18 @@ module icache #(
       .ADDR_WIDTH(ADDR_WIDTH),
       .DATA_WIDTH(32)
   ) cache_I (
-      .clk  (clk),
+      .clk  (sram_clk),
       .rst_n(rst_n),
 `ifdef USE_POWER_PINS
       .VDD  (VDD),
       .VSS  (VSS),
 `endif
-      .flush(flush),
+      .flush(sram_flush),
       .idx  (idx),
       .tag  (tag),
-      .we   (cache_we),
-      .re   (cache_re),
-      .wdata(cache_wdata),
+      .we   (sram_we),
+      .re   (sram_re),
+      .wdata(sram_wdata),
       .rdata(cache_rdata),
       .hit  (cache_hit)
   );
@@ -159,7 +189,7 @@ module icache #(
       S_IDLE: if (cpu_valid_i && !flush) next_state = S_STREAM;
       S_STREAM:
       if (flush) next_state = S_IDLE;
-      else if (cache_hit) next_state = cpu_valid_i ? S_STREAM : S_IDLE;
+      else if (p0_hit) next_state = cpu_valid_i ? S_STREAM : S_IDLE;
       else next_state = S_MREQ;
       S_MREQ: next_state = ram_ready_i ? S_REFILL : S_MREQ;
       S_REFILL: next_state = (cpu_valid_i && !flush) ? S_STREAM : S_IDLE;
@@ -186,9 +216,9 @@ module icache #(
         end
       end
       S_STREAM: begin
-        if (!flush && cache_hit) begin
+        if (!flush && p0_hit) begin
           cpu_ready_o = 1'b1;
-          cpu_dout_o  = cache_rdata;
+          cpu_dout_o  = p0_rdata;
           cache_re    = cpu_valid_i;
         end
       end
@@ -207,6 +237,142 @@ module icache #(
       default: ;
     endcase
   end
+
+  logic [ADDR_WIDTH-1:0] p0_sram_addr;
+  assign p0_sram_addr = cache_we ? addr_q : cpu_addr_i;
+
+  generate
+    if (TDM_DUAL == 0) begin : g_single_port
+      assign sram_clk     = clk;
+      assign sram_addr    = p0_sram_addr;
+      assign sram_re      = cache_re;
+      assign sram_we      = cache_we;
+      assign sram_wdata   = cache_wdata;
+      assign p0_hit       = cache_hit;
+      assign p0_rdata     = cache_rdata;
+
+      assign cpu1_dout_o  = 32'b0;
+      assign cpu1_ready_o = 1'b0;
+      assign ram1_addr_o  = '0;
+      assign ram1_valid_o = 1'b0;
+
+      logic _unused_tdm;
+      assign _unused_tdm = &{
+        1'b0,
+        clk_2x,
+        clk_div_en,
+        flush1_i,
+        cpu1_addr_i,
+        cpu1_valid_i,
+        ram1_rdata_i,
+        ram1_ready_i
+      };
+    end else begin : g_tdm_dual
+      logic        p0_hit_hold;
+      logic [31:0] p0_rdata_hold;
+
+      always_ff @(posedge clk_2x) begin
+        if (!rst_n || sram_flush) begin
+          p0_hit_hold   <= 1'b0;
+          p0_rdata_hold <= 32'b0;
+        end else if (!clk_div_en) begin
+          p0_hit_hold   <= cache_hit;
+          p0_rdata_hold <= cache_rdata;
+        end
+      end
+
+      assign p0_hit   = p0_hit_hold;
+      assign p0_rdata = p0_rdata_hold;
+
+      logic [ADDR_WIDTH-1:0] addr1_q;
+      logic [          31:0] refill1_data_q;
+      logic [1:0] state1, next_state1;
+      logic        cache1_re;
+      logic        cache1_we;
+      logic        p1_re_q;
+      logic        p1_we_q;
+      logic        p1_hit;
+      logic [31:0] p1_rdata;
+
+      assign p1_hit   = cache_hit;
+      assign p1_rdata = cache_rdata;
+
+      always_ff @(posedge clk) begin
+        if (!rst_n) begin
+          state1         <= S_IDLE;
+          addr1_q        <= '0;
+          refill1_data_q <= 32'b0;
+          p1_re_q        <= 1'b0;
+          p1_we_q        <= 1'b0;
+        end else begin
+          state1  <= next_state1;
+          p1_re_q <= cache1_re;
+          p1_we_q <= cache1_we;
+          if (cache1_re) addr1_q <= cpu1_addr_i;
+          if (state1 == S_MREQ && ram1_ready_i) refill1_data_q <= ram1_rdata_i;
+        end
+      end
+
+      always_comb begin
+        next_state1 = state1;
+        case (state1)
+          S_IDLE: if (cpu1_valid_i && !flush1_i) next_state1 = S_STREAM;
+          S_STREAM:
+          if (flush1_i) next_state1 = S_IDLE;
+          else if (p1_hit) next_state1 = cpu1_valid_i ? S_STREAM : S_IDLE;
+          else next_state1 = S_MREQ;
+          S_MREQ: next_state1 = ram1_ready_i ? S_REFILL : S_MREQ;
+          S_REFILL: next_state1 = (cpu1_valid_i && !flush1_i) ? S_STREAM : S_IDLE;
+          default: next_state1 = S_IDLE;
+        endcase
+      end
+
+      always_comb begin
+        cpu1_ready_o = 1'b0;
+        cpu1_dout_o  = 32'b0;
+
+        ram1_valid_o = 1'b0;
+        ram1_addr_o  = addr1_q;
+
+        cache1_re    = 1'b0;
+        cache1_we    = 1'b0;
+
+        case (state1)
+          S_IDLE: begin
+            if (cpu1_valid_i && !flush1_i) begin
+              cpu1_ready_o = 1'b1;
+              cache1_re    = 1'b1;
+            end
+          end
+          S_STREAM: begin
+            if (!flush1_i && p1_hit) begin
+              cpu1_ready_o = 1'b1;
+              cpu1_dout_o  = p1_rdata;
+              cache1_re    = cpu1_valid_i;
+            end
+          end
+          S_MREQ: begin
+            ram1_valid_o = 1'b1;
+            if (ram1_ready_i) begin
+              cache1_we = 1'b1;
+            end
+          end
+          S_REFILL: begin
+            cpu1_ready_o = 1'b1;
+            cpu1_dout_o  = refill1_data_q;
+            cache1_re    = cpu1_valid_i && !flush1_i;
+          end
+          default: ;
+        endcase
+      end
+
+      assign sram_clk   = clk_2x;
+      assign sram_addr  = clk_div_en ? p0_sram_addr : addr1_q;
+      assign sram_re    = clk_div_en ? cache_re : (p1_re_q && !flush1_i);
+      assign sram_we    = clk_div_en ? cache_we : (p1_we_q && !sram_flush);
+      assign sram_wdata = clk_div_en ? cache_wdata : refill1_data_q;
+    end
+  endgenerate
 
 endmodule
 `default_nettype wire

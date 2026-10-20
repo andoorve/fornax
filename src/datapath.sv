@@ -1,25 +1,29 @@
 // SPDX-FileCopyrightText: © 2025 XXX Authors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Top-level processor datapath integrating:
-//   - fetch + icache
-//   - backend (decode + register_file + alu + writeback)
-//   - ctlpath (pipeline stall, branch redirect, writeback control)
-//   - lsu + scratchpad
-//   - SDRAM arbiter (LSU + I$ -> sdram_ctrl)
+// Top-level 4-core processor datapath integrating:
+//   - 4 RV32 cores (fetch + backend + ctlpath + lsu)
+//   - 2 shared 2x-clocked TDM 2 KB scratchpads (SMEM0 for Cores 0-1, SMEM1 for Cores 2-3; 256 rows/core)
+//   - 2 shared 2x-clocked TDM instruction caches (I$0 for Cores 0-1, I$1 for Cores 2-3)
+//   - 1-cycle Fast Collective Interconnect (custom-2 opcode OP_COLL = 7'h5B)
+//   - 8-port Round-Robin SDRAM arbiter with Bank-Per-Core mapping (sdram_ba = c[1:0])
 
 `default_nettype none
 `include "core_defines.svh"
 
 module datapath #(
     parameter logic   [31:0] RESET_VECTOR = 32'h0000_0000,
+    parameter integer        NUM_CORES    = 4,
     parameter integer        ADDR_WIDTH   = 32,
     parameter integer        DATA_WIDTH   = 32,
     parameter integer        MEM_ADDR_W   = 28,
-    parameter integer        SP_ROWS      = 512,
+    parameter integer        CORE_MEM_W   = 26,
+    parameter integer        SP_ROWS      = 256,
     parameter integer        SP_ADDR_W    = $clog2(SP_ROWS)
 ) (
     input logic clk,
+    input logic clk_2x,
+    input logic clk_div_en,
     input logic rst_n,
 `ifdef USE_POWER_PINS
     inout wire  VDD,
@@ -36,251 +40,475 @@ module datapath #(
 );
 
   // -------------------------------------------------------------------------
-  // Fetch <-> I$ signals
+  // Per-core signals
   // -------------------------------------------------------------------------
-  logic [31:0] imem_addr;
-  logic        imem_valid;
-  logic [31:0] imem_rdata;
-  logic        imem_ready;
+  logic [              31:0] imem_addr      [0:NUM_CORES-1];
+  logic                      imem_valid     [0:NUM_CORES-1];
+  logic [              31:0] imem_rdata     [0:NUM_CORES-1];
+  logic                      imem_ready     [0:NUM_CORES-1];
 
-  logic [31:0] ic_ram_addr;
-  logic [31:0] ic_ram_rdata;
-  logic        ic_ram_valid;
-  logic        ic_ram_ready;
+  logic [              31:0] ic_ram_addr    [0:NUM_CORES-1];
+  logic [              31:0] ic_ram_rdata   [0:NUM_CORES-1];
+  logic                      ic_ram_valid   [0:NUM_CORES-1];
+  logic                      ic_ram_ready   [0:NUM_CORES-1];
+
+  logic                      stall          [0:NUM_CORES-1];
+  logic                      branch_taken   [0:NUM_CORES-1];
+  logic                      icache_flush   [0:NUM_CORES-1];
+  logic [              31:0] branch_target  [0:NUM_CORES-1];
+  logic                      inst_vld       [0:NUM_CORES-1];
+  logic [              31:0] inst           [0:NUM_CORES-1];
+  logic [              31:0] pc             [0:NUM_CORES-1];
+
+  logic [               2:0] funct3         [0:NUM_CORES-1];
+  logic                      reg_wen_dec    [0:NUM_CORES-1];
+  logic                      reg_wen        [0:NUM_CORES-1];
+  logic [               1:0] wb_sel         [0:NUM_CORES-1];
+  logic                      is_branch      [0:NUM_CORES-1];
+  logic                      is_jal         [0:NUM_CORES-1];
+  logic                      is_jalr        [0:NUM_CORES-1];
+  logic                      is_load        [0:NUM_CORES-1];
+  logic                      is_store       [0:NUM_CORES-1];
+  logic                      is_scratchpad  [0:NUM_CORES-1];
+  logic                      is_fence_i     [0:NUM_CORES-1];
+  logic                      is_coll        [0:NUM_CORES-1];
+  logic [`COLL_OP_WIDTH-1:0] coll_op        [0:NUM_CORES-1];
+  logic [              31:0] coll_data      [0:NUM_CORES-1];
+  logic [               5:0] coll_meta      [0:NUM_CORES-1];
+  logic [              31:0] coll_rdata     [0:NUM_CORES-1];
+  logic                      coll_ready     [0:NUM_CORES-1];
+  logic                      alu_zero       [0:NUM_CORES-1];
+
+  logic                      lsu_req_valid  [0:NUM_CORES-1];
+  logic                      lsu_req_ready  [0:NUM_CORES-1];
+  logic [              31:0] lsu_addr       [0:NUM_CORES-1];
+  logic [              31:0] lsu_wdata      [0:NUM_CORES-1];
+  logic                      lsu_resp_valid [0:NUM_CORES-1];
+  logic                      lsu_resp_load  [0:NUM_CORES-1];
+  logic [              31:0] lsu_resp_data  [0:NUM_CORES-1];
+  logic                      lsu_busy       [0:NUM_CORES-1];
+
+  logic [    CORE_MEM_W-1:0] lsu_sdram_addr [0:NUM_CORES-1];
+  logic                      lsu_sdram_valid[0:NUM_CORES-1];
+  logic [    DATA_WIDTH-1:0] lsu_sdram_din  [0:NUM_CORES-1];
+  logic [               3:0] lsu_sdram_wmask[0:NUM_CORES-1];
+  logic [    DATA_WIDTH-1:0] lsu_sdram_dout [0:NUM_CORES-1];
+  logic                      lsu_sdram_ready[0:NUM_CORES-1];
+
+  logic [     SP_ADDR_W-1:0] sp_addr        [0:NUM_CORES-1];
+  logic                      sp_we          [0:NUM_CORES-1];
+  logic [               3:0] sp_wmask       [0:NUM_CORES-1];
+  logic [    DATA_WIDTH-1:0] sp_wdata       [0:NUM_CORES-1];
+  logic [    DATA_WIDTH-1:0] sp_rdata       [0:NUM_CORES-1];
 
   // -------------------------------------------------------------------------
-  // Fetch <-> Backend / Ctlpath signals
+  // 4 Compute Cores + Private 1 KB Scratchpads
   // -------------------------------------------------------------------------
-  logic        stall;
-  logic        branch_taken;
-  logic        icache_flush;
-  logic [31:0] branch_target;
-  logic        inst_vld;
-  logic [31:0] inst;
-  logic [31:0] pc;
+  genvar c;
+  generate
+    for (c = 0; c < NUM_CORES; c++) begin : gen_core
+      fetch #(
+          .RESET_VECTOR(RESET_VECTOR)
+      ) u_fetch (
+          .clk          (clk),
+          .rst_n        (rst_n),
+          .stall        (stall[c]),
+          .branch_taken (branch_taken[c]),
+          .branch_target(branch_target[c]),
+          .imem_addr    (imem_addr[c]),
+          .imem_valid   (imem_valid[c]),
+          .imem_rdata   (imem_rdata[c]),
+          .imem_ready   (imem_ready[c]),
+          .inst_vld     (inst_vld[c]),
+          .inst         (inst[c]),
+          .pc           (pc[c])
+      );
 
-  fetch #(
-      .RESET_VECTOR(RESET_VECTOR)
-  ) u_fetch (
-      .clk          (clk),
-      .rst_n        (rst_n),
-      .stall        (stall),
-      .branch_taken (branch_taken),
-      .branch_target(branch_target),
-      .imem_addr    (imem_addr),
-      .imem_valid   (imem_valid),
-      .imem_rdata   (imem_rdata),
-      .imem_ready   (imem_ready),
-      .inst_vld     (inst_vld),
-      .inst         (inst),
-      .pc           (pc)
-  );
+      backend u_backend (
+          .clk          (clk),
+          .rst_n        (rst_n),
+          .inst         (inst[c]),
+          .pc           (pc[c]),
+          .reg_wen      (reg_wen[c]),
+          .wb_sel       (wb_sel[c]),
+          .lsu_resp_data(lsu_resp_data[c]),
+          .coll_rdata   (coll_rdata[c]),
+          .funct3       (funct3[c]),
+          .reg_wen_dec  (reg_wen_dec[c]),
+          .is_branch    (is_branch[c]),
+          .is_jal       (is_jal[c]),
+          .is_jalr      (is_jalr[c]),
+          .is_load      (is_load[c]),
+          .is_store     (is_store[c]),
+          .is_scratchpad(is_scratchpad[c]),
+          .is_fence_i   (is_fence_i[c]),
+          .is_coll      (is_coll[c]),
+          .coll_op      (coll_op[c]),
+          .coll_data    (coll_data[c]),
+          .coll_meta    (coll_meta[c]),
+          .alu_zero     (alu_zero[c]),
+          .branch_target(branch_target[c]),
+          .lsu_addr     (lsu_addr[c]),
+          .lsu_wdata    (lsu_wdata[c])
+      );
 
-  icache #(
-      .NUM_SETS  (256),
-      .LINE_BYTES(4),
-      .ADDR_WIDTH(ADDR_WIDTH)
-  ) u_icache (
-      .clk        (clk),
-      .rst_n      (rst_n),
+      ctlpath u_ctlpath (
+          .inst_vld      (inst_vld[c]),
+          .funct3        (funct3[c]),
+          .reg_wen_dec   (reg_wen_dec[c]),
+          .is_branch     (is_branch[c]),
+          .is_jal        (is_jal[c]),
+          .is_jalr       (is_jalr[c]),
+          .is_load       (is_load[c]),
+          .is_store      (is_store[c]),
+          .is_fence_i    (is_fence_i[c]),
+          .is_coll       (is_coll[c]),
+          .coll_ready    (coll_ready[c]),
+          .alu_zero      (alu_zero[c]),
+          .lsu_req_ready (lsu_req_ready[c]),
+          .lsu_resp_valid(lsu_resp_valid[c]),
+          .lsu_busy      (lsu_busy[c]),
+          .stall         (stall[c]),
+          .branch_taken  (branch_taken[c]),
+          .icache_flush  (icache_flush[c]),
+          .reg_wen       (reg_wen[c]),
+          .wb_sel        (wb_sel[c]),
+          .lsu_req_valid (lsu_req_valid[c])
+      );
+
+      lsu #(
+          .ADDR_WIDTH(ADDR_WIDTH),
+          .DATA_WIDTH(DATA_WIDTH),
+          .MEM_ADDR_W(CORE_MEM_W),
+          .SP_ADDR_W (SP_ADDR_W)
+      ) u_lsu (
+          .clk           (clk),
+          .rst_n         (rst_n),
+          .req_valid     (lsu_req_valid[c]),
+          .req_ready     (lsu_req_ready[c]),
+          .req_store     (is_store[c]),
+          .req_scratchpad(is_scratchpad[c]),
+          .req_ldtype    (funct3[c]),
+          .req_addr      (lsu_addr[c]),
+          .req_wdata     (lsu_wdata[c]),
+          .resp_valid    (lsu_resp_valid[c]),
+          .resp_load     (lsu_resp_load[c]),
+          .resp_data     (lsu_resp_data[c]),
+          .busy          (lsu_busy[c]),
+          .sdram_addr    (lsu_sdram_addr[c]),
+          .sdram_valid   (lsu_sdram_valid[c]),
+          .sdram_din     (lsu_sdram_din[c]),
+          .sdram_wmask   (lsu_sdram_wmask[c]),
+          .sdram_dout    (lsu_sdram_dout[c]),
+          .sdram_ready   (lsu_sdram_ready[c]),
+          .sp_addr       (sp_addr[c]),
+          .sp_we         (sp_we[c]),
+          .sp_wmask      (sp_wmask[c]),
+          .sp_wdata      (sp_wdata[c]),
+          .sp_rdata      (sp_rdata[c])
+      );
+    end
+  endgenerate
+
+  // -------------------------------------------------------------------------
+  // 2 Shared 2x-Clocked TDM Instruction Caches (I$0: Cores 0-1, I$1: Cores 2-3)
+  // + 2 Shared 2x-Clocked TDM 2 KB Scratchpads (SMEM0: Cores 0-1, SMEM1: Cores 2-3)
+  //   First 256 rows ({1'b0, sp_addr}) -> Even Core; Next 256 rows ({1'b1, sp_addr}) -> Odd Core
+  // -------------------------------------------------------------------------
+  genvar g;
+  generate
+    for (g = 0; g < 2; g++) begin : gen_ic
+      localparam integer C0 = 2 * g;
+      localparam integer C1 = 2 * g + 1;
+
+      scratchpad #(
+          .ROWS      (2 * SP_ROWS),
+          .ADDR_WIDTH(SP_ADDR_W + 1),
+          .DATA_WIDTH(DATA_WIDTH),
+          .TDM_DUAL  (1)
+      ) u_scratchpad (
+          .clk       (clk),
+          .clk_2x    (clk_2x),
+          .clk_div_en(clk_div_en),
+          .rst_n     (rst_n),
 `ifdef USE_POWER_PINS
-      .VDD        (VDD),
-      .VSS        (VSS),
+          .VDD       (VDD),
+          .VSS       (VSS),
 `endif
-      .flush      (icache_flush),
-      .cpu_addr_i (imem_addr),
-      .cpu_valid_i(imem_valid),
-      .cpu_dout_o (imem_rdata),
-      .cpu_ready_o(imem_ready),
-      .ram_addr_o (ic_ram_addr),
-      .ram_rdata_i(ic_ram_rdata),
-      .ram_valid_o(ic_ram_valid),
-      .ram_ready_i(ic_ram_ready)
-  );
+          .addr      ({1'b0, sp_addr[C0]}),
+          .we        (sp_we[C0]),
+          .wmask     (sp_wmask[C0]),
+          .wdata     (sp_wdata[C0]),
+          .rdata     (sp_rdata[C0]),
+          .addr1_i   ({1'b1, sp_addr[C1]}),
+          .we1_i     (sp_we[C1]),
+          .wmask1_i  (sp_wmask[C1]),
+          .wdata1_i  (sp_wdata[C1]),
+          .rdata1_o  (sp_rdata[C1])
+      );
 
-  // -------------------------------------------------------------------------
-  // Backend <-> Ctlpath <-> LSU signals
-  // -------------------------------------------------------------------------
-  logic [ 2:0] funct3;
-  logic        reg_wen_dec;
-  logic        reg_wen;
-  logic [ 1:0] wb_sel;
-  logic        is_branch;
-  logic        is_jal;
-  logic        is_jalr;
-  logic        is_load;
-  logic        is_store;
-  logic        is_scratchpad;
-  logic        is_fence_i;
-  logic        alu_zero;
+      logic [31:0] ic_cpu0_addr;
+      logic [31:0] ic_cpu1_addr;
 
-  logic        lsu_req_valid;
-  logic        lsu_req_ready;
-  logic [31:0] lsu_addr;
-  logic [31:0] lsu_wdata;
-  logic        lsu_resp_valid;
-  logic        lsu_resp_load;
-  logic [31:0] lsu_resp_data;
-  logic        lsu_busy;
+      // Partition cache sets (0..127 vs 128..255) by XORing c[0] into index bit 9
+      // while preserving original imem_addr[9] in tag bit 26 and c[0] in tag bit 27
+      assign ic_cpu0_addr = {
+        4'b0000, 1'b0, imem_addr[C0][9], imem_addr[C0][25:10], imem_addr[C0][9], imem_addr[C0][8:0]
+      };
+      assign ic_cpu1_addr = {
+        4'b0000, 1'b1, imem_addr[C1][9], imem_addr[C1][25:10], ~imem_addr[C1][9], imem_addr[C1][8:0]
+      };
 
-  backend u_backend (
-      .clk          (clk),
-      .rst_n        (rst_n),
-      .inst         (inst),
-      .pc           (pc),
-      .reg_wen      (reg_wen),
-      .wb_sel       (wb_sel),
-      .lsu_resp_data(lsu_resp_data),
-      .funct3       (funct3),
-      .reg_wen_dec  (reg_wen_dec),
-      .is_branch    (is_branch),
-      .is_jal       (is_jal),
-      .is_jalr      (is_jalr),
-      .is_load      (is_load),
-      .is_store     (is_store),
-      .is_scratchpad(is_scratchpad),
-      .is_fence_i   (is_fence_i),
-      .alu_zero     (alu_zero),
-      .branch_target(branch_target),
-      .lsu_addr     (lsu_addr),
-      .lsu_wdata    (lsu_wdata)
-  );
-
-  ctlpath u_ctlpath (
-      .inst_vld      (inst_vld),
-      .funct3        (funct3),
-      .reg_wen_dec   (reg_wen_dec),
-      .is_branch     (is_branch),
-      .is_jal        (is_jal),
-      .is_jalr       (is_jalr),
-      .is_load       (is_load),
-      .is_store      (is_store),
-      .is_fence_i    (is_fence_i),
-      .alu_zero      (alu_zero),
-      .lsu_req_ready (lsu_req_ready),
-      .lsu_resp_valid(lsu_resp_valid),
-      .lsu_busy      (lsu_busy),
-      .stall         (stall),
-      .branch_taken  (branch_taken),
-      .icache_flush  (icache_flush),
-      .reg_wen       (reg_wen),
-      .wb_sel        (wb_sel),
-      .lsu_req_valid (lsu_req_valid)
-  );
-
-  // -------------------------------------------------------------------------
-  // LSU + Scratchpad
-  // -------------------------------------------------------------------------
-  logic [MEM_ADDR_W-1:0] lsu_sdram_addr;
-  logic                  lsu_sdram_valid;
-  logic [DATA_WIDTH-1:0] lsu_sdram_din;
-  logic [           3:0] lsu_sdram_wmask;
-  logic [DATA_WIDTH-1:0] lsu_sdram_dout;
-  logic                  lsu_sdram_ready;
-
-  logic [ SP_ADDR_W-1:0] sp_addr;
-  logic                  sp_we;
-  logic [           3:0] sp_wmask;
-  logic [DATA_WIDTH-1:0] sp_wdata;
-  logic [DATA_WIDTH-1:0] sp_rdata;
-
-  lsu #(
-      .ADDR_WIDTH(ADDR_WIDTH),
-      .DATA_WIDTH(DATA_WIDTH),
-      .MEM_ADDR_W(MEM_ADDR_W),
-      .SP_ADDR_W (SP_ADDR_W)
-  ) u_lsu (
-      .clk           (clk),
-      .rst_n         (rst_n),
-      .req_valid     (lsu_req_valid),
-      .req_ready     (lsu_req_ready),
-      .req_store     (is_store),
-      .req_scratchpad(is_scratchpad),
-      .req_ldtype    (funct3),
-      .req_addr      (lsu_addr),
-      .req_wdata     (lsu_wdata),
-      .resp_valid    (lsu_resp_valid),
-      .resp_load     (lsu_resp_load),
-      .resp_data     (lsu_resp_data),
-      .busy          (lsu_busy),
-      .sdram_addr    (lsu_sdram_addr),
-      .sdram_valid   (lsu_sdram_valid),
-      .sdram_din     (lsu_sdram_din),
-      .sdram_wmask   (lsu_sdram_wmask),
-      .sdram_dout    (lsu_sdram_dout),
-      .sdram_ready   (lsu_sdram_ready),
-      .sp_addr       (sp_addr),
-      .sp_we         (sp_we),
-      .sp_wmask      (sp_wmask),
-      .sp_wdata      (sp_wdata),
-      .sp_rdata      (sp_rdata)
-  );
-
-  scratchpad #(
-      .ROWS      (SP_ROWS),
-      .ADDR_WIDTH(SP_ADDR_W),
-      .DATA_WIDTH(DATA_WIDTH)
-  ) u_scratchpad (
-      .clk  (clk),
-      .rst_n(rst_n),
+      icache #(
+          .NUM_SETS  (256),
+          .LINE_BYTES(4),
+          .ADDR_WIDTH(ADDR_WIDTH),
+          .TDM_DUAL  (1)
+      ) u_icache (
+          .clk         (clk),
+          .clk_2x      (clk_2x),
+          .clk_div_en  (clk_div_en),
+          .rst_n       (rst_n),
 `ifdef USE_POWER_PINS
-      .VDD  (VDD),
-      .VSS  (VSS),
+          .VDD         (VDD),
+          .VSS         (VSS),
 `endif
-      .addr (sp_addr),
-      .we   (sp_we),
-      .wmask(sp_wmask),
-      .wdata(sp_wdata),
-      .rdata(sp_rdata)
-  );
+          .flush       (icache_flush[C0]),
+          .cpu_addr_i  (ic_cpu0_addr),
+          .cpu_valid_i (imem_valid[C0]),
+          .cpu_dout_o  (imem_rdata[C0]),
+          .cpu_ready_o (imem_ready[C0]),
+          .ram_addr_o  (ic_ram_addr[C0]),
+          .ram_rdata_i (ic_ram_rdata[C0]),
+          .ram_valid_o (ic_ram_valid[C0]),
+          .ram_ready_i (ic_ram_ready[C0]),
+          .flush1_i    (icache_flush[C1]),
+          .cpu1_addr_i (ic_cpu1_addr),
+          .cpu1_valid_i(imem_valid[C1]),
+          .cpu1_dout_o (imem_rdata[C1]),
+          .cpu1_ready_o(imem_ready[C1]),
+          .ram1_addr_o (ic_ram_addr[C1]),
+          .ram1_rdata_i(ic_ram_rdata[C1]),
+          .ram1_valid_o(ic_ram_valid[C1]),
+          .ram1_ready_i(ic_ram_ready[C1])
+      );
+    end
+  endgenerate
 
   // -------------------------------------------------------------------------
-  // SDRAM Arbiter (LSU priority over I$, non-preemptive while in-flight)
+  // Fast Collective Interconnect (1-Cycle Barrier, AllReduce, Shuffle, Ballot)
   // -------------------------------------------------------------------------
-  localparam logic [1:0] ARB_IDLE = 2'd0;
-  localparam logic [1:0] ARB_LSU = 2'd1;
-  localparam logic [1:0] ARB_IC = 2'd2;
+  logic [          3:0] coll_eff_mask[0:NUM_CORES-1];
+  logic [          1:0] coll_src_core[0:NUM_CORES-1];
+  logic [NUM_CORES-1:0] coll_req;
 
-  logic [1:0] arb_state;
+  generate
+    for (c = 0; c < NUM_CORES; c++) begin : gen_coll_meta
+      assign coll_eff_mask[c] = (coll_meta[c][3:0] == 4'b0000) ? 4'b1111 : coll_meta[c][3:0];
+      assign coll_src_core[c] = coll_meta[c][5:4];
+      assign coll_req[c]      = inst_vld[c] && is_coll[c] && (coll_op[c] != `COLL_CORE_ID);
+    end
+  endgenerate
 
-  always_ff @(posedge clk) begin
-    if (!rst_n) begin
-      arb_state <= ARB_IDLE;
-    end else begin
-      case (arb_state)
-        ARB_IDLE: begin
-          if (lsu_sdram_valid && !sdram_ready) arb_state <= ARB_LSU;
-          else if (!lsu_sdram_valid && ic_ram_valid && !sdram_ready) arb_state <= ARB_IC;
+  always_comb begin
+    for (int i = 0; i < NUM_CORES; i++) begin
+      if (coll_op[i] == `COLL_CORE_ID) begin
+        coll_ready[i] = 1'b1;
+      end else if (coll_req[i] && coll_eff_mask[i][i]) begin
+        coll_ready[i] = 1'b1;
+        for (int k = 0; k < NUM_CORES; k++) begin
+          if (coll_eff_mask[i][k] && (!coll_req[k] || (coll_eff_mask[k] != coll_eff_mask[i]))) begin
+            coll_ready[i] = 1'b0;
+          end
         end
-        ARB_LSU: begin
-          if (sdram_ready || !lsu_sdram_valid) arb_state <= ARB_IDLE;
-        end
-        ARB_IC: begin
-          if (sdram_ready || !ic_ram_valid) arb_state <= ARB_IDLE;
-        end
-        default: arb_state <= ARB_IDLE;
+      end else begin
+        coll_ready[i] = 1'b0;
+      end
+    end
+  end
+
+  always_comb begin
+    for (int i = 0; i < NUM_CORES; i++) begin
+      logic [ 3:0] m;
+      logic [ 1:0] s;
+      logic [31:0] v_add [0:3];
+      logic [31:0] v_max [0:3];
+      logic [31:0] v_min [0:3];
+      logic [31:0] v_and [0:3];
+      logic [31:0] v_minu[0:3];
+      logic [31:0] max_01, max_23;
+      logic [31:0] min_01, min_23;
+      logic [31:0] maxu_01, maxu_23;
+      logic [31:0] minu_01, minu_23;
+
+      m = coll_eff_mask[i];
+      s = coll_src_core[i];
+
+      for (int k = 0; k < 4; k++) begin
+        v_add[k]  = m[k] ? coll_data[k] : 32'h0000_0000;
+        v_max[k]  = m[k] ? coll_data[k] : 32'h8000_0000;
+        v_min[k]  = m[k] ? coll_data[k] : 32'h7FFF_FFFF;
+        v_and[k]  = m[k] ? coll_data[k] : 32'hFFFF_FFFF;
+        v_minu[k] = m[k] ? coll_data[k] : 32'hFFFF_FFFF;
+      end
+
+      max_01  = ($signed(v_max[0]) > $signed(v_max[1])) ? v_max[0] : v_max[1];
+      max_23  = ($signed(v_max[2]) > $signed(v_max[3])) ? v_max[2] : v_max[3];
+
+      min_01  = ($signed(v_min[0]) < $signed(v_min[1])) ? v_min[0] : v_min[1];
+      min_23  = ($signed(v_min[2]) < $signed(v_min[3])) ? v_min[2] : v_min[3];
+
+      maxu_01 = (v_add[0] > v_add[1]) ? v_add[0] : v_add[1];
+      maxu_23 = (v_add[2] > v_add[3]) ? v_add[2] : v_add[3];
+
+      minu_01 = (v_minu[0] < v_minu[1]) ? v_minu[0] : v_minu[1];
+      minu_23 = (v_minu[2] < v_minu[3]) ? v_minu[2] : v_minu[3];
+
+      case (coll_op[i])
+        `COLL_BARRIER: coll_rdata[i] = {28'd0, m};
+        `COLL_ADD: coll_rdata[i] = (v_add[0] + v_add[1]) + (v_add[2] + v_add[3]);
+        `COLL_MAX: coll_rdata[i] = ($signed(max_01) > $signed(max_23)) ? max_01 : max_23;
+        `COLL_MIN: coll_rdata[i] = ($signed(min_01) < $signed(min_23)) ? min_01 : min_23;
+        `COLL_XOR: coll_rdata[i] = (v_add[0] ^ v_add[1]) ^ (v_add[2] ^ v_add[3]);
+        `COLL_OR: coll_rdata[i] = (v_add[0] | v_add[1]) | (v_add[2] | v_add[3]);
+        `COLL_AND: coll_rdata[i] = (v_and[0] & v_and[1]) & (v_and[2] & v_and[3]);
+        `COLL_SHUFFLE: coll_rdata[i] = m[s] ? coll_data[s] : 32'd0;
+        `COLL_CORE_ID: coll_rdata[i] = {30'd0, i[1:0]};
+        `COLL_BALLOT:
+        coll_rdata[i] = {
+          28'd0,
+          m[3] & (coll_data[3] != 32'd0),
+          m[2] & (coll_data[2] != 32'd0),
+          m[1] & (coll_data[1] != 32'd0),
+          m[0] & (coll_data[0] != 32'd0)
+        };
+        `COLL_MAXU: coll_rdata[i] = (maxu_01 > maxu_23) ? maxu_01 : maxu_23;
+        `COLL_MINU: coll_rdata[i] = (minu_01 < minu_23) ? minu_01 : minu_23;
+        `COLL_ALLGATHER_B:
+        coll_rdata[i] = {v_add[3][7:0], v_add[2][7:0], v_add[1][7:0], v_add[0][7:0]};
+        `COLL_SCATTER_B: coll_rdata[i] = m[s] ? {24'd0, coll_data[s][i*8+:8]} : 32'd0;
+        default: coll_rdata[i] = 32'd0;
       endcase
     end
   end
 
-  logic grant_lsu;
-  logic grant_ic;
-  assign grant_lsu = (arb_state == ARB_LSU) || ((arb_state == ARB_IDLE) && lsu_sdram_valid);
-  assign grant_ic = (arb_state == ARB_IC) || ((arb_state == ARB_IDLE) && !lsu_sdram_valid && ic_ram_valid);
+  // -------------------------------------------------------------------------
+  // 8-Port Round-Robin SDRAM Arbiter (Ports 0..3: LSU[0..3], Ports 4..7: IMiss[0..3])
+  // Maps Core c's 26-bit local_addr[25:0] -> {local[25:21], c[1:0], local[20:0]}
+  // -------------------------------------------------------------------------
+  localparam integer NUM_ARB_PORTS = 8;
 
-  assign sdram_valid = grant_lsu ? lsu_sdram_valid : (grant_ic ? ic_ram_valid : 1'b0);
-  assign sdram_addr = grant_lsu ? lsu_sdram_addr : ic_ram_addr[MEM_ADDR_W-1:0];
-  assign sdram_din = grant_lsu ? lsu_sdram_din : 32'd0;
-  assign sdram_wmask = grant_lsu ? lsu_sdram_wmask : 4'b0000;
+  logic                  port_valid      [0:NUM_ARB_PORTS-1];
+  logic [MEM_ADDR_W-1:0] port_addr       [0:NUM_ARB_PORTS-1];
+  logic [DATA_WIDTH-1:0] port_din        [0:NUM_ARB_PORTS-1];
+  logic [           3:0] port_wmask      [0:NUM_ARB_PORTS-1];
+  logic [CORE_MEM_W-1:0] imiss_local_addr[    0:NUM_CORES-1];
 
-  assign lsu_sdram_dout = sdram_dout;
-  assign lsu_sdram_ready = grant_lsu & sdram_ready;
+  generate
+    for (c = 0; c < NUM_CORES; c++) begin : gen_arb_ports
+      localparam logic [1:0] CORE_BANK = c[1:0];
 
-  assign ic_ram_rdata = sdram_dout;
-  assign ic_ram_ready = grant_ic & sdram_ready;
+      // Recover original 26-bit fetch address from set-partitioned ic_ram_addr
+      assign imiss_local_addr[c] = {ic_ram_addr[c][25:10], ic_ram_addr[c][26], ic_ram_addr[c][8:0]};
+
+      // Port c: LSU[c]
+      assign port_valid[c] = lsu_sdram_valid[c];
+      assign port_addr[c] = {lsu_sdram_addr[c][25:21], CORE_BANK, lsu_sdram_addr[c][20:0]};
+      assign port_din[c] = lsu_sdram_din[c];
+      assign port_wmask[c] = lsu_sdram_wmask[c];
+
+      // Port 4 + c: IMiss[c]
+      assign port_valid[4+c] = ic_ram_valid[c];
+      assign port_addr[4+c] = {imiss_local_addr[c][25:21], CORE_BANK, imiss_local_addr[c][20:0]};
+      assign port_din[4+c] = 32'd0;
+      assign port_wmask[4+c] = 4'b0000;
+    end
+  endgenerate
+
+  logic       arb_busy;
+  logic [2:0] arb_grant_q;
+  logic [2:0] rr_ptr;
+  logic       any_req;
+  logic [2:0] pick_idx;
+
+  always_comb begin
+    any_req  = 1'b0;
+    pick_idx = rr_ptr;
+    for (int p = 0; p < NUM_ARB_PORTS; p++) begin
+      logic [2:0] idx;
+      idx = rr_ptr + p[2:0];
+      if (!any_req && port_valid[idx]) begin
+        any_req  = 1'b1;
+        pick_idx = idx;
+      end
+    end
+  end
+
+  logic       grant_valid;
+  logic [2:0] grant_idx;
+  assign grant_valid = arb_busy ? port_valid[arb_grant_q] : any_req;
+  assign grant_idx   = arb_busy ? arb_grant_q : pick_idx;
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      arb_busy    <= 1'b0;
+      arb_grant_q <= 3'd0;
+      rr_ptr      <= 3'd0;
+    end else if (!arb_busy) begin
+      if (any_req) begin
+        if (sdram_ready) begin
+          rr_ptr <= pick_idx + 3'd1;
+        end else begin
+          arb_busy    <= 1'b1;
+          arb_grant_q <= pick_idx;
+        end
+      end
+    end else begin
+      if (sdram_ready || !port_valid[arb_grant_q]) begin
+        arb_busy <= 1'b0;
+        rr_ptr   <= arb_grant_q + 3'd1;
+      end
+    end
+  end
+
+  assign sdram_valid = grant_valid;
+  assign sdram_addr  = grant_valid ? port_addr[grant_idx] : {MEM_ADDR_W{1'b0}};
+  assign sdram_din   = grant_valid ? port_din[grant_idx] : 32'd0;
+  assign sdram_wmask = grant_valid ? port_wmask[grant_idx] : 4'b0000;
+
+  generate
+    for (c = 0; c < NUM_CORES; c++) begin : gen_arb_resp
+      localparam logic [2:0] LSU_PORT = c[2:0];
+      localparam logic [2:0] IC_PORT = 3'd4 + c[2:0];
+
+      assign lsu_sdram_dout[c]  = sdram_dout;
+      assign lsu_sdram_ready[c] = grant_valid && (grant_idx == LSU_PORT) && sdram_ready;
+
+      assign ic_ram_rdata[c]    = sdram_dout;
+      assign ic_ram_ready[c]    = grant_valid && (grant_idx == IC_PORT) && sdram_ready;
+    end
+  endgenerate
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, ic_ram_addr[ADDR_WIDTH-1:MEM_ADDR_W], lsu_resp_load};
+  assign _unused_ok = &{
+    1'b0,
+    imem_addr[0][31:26],
+    imem_addr[1][31:26],
+    imem_addr[2][31:26],
+    imem_addr[3][31:26],
+    ic_ram_addr[0][31:27],
+    ic_ram_addr[0][9],
+    ic_ram_addr[1][31:27],
+    ic_ram_addr[1][9],
+    ic_ram_addr[2][31:27],
+    ic_ram_addr[2][9],
+    ic_ram_addr[3][31:27],
+    ic_ram_addr[3][9],
+    lsu_resp_load[0],
+    lsu_resp_load[1],
+    lsu_resp_load[2],
+    lsu_resp_load[3]
+  };
 
 endmodule
 

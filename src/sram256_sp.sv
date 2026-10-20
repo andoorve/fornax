@@ -27,6 +27,7 @@ module sram256_sp #(
     input  logic                     clk,
     input  logic                     rst_n,
     input  logic                     we,
+    input  logic [    (WIDTH/8)-1:0] wmask,
 `ifdef USE_POWER_PINS
     inout  wire                      VDD,
     inout  wire                      VSS,
@@ -91,7 +92,7 @@ module sram256_sp #(
         logic [7:0] din8;
         logic       we_this;
         assign din8    = din[j*8+:8];
-        assign we_this = we && (bank_sel == BIDX);
+        assign we_this = we && wmask[j] && (bank_sel == BIDX);
         sram256x8m8wm1_wrapper u_tile (
             .CLK (clk),
             .CEN (~rst_n),

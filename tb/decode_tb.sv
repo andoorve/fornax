@@ -8,7 +8,8 @@ module decode_tb;
   logic [4:0] reg_s1, reg_s2, reg_d;
   logic [2:0] funct3;
   logic reg_wen, rs2_imm_sel, rs1_pc_sel;
-  logic is_branch, is_jalr, is_jal, is_load, is_store, is_scratchpad, is_fence_i;
+  logic is_branch, is_jalr, is_jal, is_load, is_store, is_scratchpad, is_fence_i, is_coll;
+  logic [`COLL_OP_WIDTH-1:0] coll_op;
 
   decode u_dut (
       .instr        (instr),
@@ -27,7 +28,9 @@ module decode_tb;
       .is_load      (is_load),
       .is_store     (is_store),
       .is_scratchpad(is_scratchpad),
-      .is_fence_i   (is_fence_i)
+      .is_fence_i   (is_fence_i),
+      .is_coll      (is_coll),
+      .coll_op      (coll_op)
   );
 
   integer errors = 0;
@@ -43,9 +46,24 @@ module decode_tb;
       #1;
       got_flags = {is_branch, is_jal, is_jalr, is_load, is_store, is_scratchpad};
       if (alu_ctrl !== exp_alu || imm !== exp_imm || reg_wen !== exp_wen ||
-          rs1_pc_sel !== exp_rs1_pc || rs2_imm_sel !== exp_rs2_imm || got_flags !== exp_flags) begin
-        $display("FAIL %0s: alu=%h/%h imm=%h/%h wen=%b/%b flags=%b/%b", name, alu_ctrl, exp_alu,
-                 imm, exp_imm, reg_wen, exp_wen, got_flags, exp_flags);
+          rs1_pc_sel !== exp_rs1_pc || rs2_imm_sel !== exp_rs2_imm || got_flags !== exp_flags ||
+          is_coll !== 1'b0) begin
+        $display("FAIL %0s: alu=%h/%h imm=%h/%h wen=%b/%b flags=%b/%b is_coll=%b", name, alu_ctrl,
+                 exp_alu, imm, exp_imm, reg_wen, exp_wen, got_flags, exp_flags, is_coll);
+        errors = errors + 1;
+      end
+    end
+  endtask
+
+  task check_coll(input logic [3:0] exp_op, input logic [8*20:1] name);
+    begin
+      instr = {{6'd0, exp_op[3]}, 5'd2, 5'd1, exp_op[2:0], 5'd3, `OP_COLL};
+      #1;
+      if (is_coll !== 1'b1 || coll_op !== exp_op || reg_wen !== 1'b1 ||
+          reg_s1 !== 5'd1 || reg_s2 !== 5'd2 || reg_d !== 5'd3 ||
+          is_branch || is_jal || is_jalr || is_load || is_store || is_scratchpad || is_fence_i) begin
+        $display("FAIL %0s: is_coll=%b coll_op=%h/%h wen=%b", name, is_coll, coll_op, exp_op,
+                 reg_wen);
         errors = errors + 1;
       end
     end
@@ -150,6 +168,22 @@ module decode_tb;
     end
     check_dec({12'd0, 5'd0, 3'd0, 5'd0, 7'h7F}, `ALU_CTRL_ADD_ADDI, 32'd0, 1'b1, 1'b0, 1'b0,
               6'b000000, "DEFAULT_OP");
+
+    // Collective instructions (OP_COLL = 7'h5B): all 14 operations
+    check_coll(`COLL_BARRIER, "COLL_BARRIER");
+    check_coll(`COLL_ADD, "COLL_ADD");
+    check_coll(`COLL_MAX, "COLL_MAX");
+    check_coll(`COLL_MIN, "COLL_MIN");
+    check_coll(`COLL_XOR, "COLL_XOR");
+    check_coll(`COLL_OR, "COLL_OR");
+    check_coll(`COLL_AND, "COLL_AND");
+    check_coll(`COLL_SHUFFLE, "COLL_SHUFFLE");
+    check_coll(`COLL_CORE_ID, "COLL_CORE_ID");
+    check_coll(`COLL_BALLOT, "COLL_BALLOT");
+    check_coll(`COLL_MAXU, "COLL_MAXU");
+    check_coll(`COLL_MINU, "COLL_MINU");
+    check_coll(`COLL_ALLGATHER_B, "COLL_ALLGATHER_B");
+    check_coll(`COLL_SCATTER_B, "COLL_SCATTER_B");
 
     if (errors == 0) $display("decode_tb: ALL PASS");
     else begin

@@ -11,6 +11,8 @@ module ctlpath_tb;
   logic       is_load = 1'b0;
   logic       is_store = 1'b0;
   logic       is_fence_i = 1'b0;
+  logic       is_coll = 1'b0;
+  logic       coll_ready = 1'b0;
   logic       alu_zero = 1'b0;
   logic       lsu_req_ready = 1'b1;
   logic       lsu_resp_valid = 1'b0;
@@ -33,6 +35,8 @@ module ctlpath_tb;
       .is_load       (is_load),
       .is_store      (is_store),
       .is_fence_i    (is_fence_i),
+      .is_coll       (is_coll),
+      .coll_ready    (coll_ready),
       .alu_zero      (alu_zero),
       .lsu_req_ready (lsu_req_ready),
       .lsu_resp_valid(lsu_resp_valid),
@@ -153,6 +157,23 @@ module ctlpath_tb;
       $display("FAIL fence_i bubble: icache_flush=%b exp 0", icache_flush);
       errors = errors + 1;
     end
+    is_fence_i  = 0;
+
+    // 8. Collective wait (coll_ready = 0) vs ready (coll_ready = 1) vs bubble (inst_vld = 0)
+    inst_vld    = 0;
+    is_coll     = 1;
+    reg_wen_dec = 1;
+    coll_ready  = 0;
+    check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_COLL, 1'b0, "coll_bubble");
+    inst_vld   = 1;
+    coll_ready = 0;
+    check_ctl(1'b1, 1'b0, 1'b0, `WB_SEL_COLL, 1'b0, "coll_wait");
+    coll_ready = 1;
+    check_ctl(1'b0, 1'b0, 1'b1, `WB_SEL_COLL, 1'b0, "coll_ready");
+    reg_wen_dec = 0;
+    check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_COLL, 1'b0, "coll_no_wen");
+    is_coll    = 0;
+    coll_ready = 0;
 
     if (errors == 0) $display("ctlpath_tb: ALL PASS");
     else begin

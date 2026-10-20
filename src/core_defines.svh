@@ -47,6 +47,7 @@
 `define OP_LUI           7'h37
 `define OP_AUIPC         7'h17
 `define OP_FENCE         7'h0F
+`define OP_COLL          7'h5B    // Fast interconnect collectives (custom-2)
 `define OP_SYSTEM        7'h73
 
 //-----------------------------------------------------------------------------
@@ -174,6 +175,30 @@
 `define WB_SEL_ALU  2'd0
 `define WB_SEL_MEM  2'd1
 `define WB_SEL_PC4  2'd2
+`define WB_SEL_COLL 2'd3
+
+//-----------------------------------------------------------------------------
+// Fast Interconnect Collective Operations (OP_COLL = 7'h5B, custom-2)
+//   coll_op = {funct7[0], funct3[2:0]}
+//   rs1     = 32-bit input operand contributed by this core
+//   rs2[3:0]= 4-bit participating core mask (4'b0000 => 4'b1111 all 4 cores)
+//   rs2[5:4]= 2-bit source/root core index (for SHUFFLE / SCATTER_B)
+//-----------------------------------------------------------------------------
+`define COLL_OP_WIDTH     4
+`define COLL_BARRIER      4'h0
+`define COLL_ADD          4'h1
+`define COLL_MAX          4'h2
+`define COLL_MIN          4'h3
+`define COLL_XOR          4'h4
+`define COLL_OR           4'h5
+`define COLL_AND          4'h6
+`define COLL_SHUFFLE      4'h7
+`define COLL_CORE_ID      4'h8
+`define COLL_BALLOT       4'h9
+`define COLL_MAXU         4'hA
+`define COLL_MINU         4'hB
+`define COLL_ALLGATHER_B  4'hC
+`define COLL_SCATTER_B    4'hD
 
 //-----------------------------------------------------------------------------
 // Instruction list (complete RV32I base ISA, 40 instructions)

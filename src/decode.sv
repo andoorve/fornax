@@ -25,7 +25,9 @@ module decode (
     output logic is_load,
     output logic is_store,
     output logic is_scratchpad,
-    output logic is_fence_i
+    output logic is_fence_i,
+    output logic is_coll,
+    output logic [`COLL_OP_WIDTH-1:0] coll_op
 );
 
   assign reg_s1 = instr[19:15];
@@ -62,6 +64,8 @@ module decode (
     is_store      = 1'b0;
     is_scratchpad = 1'b0;
     is_fence_i    = 1'b0;
+    is_coll       = 1'b0;
+    coll_op       = `COLL_BARRIER;
 
     case (opcode)
       `OP_OP: begin
@@ -157,6 +161,10 @@ module decode (
       `OP_FENCE: begin
         reg_wen    = 1'b0;
         is_fence_i = (funct3 == `F3_FENCE_I);
+      end
+      `OP_COLL: begin
+        is_coll = 1'b1;
+        coll_op = {funct7[0], funct3};
       end
       default: begin
         reg_wen = 1'b1;

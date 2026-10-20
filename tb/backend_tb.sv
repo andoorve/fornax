@@ -11,6 +11,7 @@ module backend_tb;
   logic        reg_wen = 1'b0;
   logic [ 1:0] wb_sel = `WB_SEL_ALU;
   logic [31:0] lsu_resp_data = 32'd0;
+  logic [31:0] coll_rdata = 32'd0;
 
   logic [ 2:0] funct3;
   logic
@@ -22,7 +23,11 @@ module backend_tb;
       is_store,
       is_scratchpad,
       is_fence_i,
+      is_coll,
       alu_zero;
+  logic [`COLL_OP_WIDTH-1:0] coll_op;
+  logic [31:0] coll_data;
+  logic [5:0] coll_meta;
   logic [31:0] branch_target, lsu_addr, lsu_wdata;
 
   backend u_dut (
@@ -33,6 +38,7 @@ module backend_tb;
       .reg_wen      (reg_wen),
       .wb_sel       (wb_sel),
       .lsu_resp_data(lsu_resp_data),
+      .coll_rdata   (coll_rdata),
       .funct3       (funct3),
       .reg_wen_dec  (reg_wen_dec),
       .is_branch    (is_branch),
@@ -42,6 +48,10 @@ module backend_tb;
       .is_store     (is_store),
       .is_scratchpad(is_scratchpad),
       .is_fence_i   (is_fence_i),
+      .is_coll      (is_coll),
+      .coll_op      (coll_op),
+      .coll_data    (coll_data),
+      .coll_meta    (coll_meta),
       .alu_zero     (alu_zero),
       .branch_target(branch_target),
       .lsu_addr     (lsu_addr),
@@ -146,6 +156,42 @@ module backend_tb;
       $display("FAIL FENCE.I flags: is_fence_i=%b reg_wen_dec=%b", is_fence_i, reg_wen_dec);
       errors = errors + 1;
     end
+
+    // 8. OP_COLL writeback & operand check (COLL_ADD x6, x1, x5 & COLL_SCATTER_B x0, x6, x1)
+    @(negedge clk);
+    pc         = 32'h11C;
+    inst       = {7'h00, 5'd5, 5'd1, 3'h1, 5'd6, `OP_COLL};
+    coll_rdata = 32'hDEAD_BEEF;
+    wb_sel     = `WB_SEL_COLL;
+    reg_wen    = 1'b1;
+    #1;
+    check32(coll_data, 32'd100, "COLL_ADD coll_data = x1");
+    if (is_coll !== 1'b1 || coll_op !== `COLL_ADD || coll_meta !== 6'h18) begin
+      $display("FAIL COLL_ADD decode: is_coll=%b op=%h meta=%h", is_coll, coll_op, coll_meta);
+      errors = errors + 1;
+    end
+    @(posedge clk);
+    #1;
+    // Test funct7[0]=1 collective (COLL_SCATTER_B) writing to x0 (x0 must remain 0)
+    @(negedge clk);
+    pc         = 32'h120;
+    inst       = {7'h01, 5'd1, 5'd6, 3'h5, 5'd0, `OP_COLL};
+    coll_rdata = 32'hFFFF_FFFF;
+    wb_sel     = `WB_SEL_COLL;
+    reg_wen    = 1'b1;
+    #1;
+    check32(coll_data, 32'hDEAD_BEEF, "COLL_SCATTER_B coll_data = x6");
+    if (is_coll !== 1'b1 || coll_op !== `COLL_SCATTER_B || coll_meta !== 6'h24) begin
+      $display("FAIL COLL_SCATTER_B decode: is_coll=%b op=%h meta=%h", is_coll, coll_op, coll_meta);
+      errors = errors + 1;
+    end
+    @(posedge clk);
+    #1;
+    @(negedge clk);
+    inst    = {7'h00, 5'd0, 5'd6, `F3_OP_ADD, 5'd0, `OP_OP};
+    reg_wen = 1'b0;
+    #1;
+    check32(lsu_addr, 32'hDEAD_BEEF, "WB_SEL_COLL x6 + x0 readback");
 
     if (errors == 0) $display("backend_tb: ALL PASS");
     else begin

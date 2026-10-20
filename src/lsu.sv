@@ -8,7 +8,7 @@
 module lsu #(
     parameter integer ADDR_WIDTH = 32,
     parameter integer DATA_WIDTH = 32,
-    parameter integer MEM_ADDR_W = 25,
+    parameter integer MEM_ADDR_W = 28,
     parameter integer SP_ADDR_W  = 9
 ) (
     input logic clk,

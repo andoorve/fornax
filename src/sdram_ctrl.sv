@@ -44,7 +44,7 @@ module sdram_ctrl #(
     input logic clk,
     input logic rst_n,
 
-    input  logic [24:0] addr,
+    input  logic [27:0] addr,
     input  logic [31:0] din,
     input  logic [ 3:0] wmask,
     input  logic        valid,
@@ -65,6 +65,7 @@ module sdram_ctrl #(
     output logic [12:0] sdram_addr,
     output logic [ 1:0] sdram_ba,
     output logic        sdram_csn,
+    output logic [ 2:0] sdram_cs_id,
     output logic        sdram_wen,
     output logic        sdram_rasn,
     output logic        sdram_casn,
@@ -139,6 +140,7 @@ module sdram_ctrl #(
     $display("See file header for the recommended PLL 0°/180° solution.");
 
     $display("--- Address mapping -------------------------------");
+    $display("chip = addr[27:25] (8 chips, 256 MB total)");
     $display("bank = addr[22:21]");
     $display("row  = {addr[24:23], addr[20:10]}");
     $display("col  = {addr[10:2], A0=0} (BL=2)");
@@ -158,6 +160,8 @@ module sdram_ctrl #(
   logic [1:0] dqm, dqm_nxt;
   logic [12:0] saddr, saddr_nxt;
   logic [1:0] ba, ba_nxt;
+  logic [2:0] cs_id, cs_id_nxt;
+  logic [2:0] chip_cnt, chip_cnt_nxt;
   logic [15:0] dq, dq_nxt;
   logic oe, oe_nxt;
 
@@ -168,6 +172,7 @@ module sdram_ctrl #(
   assign sdram_dqm                                      = dqm;
   assign {sdram_csn, sdram_rasn, sdram_casn, sdram_wen} = command;
   assign sdram_ba                                       = ba;
+  assign sdram_cs_id                                    = cs_id;
   assign sdram_dq_oe                                    = oe;
   assign sdram_dq_out                                   = dq;
 
@@ -215,26 +220,25 @@ module sdram_ctrl #(
   logic [15:0] ref_timer, ref_timer_nxt;
   logic [3:0] ref_credit, ref_credit_nxt;
 
+  logic [ 2:0] cur_chip_w;
   logic [ 1:0] cur_bank_w;
+  logic [ 4:0] cur_abs_bank_w;
   logic [12:0] cur_row_w;
-  assign cur_bank_w = addr[22:21];
-  assign cur_row_w  = {addr[24:23], addr[20:10]};
+  assign cur_chip_w     = addr[27:25];
+  assign cur_bank_w     = addr[22:21];
+  assign cur_abs_bank_w = {cur_chip_w, cur_bank_w};
+  assign cur_row_w      = {addr[24:23], addr[20:10]};
 
-  logic [3:0] bank_open_valid, bank_open_valid_nxt;
-  logic [12:0] open_row0, open_row1, open_row2, open_row3;
-  logic [12:0] open_row0_nxt, open_row1_nxt, open_row2_nxt, open_row3_nxt;
+  localparam integer NUM_TOTAL_BANKS = 32;  // 8 chips x 4 banks
+  logic [NUM_TOTAL_BANKS-1:0] bank_open_valid, bank_open_valid_nxt;
+  logic [12:0] open_row     [0:NUM_TOTAL_BANKS-1];
+  logic [12:0] open_row_nxt [0:NUM_TOTAL_BANKS-1];
 
   logic [12:0] open_row_cur;
-  always_comb begin
-    case (cur_bank_w)
-      2'd0:    open_row_cur = open_row0;
-      2'd1:    open_row_cur = open_row1;
-      2'd2:    open_row_cur = open_row2;
-      default: open_row_cur = open_row3;
-    endcase
-  end
+  assign open_row_cur = open_row[cur_abs_bank_w];
+
   logic same_row_hit;
-  assign same_row_hit = (bank_open_valid[cur_bank_w] == 1'b1) && (open_row_cur == cur_row_w);
+  assign same_row_hit = (bank_open_valid[cur_abs_bank_w] == 1'b1) && (open_row_cur == cur_row_w);
 
   logic [15:0] tim_trp_cyc, tim_trp_cyc_nxt;
   logic [15:0] tim_trcd_cyc, tim_trcd_cyc_nxt;
@@ -258,31 +262,32 @@ module sdram_ctrl #(
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      state              <= RESET;
-      ret_state          <= RESET;
-      ready              <= 1'b0;
-      init_done          <= 1'b0;
-      wait_cnt           <= 0;
-      dout               <= 32'h0;
-      command            <= CMD_NOP;
-      dqm                <= 2'b11;
-      dq                 <= 16'h0;
-      ba                 <= 2'b00;
-      oe                 <= 1'b0;
-      saddr              <= 13'h0;
-      update_ready       <= 1'b0;
-      cke                <= 1'b0;
-      cfg_rdata          <= 32'h0;
-      cfg_done           <= 1'b0;
+      state           <= RESET;
+      ret_state       <= RESET;
+      ready           <= 1'b0;
+      init_done       <= 1'b0;
+      wait_cnt        <= 0;
+      dout            <= 32'h0;
+      command         <= CMD_NOP;
+      dqm             <= 2'b11;
+      dq              <= 16'h0;
+      ba              <= 2'b00;
+      cs_id           <= 3'd0;
+      chip_cnt        <= 3'd0;
+      oe              <= 1'b0;
+      saddr           <= 13'h0;
+      update_ready    <= 1'b0;
+      cke             <= 1'b0;
+      cfg_rdata       <= 32'h0;
+      cfg_done        <= 1'b0;
 
-      ref_timer          <= TREFI_CYC_DFLT[15:0];
-      ref_credit         <= 4'd0;
+      ref_timer       <= TREFI_CYC_DFLT[15:0];
+      ref_credit      <= 4'd0;
 
-      bank_open_valid    <= 4'b0000;
-      open_row0          <= 13'h0000;
-      open_row1          <= 13'h0000;
-      open_row2          <= 13'h0000;
-      open_row3          <= 13'h0000;
+      bank_open_valid <= '0;
+      for (int i = 0; i < NUM_TOTAL_BANKS; i = i + 1) begin
+        open_row[i] <= 13'h0000;
+      end
 
       tim_trp_cyc        <= TRP_CYC_DFLT[15:0];
       tim_trcd_cyc       <= TRCD_CYC_DFLT[15:0];
@@ -305,29 +310,30 @@ module sdram_ctrl #(
       ctl_reinit_pulse   <= 1'b0;
 
     end else begin
-      state              <= state_nxt;
-      ret_state          <= ret_state_nxt;
-      init_done          <= init_done_nxt;
-      ready              <= ready_nxt;
-      wait_cnt           <= wait_cnt_nxt;
-      dout               <= dout_nxt;
-      command            <= command_nxt;
-      dqm                <= dqm_nxt;
-      dq                 <= dq_nxt;
-      ba                 <= ba_nxt;
-      oe                 <= oe_nxt;
-      saddr              <= saddr_nxt;
-      update_ready       <= update_ready_nxt;
-      cke                <= cke_nxt;
+      state           <= state_nxt;
+      ret_state       <= ret_state_nxt;
+      init_done       <= init_done_nxt;
+      ready           <= ready_nxt;
+      wait_cnt        <= wait_cnt_nxt;
+      dout            <= dout_nxt;
+      command         <= command_nxt;
+      dqm             <= dqm_nxt;
+      dq              <= dq_nxt;
+      ba              <= ba_nxt;
+      cs_id           <= cs_id_nxt;
+      chip_cnt        <= chip_cnt_nxt;
+      oe              <= oe_nxt;
+      saddr           <= saddr_nxt;
+      update_ready    <= update_ready_nxt;
+      cke             <= cke_nxt;
 
-      ref_timer          <= ref_timer_nxt;
-      ref_credit         <= ref_credit_nxt;
+      ref_timer       <= ref_timer_nxt;
+      ref_credit      <= ref_credit_nxt;
 
-      bank_open_valid    <= bank_open_valid_nxt;
-      open_row0          <= open_row0_nxt;
-      open_row1          <= open_row1_nxt;
-      open_row2          <= open_row2_nxt;
-      open_row3          <= open_row3_nxt;
+      bank_open_valid <= bank_open_valid_nxt;
+      for (int i = 0; i < NUM_TOTAL_BANKS; i = i + 1) begin
+        open_row[i] <= open_row_nxt[i];
+      end
 
       tim_trp_cyc        <= tim_trp_cyc_nxt;
       tim_trcd_cyc       <= tim_trcd_cyc_nxt;
@@ -367,20 +373,25 @@ module sdram_ctrl #(
     cke_nxt             = cke;
     saddr_nxt           = saddr;
     ba_nxt              = ba;
+    cs_id_nxt           = cs_id;
+    chip_cnt_nxt        = chip_cnt;
     dq_nxt              = dq;
     oe_nxt              = 1'b0;
     update_ready_nxt    = update_ready;
 
     bank_open_valid_nxt = bank_open_valid;
-    open_row0_nxt       = open_row0;
-    open_row1_nxt       = open_row1;
-    open_row2_nxt       = open_row2;
-    open_row3_nxt       = open_row3;
+    for (int i = 0; i < NUM_TOTAL_BANKS; i = i + 1) begin
+      open_row_nxt[i] = open_row[i];
+    end
 
-    ref_timer_nxt       = (ref_timer != 0) ? (ref_timer - 1'b1) : tim_trefi_cyc;
-    ref_credit_nxt      = ref_credit;
-    if (ref_timer == 0) begin
-      if (ref_credit < ref_credits_max) ref_credit_nxt = ref_credit + 1'b1;
+    ref_credit_nxt = ref_credit;
+    if (state != PRE_ALL && state != REFRESH && !(state == WAIT_STATE && ret_state == REFRESH)) begin
+      ref_timer_nxt = (ref_timer != 0) ? (ref_timer - 1'b1) : tim_trefi_cyc;
+      if (ref_timer == 0) begin
+        if (ref_credit < ref_credits_max) ref_credit_nxt = ref_credit + 1'b1;
+      end
+    end else begin
+      ref_timer_nxt = ref_timer;
     end
 
     tim_trp_cyc_nxt        = tim_trp_cyc;
@@ -459,42 +470,68 @@ module sdram_ctrl #(
     case (state)
       RESET: begin
         cke_nxt       = 1'b0;
+        chip_cnt_nxt  = 3'd0;
         wait_cnt_nxt  = WAIT_200US[WAIT_W-1:0];
         ret_state_nxt = ASSERT_CKE;
         state_nxt     = WAIT_STATE;
       end
       ASSERT_CKE: begin
         cke_nxt       = 1'b1;
+        chip_cnt_nxt  = 3'd0;
         wait_cnt_nxt  = 2;
         ret_state_nxt = INIT_PRE_ALL;
         state_nxt     = WAIT_STATE;
       end
       INIT_PRE_ALL: begin
-        command_nxt         = CMD_PRE;
-        saddr_nxt[10]       = 1'b1;
-        wait_cnt_nxt        = tim_trp_cyc;
-        bank_open_valid_nxt = 4'b0000;
-        ret_state_nxt       = INIT_REF0;
-        state_nxt           = WAIT_STATE;
+        command_nxt   = CMD_PRE;
+        saddr_nxt[10] = 1'b1;
+        cs_id_nxt     = chip_cnt;
+        if (chip_cnt == 3'd7) begin
+          chip_cnt_nxt        = 3'd0;
+          wait_cnt_nxt        = tim_trp_cyc;
+          bank_open_valid_nxt = '0;
+          ret_state_nxt       = INIT_REF0;
+          state_nxt           = WAIT_STATE;
+        end else begin
+          chip_cnt_nxt = chip_cnt + 3'd1;
+        end
       end
       INIT_REF0: begin
-        command_nxt   = CMD_REF;
-        wait_cnt_nxt  = tim_trfc_cyc;
-        ret_state_nxt = INIT_REF1;
-        state_nxt     = WAIT_STATE;
+        command_nxt = CMD_REF;
+        cs_id_nxt   = chip_cnt;
+        if (chip_cnt == 3'd7) begin
+          chip_cnt_nxt  = 3'd0;
+          wait_cnt_nxt  = tim_trfc_cyc;
+          ret_state_nxt = INIT_REF1;
+          state_nxt     = WAIT_STATE;
+        end else begin
+          chip_cnt_nxt = chip_cnt + 3'd1;
+        end
       end
       INIT_REF1: begin
-        command_nxt   = CMD_REF;
-        wait_cnt_nxt  = tim_trfc_cyc;
-        ret_state_nxt = INIT_MRS;
-        state_nxt     = WAIT_STATE;
+        command_nxt = CMD_REF;
+        cs_id_nxt   = chip_cnt;
+        if (chip_cnt == 3'd7) begin
+          chip_cnt_nxt  = 3'd0;
+          wait_cnt_nxt  = tim_trfc_cyc;
+          ret_state_nxt = INIT_MRS;
+          state_nxt     = WAIT_STATE;
+        end else begin
+          chip_cnt_nxt = chip_cnt + 3'd1;
+        end
       end
       INIT_MRS: begin
-        command_nxt   = CMD_MRS;
-        saddr_nxt     = {3'b000, NO_WRITE_BURST, OP_MODE, cap_cas_lat, ACCESS_TYPE, BURST_LENGTH};
-        wait_cnt_nxt  = tim_tmrd_cyc;
-        ret_state_nxt = IDLE;
-        state_nxt     = WAIT_STATE;
+        command_nxt = CMD_MRS;
+        saddr_nxt   = {3'b000, NO_WRITE_BURST, OP_MODE, cap_cas_lat, ACCESS_TYPE, BURST_LENGTH};
+        cs_id_nxt   = chip_cnt;
+        if (chip_cnt == 3'd7) begin
+          chip_cnt_nxt  = 3'd0;
+          wait_cnt_nxt  = tim_tmrd_cyc;
+          ret_state_nxt = IDLE;
+          state_nxt     = WAIT_STATE;
+        end else begin
+          chip_cnt_nxt = chip_cnt + 3'd1;
+        end
       end
       IDLE: begin
         dqm_nxt          = 2'b11;
@@ -504,19 +541,17 @@ module sdram_ctrl #(
         if (ctl_reinit_pulse) begin
           ctl_reinit_pulse_nxt = 1'b0;
           cke_nxt              = 1'b0;
+          chip_cnt_nxt         = 3'd0;
           wait_cnt_nxt         = WAIT_200US[WAIT_W-1:0];
-          bank_open_valid_nxt  = 4'b0000;
+          bank_open_valid_nxt  = '0;
           ret_state_nxt        = ASSERT_CKE;
           state_nxt            = WAIT_STATE;
 
         end else if (ctl_mrs_pulse) begin
-          if (bank_open_valid != 4'b0000) begin
-            command_nxt         = CMD_PRE;
-            saddr_nxt[10]       = 1'b1;
-            wait_cnt_nxt        = tim_trp_cyc;
-            bank_open_valid_nxt = 4'b0000;
-            ret_state_nxt       = INIT_MRS;
-            state_nxt           = WAIT_STATE;
+          chip_cnt_nxt = 3'd0;
+          if (bank_open_valid != '0) begin
+            ret_state_nxt = INIT_MRS;
+            state_nxt     = PRE_ALL;
           end else begin
             state_nxt = INIT_MRS;
           end
@@ -524,42 +559,32 @@ module sdram_ctrl #(
 
         end else if (ref_credit >= ref_force_thresh ||
                     (ref_credit >= ref_soft_thresh && !(valid && !ready))) begin
-          if (bank_open_valid != 4'b0000) begin
-            command_nxt         = CMD_PRE;
-            saddr_nxt[10]       = 1'b1;
-            wait_cnt_nxt        = tim_trp_cyc;
-            bank_open_valid_nxt = 4'b0000;
-            ret_state_nxt       = REFRESH;
-            state_nxt           = WAIT_STATE;
+          chip_cnt_nxt = 3'd0;
+          if (bank_open_valid != '0) begin
+            ret_state_nxt = REFRESH;
+            state_nxt     = PRE_ALL;
           end else begin
-            command_nxt    = CMD_REF;
-            wait_cnt_nxt   = tim_trfc_cyc;
-            ref_credit_nxt = (ref_credit != 0) ? (ref_credit - 1'b1) : 4'd0;
-            ret_state_nxt  = IDLE;
-            state_nxt      = WAIT_STATE;
+            state_nxt = REFRESH;
           end
 
         end else if (valid && !ready) begin
-          ba_nxt = cur_bank_w;
+          ba_nxt    = cur_bank_w;
+          cs_id_nxt = cur_chip_w;
 
           if (pol_keep_open) begin
             if (same_row_hit) begin
               if (wmask == 4'b0000) state_nxt = READ_CMD;
               else state_nxt = WRITE_L;
             end else begin
-              if (bank_open_valid[cur_bank_w]) begin
-                command_nxt   = CMD_PRE;
-                saddr_nxt[10] = 1'b0;
-                ba_nxt        = cur_bank_w;
-                wait_cnt_nxt  = tim_trp_cyc;
-                case (cur_bank_w)
-                  2'd0: bank_open_valid_nxt[0] = 1'b0;
-                  2'd1: bank_open_valid_nxt[1] = 1'b0;
-                  2'd2: bank_open_valid_nxt[2] = 1'b0;
-                  default: bank_open_valid_nxt[3] = 1'b0;
-                endcase
-                ret_state_nxt = ACTIVATE;
-                state_nxt     = WAIT_STATE;
+              if (bank_open_valid[cur_abs_bank_w]) begin
+                command_nxt                         = CMD_PRE;
+                saddr_nxt[10]                       = 1'b0;
+                ba_nxt                              = cur_bank_w;
+                cs_id_nxt                           = cur_chip_w;
+                wait_cnt_nxt                        = tim_trp_cyc;
+                bank_open_valid_nxt[cur_abs_bank_w] = 1'b0;
+                ret_state_nxt                       = ACTIVATE;
+                state_nxt                           = WAIT_STATE;
               end else begin
                 state_nxt = ACTIVATE;
               end
@@ -574,29 +599,14 @@ module sdram_ctrl #(
       ACTIVATE: begin
         command_nxt   = CMD_ACT;
         ba_nxt        = cur_bank_w;
+        cs_id_nxt     = cur_chip_w;
         saddr_nxt     = cur_row_w;
         wait_cnt_nxt  = tim_trcd_cyc;
         ret_state_nxt = (wmask == 4'b0000) ? READ_CMD : WRITE_L;
 
         if (pol_keep_open) begin
-          case (cur_bank_w)
-            2'd0: begin
-              open_row0_nxt = cur_row_w;
-              bank_open_valid_nxt[0] = 1'b1;
-            end
-            2'd1: begin
-              open_row1_nxt = cur_row_w;
-              bank_open_valid_nxt[1] = 1'b1;
-            end
-            2'd2: begin
-              open_row2_nxt = cur_row_w;
-              bank_open_valid_nxt[2] = 1'b1;
-            end
-            default: begin
-              open_row3_nxt = cur_row_w;
-              bank_open_valid_nxt[3] = 1'b1;
-            end
-          endcase
+          open_row_nxt[cur_abs_bank_w]        = cur_row_w;
+          bank_open_valid_nxt[cur_abs_bank_w] = 1'b1;
         end
         state_nxt = WAIT_STATE;
       end
@@ -605,6 +615,7 @@ module sdram_ctrl #(
         command_nxt   = CMD_READ;
         dqm_nxt       = 2'b00;
         ba_nxt        = cur_bank_w;
+        cs_id_nxt     = cur_chip_w;
         saddr_nxt     = pol_keep_open ? col_ko : col_ap;
         wait_cnt_nxt  = 16'(cap_cas_lat) + 16'(cap_read_extra_cyc);
         ret_state_nxt = READ_L;
@@ -630,6 +641,7 @@ module sdram_ctrl #(
         command_nxt = CMD_WRITE;
         dqm_nxt     = ~wmask[1:0];
         ba_nxt      = cur_bank_w;
+        cs_id_nxt   = cur_chip_w;
         saddr_nxt   = pol_keep_open ? col_ko : col_ap;
         dq_nxt      = din[15:0];
         oe_nxt      = 1'b1;
@@ -640,6 +652,7 @@ module sdram_ctrl #(
         command_nxt      = CMD_NOP;
         dqm_nxt          = ~wmask[3:2];
         ba_nxt           = cur_bank_w;
+        cs_id_nxt        = cur_chip_w;
         saddr_nxt        = pol_keep_open ? col_ko : col_ap;
         dq_nxt           = din[31:16];
         oe_nxt           = 1'b1;
@@ -653,6 +666,7 @@ module sdram_ctrl #(
       PRE_BANK: begin
         command_nxt   = CMD_PRE;
         saddr_nxt[10] = 1'b0;
+        cs_id_nxt     = cur_chip_w;
         wait_cnt_nxt  = tim_trp_cyc;
         ret_state_nxt = IDLE;
         state_nxt     = WAIT_STATE;
@@ -660,17 +674,29 @@ module sdram_ctrl #(
       PRE_ALL: begin
         command_nxt   = CMD_PRE;
         saddr_nxt[10] = 1'b1;
-        wait_cnt_nxt  = tim_trp_cyc;
-        ret_state_nxt = IDLE;
-        state_nxt     = WAIT_STATE;
+        cs_id_nxt     = chip_cnt;
+        if (chip_cnt == 3'd7) begin
+          chip_cnt_nxt        = 3'd0;
+          wait_cnt_nxt        = tim_trp_cyc;
+          bank_open_valid_nxt = '0;
+          state_nxt           = WAIT_STATE;
+        end else begin
+          chip_cnt_nxt = chip_cnt + 3'd1;
+        end
       end
 
       REFRESH: begin
-        command_nxt    = CMD_REF;
-        wait_cnt_nxt   = tim_trfc_cyc;
-        ref_credit_nxt = (ref_credit != 0) ? (ref_credit - 1'b1) : 4'd0;
-        ret_state_nxt  = IDLE;
-        state_nxt      = WAIT_STATE;
+        command_nxt = CMD_REF;
+        cs_id_nxt   = chip_cnt;
+        if (chip_cnt == 3'd7) begin
+          chip_cnt_nxt   = 3'd0;
+          wait_cnt_nxt   = tim_trfc_cyc;
+          ref_credit_nxt = (ref_credit != 0) ? (ref_credit - 1'b1) : 4'd0;
+          ret_state_nxt  = IDLE;
+          state_nxt      = WAIT_STATE;
+        end else begin
+          chip_cnt_nxt = chip_cnt + 3'd1;
+        end
       end
 
       WAIT_STATE: begin

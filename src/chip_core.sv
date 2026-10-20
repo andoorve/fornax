@@ -36,13 +36,18 @@ module chip_core #(
   assign input_pu = '0;
   assign input_pd = '1;
 
-  // SDRAM interface signals between datapath and sdram_ctrl
-  logic [24:0] mem_addr;
+  // SDRAM interface signals between datapath (1x clk_cpu) and sdram_ctrl (2x clk)
+  logic [27:0] mem_addr;
   logic [31:0] mem_din;
   logic [ 3:0] mem_wmask;
-  logic        mem_valid;
-  logic [31:0] mem_dout;
-  logic        mem_ready;
+  logic        dp_mem_valid;
+  logic [31:0] dp_mem_dout;
+  logic        dp_mem_ready;
+  logic        ctrl_mem_valid;
+  logic [31:0] ctrl_mem_dout;
+  logic        ctrl_mem_ready;
+  logic        ready_hold;
+  logic [31:0] dout_hold;
   logic        sdram_init_done;
 
   // External SDRAM pin signals
@@ -52,6 +57,7 @@ module chip_core #(
   logic [12:0] sdram_addr;
   logic [ 1:0] sdram_ba;
   logic        sdram_csn;
+  logic [ 2:0] sdram_cs_id;
   logic        sdram_wen;
   logic        sdram_rasn;
   logic        sdram_casn;
@@ -63,15 +69,70 @@ module chip_core #(
   (* keep *)logic        rst_n_q1;
   (* keep *)logic        rst_n_datapath;
   (* keep *)logic        rst_n_sdram;
+  (* keep *)logic        clk_div_en;
+  logic        clk_cpu;
 
   always_ff @(posedge clk) begin
     rst_n_q1       <= rst_n;
     rst_n_datapath <= rst_n_q1;
     rst_n_sdram    <= rst_n_q1;
+    if (!rst_n_q1) begin
+      clk_div_en <= 1'b1;
+    end else begin
+      clk_div_en <= ~clk_div_en;
+    end
   end
 
+`ifdef __librelane__
+  `define USE_GF180_ICG
+`endif
+`ifdef SYNTHESIS
+  `define USE_GF180_ICG
+`endif
+
+`ifdef USE_GF180_ICG
+  (* keep *)
+  gf180mcu_fd_sc_mcu7t5v0__icgtp_4 u_cpu_clk_gate (
+`ifdef USE_POWER_PINS
+      .VDD(VDD),
+      .VSS(VSS),
+      .VNW(VDD),
+      .VPW(VSS),
+`endif
+      .CLK(clk),
+      .E  (clk_div_en),
+      .TE (1'b0),
+      .Q  (clk_cpu)
+  );
+`else
+  /* verilator lint_off LATCH */
+  logic clk_gate_en_lat;
+  always_latch begin
+    if (!clk) clk_gate_en_lat = clk_div_en;
+  end
+  /* verilator lint_on LATCH */
+  assign clk_cpu = clk & clk_gate_en_lat;
+`endif
+
+  // 1:2 clock-ratio handshake bridge (datapath @ 1x clk_cpu <-> sdram_ctrl @ 2x clk)
+  always_ff @(posedge clk) begin
+    if (!rst_n_sdram) begin
+      ready_hold <= 1'b0;
+      dout_hold  <= 32'd0;
+    end else if (clk_div_en) begin
+      ready_hold <= 1'b0;
+    end else if (ctrl_mem_ready) begin
+      ready_hold <= 1'b1;
+      dout_hold  <= ctrl_mem_dout;
+    end
+  end
+
+  assign ctrl_mem_valid = dp_mem_valid & ~ready_hold;
+  assign dp_mem_ready   = ctrl_mem_ready | ready_hold;
+  assign dp_mem_dout    = ready_hold ? dout_hold : ctrl_mem_dout;
+
   datapath u_datapath (
-      .clk        (clk),
+      .clk        (clk_cpu),
       .rst_n      (rst_n_datapath),
 `ifdef USE_POWER_PINS
       .VDD        (VDD),
@@ -80,9 +141,9 @@ module chip_core #(
       .sdram_addr (mem_addr),
       .sdram_din  (mem_din),
       .sdram_wmask(mem_wmask),
-      .sdram_valid(mem_valid),
-      .sdram_dout (mem_dout),
-      .sdram_ready(mem_ready)
+      .sdram_valid(dp_mem_valid),
+      .sdram_dout (dp_mem_dout),
+      .sdram_ready(dp_mem_ready)
   );
 
   sdram_ctrl u_sdram_ctrl (
@@ -91,9 +152,9 @@ module chip_core #(
       .addr        (mem_addr),
       .din         (mem_din),
       .wmask       (mem_wmask),
-      .valid       (mem_valid),
-      .dout        (mem_dout),
-      .ready       (mem_ready),
+      .valid       (ctrl_mem_valid),
+      .dout        (ctrl_mem_dout),
+      .ready       (ctrl_mem_ready),
       .init_done   (sdram_init_done),
       .cfg_wr      (1'b0),
       .cfg_rd      (1'b0),
@@ -107,6 +168,7 @@ module chip_core #(
       .sdram_addr  (sdram_addr),
       .sdram_ba    (sdram_ba),
       .sdram_csn   (sdram_csn),
+      .sdram_cs_id (sdram_cs_id),
       .sdram_wen   (sdram_wen),
       .sdram_rasn  (sdram_rasn),
       .sdram_casn  (sdram_casn),
@@ -127,10 +189,12 @@ module chip_core #(
   //   [37]    : sdram_cke
   //   [38]    : sdram_clk
   //   [39]    : sdram_init_done
+  //   [42:40] : sdram_cs_id[2:0]
   assign sdram_dq_in = bidir_in[15:0];
 
-  logic [23:0] sdram_ctrl_pins;
+  logic [26:0] sdram_ctrl_pins;
   assign sdram_ctrl_pins = {
+    sdram_cs_id,
     sdram_init_done,
     sdram_clk,
     sdram_cke,
@@ -149,7 +213,7 @@ module chip_core #(
   assign bidir_ie = ~bidir_oe;
   assign bidir_pu = '0;
   assign bidir_pd = '0;
-  assign bidir_out = {{(NUM_BIDIR_PADS - 40) {1'b0}}, sdram_ctrl_pins, sdram_dq_out};
+  assign bidir_out = {{(NUM_BIDIR_PADS - 43) {1'b0}}, sdram_ctrl_pins, sdram_dq_out};
 
   logic _unused_ok;
   assign _unused_ok = &{1'b0, input_in, bidir_in[NUM_BIDIR_PADS-1:16]};

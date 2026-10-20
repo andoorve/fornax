@@ -37,7 +37,7 @@ module lsu_tb;
   );
 
   // fake sdram backend
-  logic   [24:0] sd_addr;
+  logic   [27:0] sd_addr;
   logic          sd_valid;
   logic   [31:0] sd_din;
   logic   [ 3:0] sd_wmask;

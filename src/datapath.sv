@@ -15,7 +15,7 @@ module datapath #(
     parameter logic   [31:0] RESET_VECTOR = 32'h0000_0000,
     parameter integer        ADDR_WIDTH   = 32,
     parameter integer        DATA_WIDTH   = 32,
-    parameter integer        MEM_ADDR_W   = 25,
+    parameter integer        MEM_ADDR_W   = 28,
     parameter integer        SP_ROWS      = 512,
     parameter integer        SP_ADDR_W    = $clog2(SP_ROWS)
 ) (

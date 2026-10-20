@@ -11,7 +11,7 @@ module sdram_ctrl_tb;
   always #(HALF_CLK_NS) clk = ~clk;
 
   // Controller host bus
-  logic [24:0] addr = 25'd0;
+  logic [27:0] addr = 28'd0;
   logic [31:0] din = 32'd0;
   logic [ 3:0] wmask = 4'd0;
   logic        valid = 1'b0;
@@ -34,12 +34,16 @@ module sdram_ctrl_tb;
   logic [12:0] sdram_addr;
   logic [ 1:0] sdram_ba;
   logic        sdram_csn;
+  logic [ 2:0] sdram_cs_id;
   logic        sdram_wen;
   logic        sdram_rasn;
   logic        sdram_casn;
   logic [15:0] sdram_dq_in;
   logic [15:0] sdram_dq_out;
   logic        sdram_dq_oe;
+
+  // External 3-to-8 active-low chip-select decoder (e.g. 74HC138)
+  wire  [ 7:0] sdram_chip_csn = sdram_csn ? 8'hFF : ~(8'b0000_0001 << sdram_cs_id);
 
   // Bidirectional DQ bus between controller IO pad signals and W9825G6KH
   wire  [15:0] sdram_dq = sdram_dq_oe ? sdram_dq_out : 16'hzzzz;
@@ -79,6 +83,7 @@ module sdram_ctrl_tb;
       .sdram_addr  (sdram_addr),
       .sdram_ba    (sdram_ba),
       .sdram_csn   (sdram_csn),
+      .sdram_cs_id (sdram_cs_id),
       .sdram_wen   (sdram_wen),
       .sdram_rasn  (sdram_rasn),
       .sdram_casn  (sdram_casn),
@@ -87,19 +92,23 @@ module sdram_ctrl_tb;
       .sdram_dq_oe (sdram_dq_oe)
   );
 
-  // Winbond W9825G6KH-5 (4M x 4 Banks x 16-bit = 32MB) Vendor Model
-  W9825G6KH u_sdram (
-      .Dq   (sdram_dq),
-      .Addr (sdram_addr),
-      .Bs   (sdram_ba),
-      .Clk  (sdram_clk),
-      .Cke  (sdram_cke),
-      .Cs_n (sdram_csn),
-      .Ras_n(sdram_rasn),
-      .Cas_n(sdram_casn),
-      .We_n (sdram_wen),
-      .Dqm  (sdram_dqm)
-  );
+  // 8x Winbond W9825G6KH-5 (8 x 32MB = 256MB) Vendor Models
+  generate
+    for (genvar c = 0; c < 8; c = c + 1) begin : gen_sdram
+      W9825G6KH u_sdram (
+          .Dq   (sdram_dq),
+          .Addr (sdram_addr),
+          .Bs   (sdram_ba),
+          .Clk  (sdram_clk),
+          .Cke  (sdram_cke),
+          .Cs_n (sdram_chip_csn[c]),
+          .Ras_n(sdram_rasn),
+          .Cas_n(sdram_casn),
+          .We_n (sdram_wen),
+          .Dqm  (sdram_dqm)
+      );
+    end
+  endgenerate
 
   integer errors = 0;
 
@@ -114,7 +123,7 @@ module sdram_ctrl_tb;
     end
   endtask
 
-  task sdram_write(input logic [24:0] a, input logic [31:0] d, input logic [3:0] wm);
+  task sdram_write(input logic [27:0] a, input logic [31:0] d, input logic [3:0] wm);
     begin
       @(posedge clk);
       addr  <= a;
@@ -128,7 +137,7 @@ module sdram_ctrl_tb;
     end
   endtask
 
-  task sdram_read_check(input logic [24:0] a, input logic [31:0] exp, input logic [8*48:1] name);
+  task sdram_read_check(input logic [27:0] a, input logic [31:0] exp, input logic [8*48:1] name);
     logic [31:0] captured;
     begin
       @(posedge clk);
@@ -168,11 +177,18 @@ module sdram_ctrl_tb;
   endtask
 
   // Address helper matching sdram_ctrl mapping:
-  // bank = addr[22:21], row = {addr[24:23], addr[20:10]}, col_word = addr[9:2]
-  function automatic [24:0] make_addr(input logic [1:0] bank, input logic [12:0] row,
+  // chip = addr[27:25], bank = addr[22:21], row = {addr[24:23], addr[20:10]}, col_word = addr[9:2]
+  function automatic [27:0] make_addr(input logic [1:0] bank, input logic [12:0] row,
                                       input logic [7:0] col_word);
     begin
-      make_addr = {row[12:11], bank, row[10:0], col_word, 2'b00};
+      make_addr = {3'd0, row[12:11], bank, row[10:0], col_word, 2'b00};
+    end
+  endfunction
+
+  function automatic [27:0] make_chip_addr(input logic [2:0] chip, input logic [1:0] bank,
+                                           input logic [12:0] row, input logic [7:0] col_word);
+    begin
+      make_chip_addr = {chip, row[12:11], bank, row[10:0], col_word, 2'b00};
     end
   endfunction
 
@@ -276,13 +292,34 @@ module sdram_ctrl_tb;
     sdram_read_check(make_addr(2'd2, 13'h077, 8'h04), 32'h7777_8888, "Post force-refresh R4");
     cfg_write(6'h06, 32'd500);
 
-    // 9. Check W9825G6KH internal AC timing / protocol violation counter
-    $display("--- 9. W9825G6KH AC Timing & Protocol Violation Check ---");
-    check(u_sdram.timing_errors, 32'd0, "W9825G6KH timing/protocol errors == 0");
+    // 9. Multi-chip (Chips 0..7) concurrent open-row interleaving & isolation
+    $display("--- 9. Multi-chip (8 chips) write/read & open-row interleaving ---");
+    for (int ch = 0; ch < 8; ch = ch + 1) begin
+      sdram_write(make_chip_addr(ch[2:0], 2'd1, 13'h0A0 + ch[12:0], 8'h10),
+                  32'hC000_0000 | (ch << 16) | 32'h0ACE, 4'b1111);
+      // Also write same bank/row/col on each chip with different data to verify CS isolation
+      sdram_write(make_chip_addr(ch[2:0], 2'd3, 13'h123, 8'h20),
+                  32'hD000_0000 | (ch << 24) | (ch << 8) | ch, 4'b1111);
+    end
+    for (int ch = 0; ch < 8; ch = ch + 1) begin
+      sdram_read_check(make_chip_addr(ch[2:0], 2'd1, 13'h0A0 + ch[12:0], 8'h10),
+                       32'hC000_0000 | (ch << 16) | 32'h0ACE, "Multi-chip open row hit");
+      sdram_read_check(make_chip_addr(ch[2:0], 2'd3, 13'h123, 8'h20),
+                       32'hD000_0000 | (ch << 24) | (ch << 8) | ch, "Multi-chip CS isolation");
+    end
 
-    if (errors == 0 && u_sdram.timing_errors == 0) begin
+    // 10. Check W9825G6KH internal AC timing / protocol violation counter across all 8 chips
+    $display("--- 10. W9825G6KH AC Timing & Protocol Violation Check (8 chips) ---");
+    check(
+        gen_sdram[0].u_sdram.timing_errors + gen_sdram[1].u_sdram.timing_errors +
+          gen_sdram[2].u_sdram.timing_errors + gen_sdram[3].u_sdram.timing_errors +
+          gen_sdram[4].u_sdram.timing_errors + gen_sdram[5].u_sdram.timing_errors +
+          gen_sdram[6].u_sdram.timing_errors + gen_sdram[7].u_sdram.timing_errors,
+        32'd0, "All 8 W9825G6KH timing/protocol errors == 0");
+
+    if (errors == 0) begin
       $display("====================================================");
-      $display("ALL SDRAM_CTRL + W9825G6KH-5 TESTS PASSED!");
+      $display("ALL SDRAM_CTRL + 8x W9825G6KH-5 TESTS PASSED!");
       $display("====================================================");
     end else begin
       $display("====================================================");

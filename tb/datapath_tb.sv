@@ -6,7 +6,7 @@ module datapath_tb;
   logic rst_n = 1'b0;
   always #5 clk = ~clk;
 
-  logic [24:0] sdram_addr;
+  logic [27:0] sdram_addr;
   logic [31:0] sdram_din;
   logic [ 3:0] sdram_wmask;
   logic        sdram_valid;

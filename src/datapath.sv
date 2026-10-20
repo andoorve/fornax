@@ -77,7 +77,7 @@ module datapath #(
   );
 
   icache #(
-      .NUM_SETS  (128),
+      .NUM_SETS  (256),
       .LINE_BYTES(4),
       .ADDR_WIDTH(ADDR_WIDTH)
   ) u_icache (

@@ -41,8 +41,8 @@ VERILOG_FILES:
 - dir::../src/fetch.sv
 - dir::../src/icache.sv
 - dir::../src/cache_sram_I.sv
-- dir::../src/sram128_sp.sv
-- dir::../src/sram128x8m8wm1_wrapper.sv
+- dir::../src/sram256_sp.sv
+- dir::../src/sram256x8m8wm1_wrapper.sv
 - dir::../src/decode.sv
 - dir::../src/extend.sv
 - dir::../src/register_file.sv

@@ -20,8 +20,8 @@
 
 `default_nettype none
 
-module sram128_sp #(
-    parameter integer DEPTH = 128,
+module sram256_sp #(
+    parameter integer DEPTH = 256,
     parameter integer WIDTH = 56
 ) (
     input  logic                     clk,
@@ -35,13 +35,13 @@ module sram128_sp #(
     input  logic [        WIDTH-1:0] din,
     output logic [        WIDTH-1:0] dout
 );
-  localparam integer ROWS = 128;
+  localparam integer ROWS = 256;
   localparam integer ROW_BITS = $clog2(ROWS);
   localparam integer ADDR_BITS = $clog2(DEPTH);
   localparam integer BYTES = WIDTH / 8;
 
   initial begin
-    if ((DEPTH % ROWS) != 0) $fatal(1, "sram_sp: DEPTH (%0d) must be a multiple of 128.", DEPTH);
+    if ((DEPTH % ROWS) != 0) $fatal(1, "sram_sp: DEPTH (%0d) must be a multiple of 256.", DEPTH);
     if ((WIDTH % 8) != 0) $fatal(1, "sram_sp: WIDTH (%0d) must be a multiple of 8.", WIDTH);
   end
 
@@ -92,7 +92,7 @@ module sram128_sp #(
         logic       we_this;
         assign din8    = din[j*8+:8];
         assign we_this = we && (bank_sel == BIDX);
-        sram128x8m8wm1_wrapper u_tile (
+        sram256x8m8wm1_wrapper u_tile (
             .CLK (clk),
             .CEN (~rst_n),
             .GWEN(~we_this),

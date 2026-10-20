@@ -34,7 +34,7 @@ module sram512x8m8wm1_wrapper (
     output logic [7:0] Q
 );
 
-`ifdef SRAM_gf180mcu_fd_ip_sram
+`ifdef SRAM_gf180mcu_ocd_ip_sram
   `define GF180
 `endif
 `ifdef USE_POWER_PINS
@@ -44,7 +44,7 @@ module sram512x8m8wm1_wrapper (
 `ifdef GF180
 
   (* keep *)
-  gf180mcu_fd_ip_sram__sram512x8m8wm1 u_prim (
+  gf180mcu_ocd_ip_sram__sram512x8m8wm1 u_prim (
 `ifdef USE_POWER_PINS
       .VDD (VDD),
       .VSS (VSS),

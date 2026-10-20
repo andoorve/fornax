@@ -21,7 +21,7 @@
 `default_nettype none
 
 module icache #(
-    parameter integer NUM_SETS   = 128,
+    parameter integer NUM_SETS   = 256,
     parameter integer LINE_BYTES = 4,
     parameter integer ADDR_WIDTH = 32,
 
@@ -96,8 +96,8 @@ module icache #(
                          idx_raw;
 
   initial begin
-    if ((NUM_SETS % 128) != 0)
-      $fatal(1, "icache: NUM_SETS (%0d) should be a multiple of 128 for SRAM tiling.", NUM_SETS);
+    if ((NUM_SETS % 256) != 0)
+      $fatal(1, "icache: NUM_SETS (%0d) should be a multiple of 256 for SRAM tiling.", NUM_SETS);
     if ((LINE_BYTES * 8) != 32)
       $fatal(1, "icache: LINE_BYTES*8 (%0d) must equal DATA_WIDTH=32.", LINE_BYTES * 8);
     if ((HASH_ON != 0) && HASH_MODE == 1) begin

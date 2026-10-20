@@ -21,7 +21,7 @@
 `default_nettype none
 
 module cache_sram_I #(
-    parameter integer NUM_LINES  = 128,
+    parameter integer NUM_LINES  = 256,
     parameter integer LINE_BYTES = 4,
     parameter integer ADDR_WIDTH = 32,
     parameter integer DATA_WIDTH = 32
@@ -55,8 +55,8 @@ module cache_sram_I #(
   localparam integer PAD_BITS = PACK_BITS - SUM_BITS;
 
   initial begin
-    if ((NUM_LINES % 128) != 0)
-      $fatal(1, "cache_sram_I: NUM_LINES (%0d) must be a multiple of 128.", NUM_LINES);
+    if ((NUM_LINES % 256) != 0)
+      $fatal(1, "cache_sram_I: NUM_LINES (%0d) must be a multiple of 256.", NUM_LINES);
     if ((LINE_BYTES * 8) != DATA_WIDTH)
       $fatal(
           1,
@@ -88,7 +88,10 @@ module cache_sram_I #(
 
   logic [PACK_BITS-1:0] packed_out0;
 
-  sram128_sp u_mem_way0 (
+  sram256_sp #(
+      .DEPTH(NUM_LINES),
+      .WIDTH(PACK_BITS)
+  ) u_mem_way0 (
       .clk  (clk),
       .rst_n(rst_n),
       .we   (we),
@@ -146,7 +149,7 @@ module cache_sram_I #(
 `endif
   localparam integer DBG_PERIOD = DBG_PERIOD_BASE * 10;
 
-  localparam integer DBG_BANKS = (NUM_LINES / 128);
+  localparam integer DBG_BANKS = (NUM_LINES / 256);
   localparam integer TILES_PER_WAY = DBG_BANKS * PACK_BYTES;
   initial begin
     $display("[I$] Geometry: SETS=%0d LINE_BYTES=%0d TAG_BITS=%0d DATA_BITS=%0d", NUM_LINES,

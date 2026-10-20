@@ -1,5 +1,5 @@
 $date
-	Sun Oct 18 21:04:58 2026
+	Mon Oct 19 22:37:31 2026
 $end
 $version
 	Icarus Verilog
@@ -16,7 +16,7 @@ $var wire 9 % sp_addr [8:0] $end
 $var wire 4 & sd_wmask [3:0] $end
 $var wire 1 ' sd_valid $end
 $var wire 32 ( sd_din [31:0] $end
-$var wire 25 ) sd_addr [24:0] $end
+$var wire 28 ) sd_addr [27:0] $end
 $var wire 1 * resp_valid $end
 $var wire 1 + resp_load $end
 $var wire 32 , resp_data [31:0] $end
@@ -53,7 +53,7 @@ $var wire 32 A sp_rdata [31:0] $end
 $var wire 9 B sp_addr [8:0] $end
 $var wire 4 C sdram_wmask [3:0] $end
 $var wire 32 D sdram_din [31:0] $end
-$var wire 25 E sdram_addr [24:0] $end
+$var wire 28 E sdram_addr [27:0] $end
 $var wire 1 * resp_valid $end
 $var wire 1 + resp_load $end
 $var wire 32 F resp_data [31:0] $end
@@ -265,7 +265,7 @@ b10 O
 b1 N
 b0 M
 b1001 L
-b11001 K
+b11100 K
 b100000 J
 b100000 I
 $end

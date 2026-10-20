@@ -20,7 +20,7 @@
 
 `default_nettype none
 
-module sram128x8m8wm1_wrapper (
+module sram256x8m8wm1_wrapper (
 `ifdef USE_POWER_PINS
     inout  wire        VDD,
     inout  wire        VSS,
@@ -29,12 +29,12 @@ module sram128x8m8wm1_wrapper (
     input  logic       CEN,
     input  logic       GWEN,
     input  logic [7:0] WEN,
-    input  logic [6:0] A,
+    input  logic [7:0] A,
     input  logic [7:0] D,
     output logic [7:0] Q
 );
 
-`ifdef SRAM_gf180mcu_fd_ip_sram
+`ifdef SRAM_gf180mcu_ocd_ip_sram
   `define GF180
 `endif
 `ifdef USE_POWER_PINS
@@ -44,7 +44,7 @@ module sram128x8m8wm1_wrapper (
 `ifdef GF180
 
   (* keep *)
-  gf180mcu_fd_ip_sram__sram128x8m8wm1 u_prim (
+  gf180mcu_ocd_ip_sram__sram256x8m8wm1 u_prim (
 `ifdef USE_POWER_PINS
       .VDD (VDD),
       .VSS (VSS),
@@ -61,7 +61,7 @@ module sram128x8m8wm1_wrapper (
 `else
 
   (* ram_style = "block" *)
-  logic [7:0] mem   [0:127];
+  logic [7:0] mem   [0:255];
   logic [7:0] q_reg;
   assign Q = q_reg;
 

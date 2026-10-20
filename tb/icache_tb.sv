@@ -17,7 +17,7 @@ module icache_tb;
   logic        ram_ready_i = 1'b0;
 
   icache #(
-      .NUM_SETS  (128),
+      .NUM_SETS  (256),
       .LINE_BYTES(4),
       .ADDR_WIDTH(32)
   ) u_dut (
@@ -116,22 +116,22 @@ module icache_tb;
       errors = errors + 1;
     end
 
-    // 3. Conflict miss (same set index, different tag: +512 bytes = +0x200)
+    // 3. Conflict miss (same set index, different tag: +1024 bytes = +0x400)
     prev_cnt = ram_req_cnt;
-    icache_fetch(32'h0000_0210, 32'hC0DE_0210, "conflict_miss_0x210");
+    icache_fetch(32'h0000_0410, 32'hC0DE_0410, "conflict_miss_0x410");
     if (ram_req_cnt !== prev_cnt + 1) begin
       $display("FAIL conflict miss did not request RAM");
       errors = errors + 1;
     end
     // Warm hit on new tag
     prev_cnt = ram_req_cnt;
-    icache_fetch(32'h0000_0210, 32'hC0DE_0210, "warm_hit_0x210");
+    icache_fetch(32'h0000_0410, 32'hC0DE_0410, "warm_hit_0x410");
     if (ram_req_cnt !== prev_cnt) begin
-      $display("FAIL warm hit 0x210 accessed RAM");
+      $display("FAIL warm hit 0x410 accessed RAM");
       errors = errors + 1;
     end
 
-    // 4. Flush invalidates cache -> next access to 0x210 must miss
+    // 4. Flush invalidates cache -> next access to 0x410 must miss
     @(negedge clk);
     flush = 1'b1;
     @(posedge clk);
@@ -139,7 +139,7 @@ module icache_tb;
     flush = 1'b0;
 
     prev_cnt = ram_req_cnt;
-    icache_fetch(32'h0000_0210, 32'hC0DE_0210, "post_flush_miss_0x210");
+    icache_fetch(32'h0000_0410, 32'hC0DE_0410, "post_flush_miss_0x410");
     if (ram_req_cnt !== prev_cnt + 1) begin
       $display("FAIL post-flush access did not miss");
       errors = errors + 1;

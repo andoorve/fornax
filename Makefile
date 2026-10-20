@@ -35,9 +35,9 @@ PAD ?= gf180mcu_fd_io
 # none (no SRAM instances in the design)
 
 ifeq ($(SRAM),default)
-    SRAM = gf180mcu_fd_ip_sram
+    SRAM = gf180mcu_ocd_ip_sram
 endif
-SRAM ?= gf180mcu_fd_ip_sram
+SRAM ?= gf180mcu_ocd_ip_sram
 
 ifeq ($(SRAM),gf180mcu_fd_ip_sram)
     MACROS = 5v
@@ -153,8 +153,8 @@ test: ## Run SystemVerilog unit testbenches
 	iverilog -g2012 -I src -I tb -o tb/ctlpath_tb.vvp src/ctlpath.sv src/control_transfer.sv tb/ctlpath_tb.sv && vvp tb/ctlpath_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/backend_tb.vvp src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv tb/backend_tb.sv && vvp tb/backend_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/fetch_tb.vvp src/fetch.sv tb/fetch_tb.sv && vvp tb/fetch_tb.vvp
-	iverilog -g2012 -I src -I tb -o tb/icache_tb.vvp src/icache.sv src/cache_sram_I.sv src/sram128_sp.sv src/sram128x8m8wm1_wrapper.sv tb/icache_tb.sv && vvp tb/icache_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/icache_tb.vvp src/icache.sv src/cache_sram_I.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv tb/icache_tb.sv && vvp tb/icache_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/lsu_tb.vvp src/lsu.sv src/scratchpad.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv tb/lsu_tb.sv && vvp tb/lsu_tb.vvp
-	iverilog -g2012 -I src -I tb -o tb/datapath_tb.vvp src/datapath.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram128_sp.sv src/sram128x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/control_transfer.sv src/lsu.sv src/scratchpad.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv tb/datapath_tb.sv && vvp tb/datapath_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/datapath_tb.vvp src/datapath.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/control_transfer.sv src/lsu.sv src/scratchpad.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv tb/datapath_tb.sv && vvp tb/datapath_tb.vvp
 	iverilog -g2012 -I src -I tb -DT5CL2 -o tb/sdram_ctrl_tb.vvp src/sdram_ctrl.sv tb/W9825G6KH.v tb/sdram_ctrl_tb.sv && vvp tb/sdram_ctrl_tb.vvp
 .PHONY: test

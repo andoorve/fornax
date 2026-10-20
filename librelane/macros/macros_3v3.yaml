@@ -78,7 +78,7 @@ MACROS:
         location: [26, "expr::$DIE_AREA[3] - 169.25"]
         orientation: N
 
-  # 3.3V SRAM
+  # 3.3V SRAM (512x8) - Scratchpad (4 instances)
   gf180mcu_ocd_ip_sram__sram512x8m8wm1:
     gds:
       - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/gds/gf180mcu_ocd_ip_sram__sram512x8m8wm1.gds
@@ -87,23 +87,67 @@ MACROS:
     vh:
       - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/verilog/gf180mcu_ocd_ip_sram__sram512x8m8wm1__blackbox_pp.v
     lib:
-      "*_tt_025C_3v30":
+      "*_tt_025C_*":
         - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram512x8m8wm1__tt_025C_3v30.lib
-      "*_ff_n40C_3v60":
+      "*_ff_n40C_*":
         - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram512x8m8wm1__ff_n40C_3v60.lib
-      "*_ss_125C_3v00":
+      "*_ss_125C_*":
         - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram512x8m8wm1__ss_125C_3v00.lib
     instances:
-      # Make sure to specify the SRAMs in pdn_cfg.tcl
-      i_chip_core.sram_0:
-        location: [490, 500]
+      # Make sure to specify the SRAMs in pdn_3v3_sram.tcl
+      "i_chip_core.u_datapath.u_scratchpad.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
+        location: [480, 1540]
         orientation: N
-      i_chip_core.sram_1:
-        location: [970, 500]
-        orientation: E
+      "i_chip_core.u_datapath.u_scratchpad.u_mem.gen_bank[0].gen_lane[1].u_tile.u_prim":
+        location: [910, 1540]
+        orientation: N
+      "i_chip_core.u_datapath.u_scratchpad.u_mem.gen_bank[0].gen_lane[2].u_tile.u_prim":
+        location: [1340, 1540]
+        orientation: N
+      "i_chip_core.u_datapath.u_scratchpad.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
+        location: [1770, 1540]
+        orientation: N
+
+  # 3.3V SRAM (256x8) - Instruction Cache (7 instances: 1 way x 7 lanes)
+  gf180mcu_ocd_ip_sram__sram256x8m8wm1:
+    gds:
+      - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/gds/gf180mcu_ocd_ip_sram__sram256x8m8wm1.gds
+    lef:
+      - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lef/gf180mcu_ocd_ip_sram__sram256x8m8wm1.lef
+    vh:
+      - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/verilog/gf180mcu_ocd_ip_sram__sram256x8m8wm1__blackbox_pp.v
+    lib:
+      "*_tt_025C_*":
+        - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram256x8m8wm1__tt_025C_3v30.lib
+      "*_ff_n40C_*":
+        - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram256x8m8wm1__ff_n40C_3v60.lib
+      "*_ss_125C_*":
+        - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram256x8m8wm1__ss_125C_3v00.lib
+    instances:
+      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[0].u_tile.u_prim":
+        location: [480, 1010]
+        orientation: N
+      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[1].u_tile.u_prim":
+        location: [910, 1010]
+        orientation: N
+      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[2].u_tile.u_prim":
+        location: [1340, 1010]
+        orientation: N
+      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[3].u_tile.u_prim":
+        location: [1770, 1010]
+        orientation: N
+      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[4].u_tile.u_prim":
+        location: [2200, 1010]
+        orientation: N
+      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[5].u_tile.u_prim":
+        location: [2630, 1010]
+        orientation: N
+      "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[6].u_tile.u_prim":
+        location: [3060, 1010]
+        orientation: N
 
 # This is an alternative method compared to
 # specifying the power connections in the RTL
 PDN_MACRO_CONNECTIONS:
-- "i_chip_core.sram_0 VDD VSS VDD VSS"
-- "i_chip_core.sram_1 VDD VSS VDD VSS"
+- "i_chip_core\\.u_datapath\\.u_scratchpad\\.u_mem\\.gen_bank\\\\\\[0\\\\\\]\\.gen_lane\\\\\\[[0-3]\\\\\\]\\.u_tile\\.u_prim VDD VSS VDD VSS"
+- "i_chip_core\\.u_datapath\\.u_icache\\.cache_I\\.u_mem_way0\\.gen_bank\\\\\\[0\\\\\\]\\.gen_lane\\\\\\[[0-6]\\\\\\]\\.u_tile\\.u_prim VDD VSS VDD VSS"

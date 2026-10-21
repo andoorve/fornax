@@ -47,7 +47,7 @@ module datapath #(
   logic [              31:0] imem_rdata     [0:NUM_CORES-1];
   logic                      imem_ready     [0:NUM_CORES-1];
 
-  logic [              31:0] ic_ram_addr    [0:NUM_CORES-1];
+  logic [    CORE_MEM_W-1:0] ic_ram_addr    [0:NUM_CORES-1];
   logic [              31:0] ic_ram_rdata   [0:NUM_CORES-1];
   logic                      ic_ram_valid   [0:NUM_CORES-1];
   logic                      ic_ram_ready   [0:NUM_CORES-1];
@@ -247,22 +247,18 @@ module datapath #(
           .rdata1_o  (sp_rdata[C1])
       );
 
-      logic [31:0] ic_cpu0_addr;
-      logic [31:0] ic_cpu1_addr;
+      logic [CORE_MEM_W-1:0] ic_cpu0_addr;
+      logic [CORE_MEM_W-1:0] ic_cpu1_addr;
 
-      // Partition cache sets (0..127 vs 128..255) by XORing c[0] into index bit 9
-      // while preserving original imem_addr[9] in tag bit 26 and c[0] in tag bit 27
-      assign ic_cpu0_addr = {
-        4'b0000, 1'b0, imem_addr[C0][9], imem_addr[C0][25:10], imem_addr[C0][9], imem_addr[C0][8:0]
-      };
-      assign ic_cpu1_addr = {
-        4'b0000, 1'b1, imem_addr[C1][9], imem_addr[C1][25:10], ~imem_addr[C1][9], imem_addr[C1][8:0]
-      };
+      // Hard-partition cache rows: rows 0..127 -> Even Core (C0), rows 128..255 -> Odd Core (C1)
+      // while preserving original imem_addr[9] in tag bit [9+1] so no core_id tag bit is needed
+      assign ic_cpu0_addr = {imem_addr[C0][24:9], 1'b0, imem_addr[C0][8:0]};
+      assign ic_cpu1_addr = {imem_addr[C1][24:9], 1'b1, imem_addr[C1][8:0]};
 
       icache #(
           .NUM_SETS  (256),
           .LINE_BYTES(4),
-          .ADDR_WIDTH(ADDR_WIDTH),
+          .ADDR_WIDTH(CORE_MEM_W),
           .TDM_DUAL  (1)
       ) u_icache (
           .clk         (clk),
@@ -408,8 +404,8 @@ module datapath #(
     for (c = 0; c < NUM_CORES; c++) begin : gen_arb_ports
       localparam logic [1:0] CORE_BANK = c[1:0];
 
-      // Recover original 26-bit fetch address from set-partitioned ic_ram_addr
-      assign imiss_local_addr[c] = {ic_ram_addr[c][25:10], ic_ram_addr[c][26], ic_ram_addr[c][8:0]};
+      // Recover original 26-bit fetch address from row-partitioned ic_ram_addr
+      assign imiss_local_addr[c] = {1'b0, ic_ram_addr[c][25:10], ic_ram_addr[c][8:0]};
 
       // Port c: LSU[c]
       assign port_valid[c] = lsu_sdram_valid[c];
@@ -492,17 +488,13 @@ module datapath #(
   logic _unused_ok;
   assign _unused_ok = &{
     1'b0,
-    imem_addr[0][31:26],
-    imem_addr[1][31:26],
-    imem_addr[2][31:26],
-    imem_addr[3][31:26],
-    ic_ram_addr[0][31:27],
+    imem_addr[0][31:25],
+    imem_addr[1][31:25],
+    imem_addr[2][31:25],
+    imem_addr[3][31:25],
     ic_ram_addr[0][9],
-    ic_ram_addr[1][31:27],
     ic_ram_addr[1][9],
-    ic_ram_addr[2][31:27],
     ic_ram_addr[2][9],
-    ic_ram_addr[3][31:27],
     ic_ram_addr[3][9],
     lsu_resp_load[0],
     lsu_resp_load[1],

@@ -88,6 +88,15 @@ module cache_sram_I #(
 
   logic [PACK_BITS-1:0] packed_out0;
 
+  logic [PACK_BITS-1:0] sram_din;
+  generate
+    if (PAD_BITS > 0) begin : g_pad
+      assign sram_din = {{PAD_BITS{1'b0}}, sram_tag, wdata};
+    end else begin : g_nopad
+      assign sram_din = {sram_tag, wdata};
+    end
+  endgenerate
+
   sram256_sp #(
       .DEPTH(NUM_LINES),
       .WIDTH(PACK_BITS)
@@ -101,7 +110,7 @@ module cache_sram_I #(
       .VSS  (VSS),
 `endif
       .addr (sram_idx),
-      .din  ({PAD_BITS'(0), sram_tag, wdata}),
+      .din  (sram_din),
       .dout (packed_out0)
   );
 
@@ -116,8 +125,12 @@ module cache_sram_I #(
   assign data0 = packed_out0[DATA_HI:DATA_LO];
   assign tag0  = packed_out0[TAG_HI:TAG_LO];
 
-  logic _unused_ok;
-  assign _unused_ok = &{1'b0, packed_out0[PACK_BITS-1:SUM_BITS]};
+  generate
+    if (PAD_BITS > 0) begin : g_unused_pad
+      logic _unused_ok;
+      assign _unused_ok = &{1'b0, packed_out0[PACK_BITS-1:SUM_BITS]};
+    end
+  endgenerate
 
   logic way0_match;
   logic hit_comb;

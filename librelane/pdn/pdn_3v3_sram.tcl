@@ -1,4 +1,4 @@
-# SRAM macros (22 instances placed in N orientation)
+# SRAM macros (20 instances placed in N and FS orientations)
 
 define_pdn_grid \
     -macro \
@@ -6,6 +6,7 @@ define_pdn_grid \
         gf180mcu_ocd_ip_sram__sram512x8m8wm1
         gf180mcu_ocd_ip_sram__sram256x8m8wm1
     } \
+    -orient {N S FN FS} \
     -name sram_macros_NS \
     -starts_with POWER \
     -halo "$::env(PDN_HORIZONTAL_HALO) $::env(PDN_VERTICAL_HALO)"

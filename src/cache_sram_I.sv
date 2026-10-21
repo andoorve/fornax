@@ -70,21 +70,28 @@ module cache_sram_I #(
 
   logic [ IDX_BITS-1:0] idx_q;
   logic [ TAG_BITS-1:0] tag_q;
+  logic                 valid_q;
 
-  always_ff @(posedge clk) begin
-    if (!rst_n || flush) begin
-      idx_q <= '0;
-      tag_q <= '0;
-    end else if (re) begin
-      idx_q <= idx;
-      tag_q <= tag;
-    end
-  end
-
-  logic [IDX_BITS-1:0] sram_idx;
-  logic [TAG_BITS-1:0] sram_tag;
+  logic [ IDX_BITS-1:0] sram_idx;
+  logic [ TAG_BITS-1:0] sram_tag;
   assign sram_idx = idx;
   assign sram_tag = tag;
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      idx_q   <= '0;
+      tag_q   <= '0;
+      valid_q <= 1'b0;
+    end else if (flush) begin
+      valid_q <= 1'b0;
+    end else if (re) begin
+      idx_q   <= idx;
+      tag_q   <= tag;
+      valid_q <= valid0[sram_idx];
+    end else if (we && (sram_idx == idx_q)) begin
+      valid_q <= 1'b1;
+    end
+  end
 
   logic [PACK_BITS-1:0] packed_out0;
 
@@ -135,14 +142,11 @@ module cache_sram_I #(
   logic way0_match;
   logic hit_comb;
 
-  assign way0_match = valid0[idx_q] && (tag0 == tag_q);
+  assign way0_match = valid_q && (tag0 == tag_q);
   assign hit_comb   = way0_match;
 
-  always_comb begin
-    hit = hit_comb;
-    if (way0_match) rdata = data0;
-    else rdata = '0;
-  end
+  assign hit        = hit_comb;
+  assign rdata      = data0;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin

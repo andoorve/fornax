@@ -140,8 +140,12 @@ module icache #(
   logic [31:0] p0_rdata;
   logic        p0_hit;
   logic        sram_flush;
+  logic        flush0_q;
 
-  assign sram_flush = (TDM_DUAL == 0) ? flush : (flush | flush1_i);
+  always_ff @(posedge clk_2x) begin
+    if (!rst_n) flush0_q <= 1'b0;
+    else flush0_q <= flush;
+  end
 
   cache_sram_I #(
       .NUM_LINES (NUM_SETS),
@@ -199,14 +203,14 @@ module icache #(
 
   always_comb begin
     cpu_ready_o = 1'b0;
-    cpu_dout_o  = 32'b0;
+    cpu_dout_o  = (state == S_REFILL) ? refill_data_q : p0_rdata;
 
     ram_valid_o = 1'b0;
     ram_addr_o  = addr_q;
 
     cache_re    = 1'b0;
     cache_we    = 1'b0;
-    cache_wdata = 32'b0;
+    cache_wdata = ram_rdata_i;
 
     case (state)
       S_IDLE: begin
@@ -218,20 +222,17 @@ module icache #(
       S_STREAM: begin
         if (!flush && p0_hit) begin
           cpu_ready_o = 1'b1;
-          cpu_dout_o  = p0_rdata;
           cache_re    = cpu_valid_i;
         end
       end
       S_MREQ: begin
         ram_valid_o = 1'b1;
         if (ram_ready_i) begin
-          cache_we    = 1'b1;
-          cache_wdata = ram_rdata_i;
+          cache_we = 1'b1;
         end
       end
       S_REFILL: begin
         cpu_ready_o = 1'b1;
-        cpu_dout_o  = refill_data_q;
         cache_re    = cpu_valid_i && !flush;
       end
       default: ;
@@ -244,11 +245,12 @@ module icache #(
   generate
     if (TDM_DUAL == 0) begin : g_single_port
       assign sram_clk     = clk;
+      assign sram_flush   = flush0_q;
       assign sram_addr    = p0_sram_addr;
       assign sram_re      = cache_re;
       assign sram_we      = cache_we;
       assign sram_wdata   = cache_wdata;
-      assign p0_hit       = cache_hit;
+      assign p0_hit       = cache_hit && !flush0_q;
       assign p0_rdata     = cache_rdata;
 
       assign cpu1_dout_o  = 32'b0;
@@ -270,6 +272,14 @@ module icache #(
     end else begin : g_tdm_dual
       logic        p0_hit_hold;
       logic [31:0] p0_rdata_hold;
+      logic        flush1_q;
+
+      always_ff @(posedge clk_2x) begin
+        if (!rst_n) flush1_q <= 1'b0;
+        else flush1_q <= flush1_i;
+      end
+
+      assign sram_flush = flush0_q | flush1_q;
 
       always_ff @(posedge clk_2x) begin
         if (!rst_n || sram_flush) begin
@@ -281,7 +291,7 @@ module icache #(
         end
       end
 
-      assign p0_hit   = p0_hit_hold;
+      assign p0_hit   = p0_hit_hold && !sram_flush;
       assign p0_rdata = p0_rdata_hold;
 
       logic [ADDR_WIDTH-1:0] addr1_q;
@@ -294,7 +304,7 @@ module icache #(
       logic        p1_hit;
       logic [31:0] p1_rdata;
 
-      assign p1_hit   = cache_hit;
+      assign p1_hit   = cache_hit && !sram_flush;
       assign p1_rdata = cache_rdata;
 
       always_ff @(posedge clk) begin
@@ -329,7 +339,7 @@ module icache #(
 
       always_comb begin
         cpu1_ready_o = 1'b0;
-        cpu1_dout_o  = 32'b0;
+        cpu1_dout_o  = (state1 == S_REFILL) ? refill1_data_q : p1_rdata;
 
         ram1_valid_o = 1'b0;
         ram1_addr_o  = addr1_q;
@@ -347,7 +357,6 @@ module icache #(
           S_STREAM: begin
             if (!flush1_i && p1_hit) begin
               cpu1_ready_o = 1'b1;
-              cpu1_dout_o  = p1_rdata;
               cache1_re    = cpu1_valid_i;
             end
           end
@@ -359,7 +368,6 @@ module icache #(
           end
           S_REFILL: begin
             cpu1_ready_o = 1'b1;
-            cpu1_dout_o  = refill1_data_q;
             cache1_re    = cpu1_valid_i && !flush1_i;
           end
           default: ;
@@ -368,8 +376,8 @@ module icache #(
 
       assign sram_clk   = clk_2x;
       assign sram_addr  = clk_div_en ? p0_sram_addr : addr1_q;
-      assign sram_re    = clk_div_en ? cache_re : (p1_re_q && !flush1_i);
-      assign sram_we    = clk_div_en ? cache_we : (p1_we_q && !sram_flush);
+      assign sram_re    = clk_div_en ? cache_re : p1_re_q;
+      assign sram_we    = clk_div_en ? cache_we : p1_we_q;
       assign sram_wdata = clk_div_en ? cache_wdata : refill1_data_q;
     end
   endgenerate

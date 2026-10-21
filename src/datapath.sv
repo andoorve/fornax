@@ -327,44 +327,44 @@ module datapath #(
     for (int i = 0; i < NUM_CORES; i++) begin
       logic [ 3:0] m;
       logic [ 1:0] s;
-      logic [31:0] v_add [0:3];
-      logic [31:0] v_max [0:3];
-      logic [31:0] v_min [0:3];
-      logic [31:0] v_and [0:3];
-      logic [31:0] v_minu[0:3];
-      logic [31:0] max_01, max_23;
-      logic [31:0] min_01, min_23;
-      logic [31:0] maxu_01, maxu_23;
-      logic [31:0] minu_01, minu_23;
+      logic        is_signed_cmp;
+      logic        is_min_cmp;
+      logic [31:0] cmp_id;
+      logic [31:0] v_add         [0:3];
+      logic [31:0] v_and         [0:3];
+      logic [31:0] v_cmp         [0:3];
+      logic [31:0] k_cmp         [0:3];
+      logic sel_01, sel_23, sel_all;
+      logic [31:0] cmp_01, cmp_23;
+      logic [31:0] k_01, k_23;
 
-      m = coll_eff_mask[i];
-      s = coll_src_core[i];
+      m             = coll_eff_mask[i];
+      s             = coll_src_core[i];
+      is_signed_cmp = (coll_op[i] == `COLL_MAX) || (coll_op[i] == `COLL_MIN);
+      is_min_cmp    = (coll_op[i] == `COLL_MIN) || (coll_op[i] == `COLL_MINU);
+      cmp_id        = {is_signed_cmp ^ is_min_cmp, {31{is_min_cmp}}};
 
       for (int k = 0; k < 4; k++) begin
-        v_add[k]  = m[k] ? coll_data[k] : 32'h0000_0000;
-        v_max[k]  = m[k] ? coll_data[k] : 32'h8000_0000;
-        v_min[k]  = m[k] ? coll_data[k] : 32'h7FFF_FFFF;
-        v_and[k]  = m[k] ? coll_data[k] : 32'hFFFF_FFFF;
-        v_minu[k] = m[k] ? coll_data[k] : 32'hFFFF_FFFF;
+        v_add[k] = m[k] ? coll_data[k] : 32'h0000_0000;
+        v_and[k] = m[k] ? coll_data[k] : 32'hFFFF_FFFF;
+        v_cmp[k] = m[k] ? coll_data[k] : cmp_id;
+        k_cmp[k] = {v_cmp[k][31] ^ is_signed_cmp, v_cmp[k][30:0]};
       end
 
-      max_01  = ($signed(v_max[0]) > $signed(v_max[1])) ? v_max[0] : v_max[1];
-      max_23  = ($signed(v_max[2]) > $signed(v_max[3])) ? v_max[2] : v_max[3];
+      sel_01  = is_min_cmp ? (k_cmp[0] < k_cmp[1]) : (k_cmp[0] > k_cmp[1]);
+      cmp_01  = sel_01 ? v_cmp[0] : v_cmp[1];
+      k_01    = sel_01 ? k_cmp[0] : k_cmp[1];
 
-      min_01  = ($signed(v_min[0]) < $signed(v_min[1])) ? v_min[0] : v_min[1];
-      min_23  = ($signed(v_min[2]) < $signed(v_min[3])) ? v_min[2] : v_min[3];
+      sel_23  = is_min_cmp ? (k_cmp[2] < k_cmp[3]) : (k_cmp[2] > k_cmp[3]);
+      cmp_23  = sel_23 ? v_cmp[2] : v_cmp[3];
+      k_23    = sel_23 ? k_cmp[2] : k_cmp[3];
 
-      maxu_01 = (v_add[0] > v_add[1]) ? v_add[0] : v_add[1];
-      maxu_23 = (v_add[2] > v_add[3]) ? v_add[2] : v_add[3];
-
-      minu_01 = (v_minu[0] < v_minu[1]) ? v_minu[0] : v_minu[1];
-      minu_23 = (v_minu[2] < v_minu[3]) ? v_minu[2] : v_minu[3];
+      sel_all = is_min_cmp ? (k_01 < k_23) : (k_01 > k_23);
 
       case (coll_op[i])
         `COLL_BARRIER: coll_rdata[i] = {28'd0, m};
         `COLL_ADD: coll_rdata[i] = (v_add[0] + v_add[1]) + (v_add[2] + v_add[3]);
-        `COLL_MAX: coll_rdata[i] = ($signed(max_01) > $signed(max_23)) ? max_01 : max_23;
-        `COLL_MIN: coll_rdata[i] = ($signed(min_01) < $signed(min_23)) ? min_01 : min_23;
+        `COLL_MAX, `COLL_MIN, `COLL_MAXU, `COLL_MINU: coll_rdata[i] = sel_all ? cmp_01 : cmp_23;
         `COLL_XOR: coll_rdata[i] = (v_add[0] ^ v_add[1]) ^ (v_add[2] ^ v_add[3]);
         `COLL_OR: coll_rdata[i] = (v_add[0] | v_add[1]) | (v_add[2] | v_add[3]);
         `COLL_AND: coll_rdata[i] = (v_and[0] & v_and[1]) & (v_and[2] & v_and[3]);
@@ -378,8 +378,6 @@ module datapath #(
           m[1] & (coll_data[1] != 32'd0),
           m[0] & (coll_data[0] != 32'd0)
         };
-        `COLL_MAXU: coll_rdata[i] = (maxu_01 > maxu_23) ? maxu_01 : maxu_23;
-        `COLL_MINU: coll_rdata[i] = (minu_01 < minu_23) ? minu_01 : minu_23;
         `COLL_ALLGATHER_B:
         coll_rdata[i] = {v_add[3][7:0], v_add[2][7:0], v_add[1][7:0], v_add[0][7:0]};
         `COLL_SCATTER_B: coll_rdata[i] = m[s] ? {24'd0, coll_data[s][i*8+:8]} : 32'd0;

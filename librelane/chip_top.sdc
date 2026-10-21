@@ -64,8 +64,20 @@ set clk_core_input_ports [get_ports {
 set_input_delay -min 0 -clock $clocks $clk_core_input_ports
 set_input_delay -max $input_delay_value -clock $clocks $clk_core_input_ports
 
+# Forwarded SDRAM clock output pad (driven by ~clk)
+set_false_path -to [get_ports {bidir_PAD[38]}]
+
 # Asynchronous external reset pad (synchronized inside chip_core)
 set_false_path -from [get_ports rst_n_PAD]
+
+# TDM Phase-1 (Odd Core) paths from 2x-clocked SRAMs/tag_q/valid_q to 1x clk_cpu:
+# Odd cores only launch on the midpoint clk_PAD rising edge (t = T_clk_PAD) when clk_div_en=0,
+# and capture on the clk_cpu rising edge (t = 2*T_clk_PAD). They never launch at t = 0, so a
+# 0-cycle hold check at t = 0 is a false hold check that causes massive hold buffer insertion
+# on the 1x setup path. Using -hold -end 1 shifts the hold check to the active midpoint launch edge.
+if { [llength [get_clocks -quiet clk_cpu]] > 0 } {
+    set_multicycle_path 1 -hold -end -from [get_clocks $clock_port] -to [get_clocks clk_cpu]
+}
 
 # Output load
 set cap_load [expr $::env(OUTPUT_CAP_LOAD) / 1000.0]

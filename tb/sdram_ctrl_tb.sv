@@ -2,8 +2,8 @@
 
 module sdram_ctrl_tb;
 
-  // 64 MHz controller clock -> 15.625 ns period (half period = 7.8125 ns)
-  localparam integer CLK_FREQ_MHZ = 64;
+  // 50 MHz controller clock -> 20.0 ns period (half period = 10.0 ns)
+  localparam integer CLK_FREQ_MHZ = 50;
   localparam realtime HALF_CLK_NS = 1000.0 / (2.0 * CLK_FREQ_MHZ);
 
   logic clk = 1'b0;
@@ -209,10 +209,10 @@ module sdram_ctrl_tb;
     cfg_read_check(6'h00, 32'd2, "cfg tRP == 2");
     cfg_read_check(6'h01, 32'd2, "cfg tRCD == 2");
     cfg_read_check(6'h02, 32'd2, "cfg tMRD == 2");
-    cfg_read_check(6'h03, 32'd5, "cfg tRFC == 5");
+    cfg_read_check(6'h03, 32'd4, "cfg tRFC == 4");
     cfg_read_check(6'h04, 32'd2, "cfg tWR == 2");
     cfg_read_check(6'h05, 32'd4, "cfg tDAL == 4");
-    cfg_read_check(6'h06, 32'd500, "cfg tREFI == 500");
+    cfg_read_check(6'h06, 32'd78, "cfg tREFI == 78");
     cfg_read_check(6'h07, 32'd2, "cfg CAS latency == 2");
     cfg_read_check(6'h08, 32'd1, "cfg keep_open == 1");
     cfg_read_check(6'h09, 32'd1, "cfg read_negedge == 1");

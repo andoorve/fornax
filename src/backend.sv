@@ -124,9 +124,9 @@ module backend (
   assign lsu_addr = alu_result;
   assign lsu_wdata = rd2;
 
-  // Collective interconnect operands
-  assign coll_data = rd1;
-  assign coll_meta = rd2[5:0];
+  // Collective interconnect operands (gated by is_coll to isolate rd1/rd2 from global collective crossbar)
+  assign coll_data = is_coll ? rd1 : 32'd0;
+  assign coll_meta = is_coll ? rd2[5:0] : 6'd0;
 
   // Writeback mux
   always_comb begin

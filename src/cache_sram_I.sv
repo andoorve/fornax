@@ -41,8 +41,9 @@ module cache_sram_I #(
     input logic                  re,
     input logic [DATA_WIDTH-1:0] wdata,
 
-    output logic [DATA_WIDTH-1:0] rdata,
-    output logic                  hit
+    output logic [                                     DATA_WIDTH-1:0] rdata,
+    output logic [ADDR_WIDTH-$clog2(NUM_LINES)-$clog2(LINE_BYTES)-1:0] tag_o,
+    output logic                                                       hit
 );
 
   localparam integer OFFSET_BITS = $clog2(LINE_BYTES);
@@ -66,32 +67,10 @@ module cache_sram_I #(
       );
   end
 
-  (* keep *)logic [NUM_LINES-1:0] valid0;
-
-  logic [ IDX_BITS-1:0] idx_q;
-  logic [ TAG_BITS-1:0] tag_q;
-  logic                 valid_q;
-
-  logic [ IDX_BITS-1:0] sram_idx;
-  logic [ TAG_BITS-1:0] sram_tag;
+  logic [IDX_BITS-1:0] sram_idx;
+  logic [TAG_BITS-1:0] sram_tag;
   assign sram_idx = idx;
   assign sram_tag = tag;
-
-  always_ff @(posedge clk) begin
-    if (!rst_n) begin
-      idx_q   <= '0;
-      tag_q   <= '0;
-      valid_q <= 1'b0;
-    end else if (flush) begin
-      valid_q <= 1'b0;
-    end else if (re) begin
-      idx_q   <= idx;
-      tag_q   <= tag;
-      valid_q <= valid0[sram_idx];
-    end else if (we && (sram_idx == idx_q)) begin
-      valid_q <= 1'b1;
-    end
-  end
 
   logic [PACK_BITS-1:0] packed_out0;
 
@@ -139,24 +118,12 @@ module cache_sram_I #(
     end
   endgenerate
 
-  logic way0_match;
-  logic hit_comb;
+  logic _unused_ctrl;
+  assign _unused_ctrl = &{1'b0, flush, re};
 
-  assign way0_match = valid_q && (tag0 == tag_q);
-  assign hit_comb   = way0_match;
-
-  assign hit        = hit_comb;
-  assign rdata      = data0;
-
-  always_ff @(posedge clk) begin
-    if (!rst_n) begin
-      valid0 <= '0;
-    end else if (flush) begin
-      valid0 <= '0;
-    end else begin
-      if (we) valid0[sram_idx] <= 1'b1;
-    end
-  end
+  assign rdata = data0;
+  assign tag_o = tag0;
+  assign hit = 1'b0;
 
 `ifdef CACHE_DBG
 

@@ -53,12 +53,16 @@ module scratchpad #(
       assign _unused_tdm = &{1'b0, clk_2x, clk_div_en, addr1_i, we1_i, wmask1_i, wdata1_i};
     end else begin : g_tdm_dual
       logic [DATA_WIDTH-1:0] rdata0_hold;
+      logic [DATA_WIDTH-1:0] rdata1_hold;
 
       always_ff @(posedge clk_2x) begin
         if (!rst_n) begin
           rdata0_hold <= {DATA_WIDTH{1'b0}};
+          rdata1_hold <= {DATA_WIDTH{1'b0}};
         end else if (!clk_div_en) begin
           rdata0_hold <= sram_rdata;
+        end else begin
+          rdata1_hold <= sram_rdata;
         end
       end
 
@@ -69,7 +73,7 @@ module scratchpad #(
       assign sram_wdata = clk_div_en ? wdata : wdata1_i;
 
       assign rdata      = rdata0_hold;
-      assign rdata1_o   = sram_rdata;
+      assign rdata1_o   = rdata1_hold;
 
       logic _unused_clk;
       assign _unused_clk = &{1'b0, clk};

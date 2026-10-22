@@ -78,10 +78,23 @@ module fetch #(
   assign inst       = inst_r;
   assign pc         = pc_r;
 
-  logic want;  // Present slot can take a new word
-  logic got;  // Arriving word is exactly the wanted word
-  assign want = !vld_r || !stall;
-  assign got  = want & (inflight_pc_r == want_pc_r);
+  logic        want;  // Present slot can take a new word
+  logic        got;  // Arriving word is exactly the wanted word
+  (* keep *)logic        got_en;
+  (* keep *)logic        re_steer_en;
+  (* keep *)logic        hold_en;
+  (* keep *)logic [31:0] want_pc_plus4;
+  (* keep *)logic [31:0] imem_addr_plus4;
+  (* keep *)logic [31:0] re_steer_addr;
+
+  assign want            = !vld_r || !stall;
+  assign got             = want & (inflight_pc_r == want_pc_r);
+  assign got_en          = !branch_taken & got;
+  assign re_steer_en     = !branch_taken & !got & want;
+  assign hold_en         = !branch_taken & !want;
+  assign want_pc_plus4   = want_pc_r + 32'd4;
+  assign imem_addr_plus4 = imem_addr_r + 32'd4;
+  assign re_steer_addr   = (imem_addr_r == want_pc_r) ? want_pc_plus4 : want_pc_r;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -95,20 +108,20 @@ module fetch #(
       imem_addr_r <= branch_target;
       want_pc_r   <= branch_target;
     end else if (imem_ready) begin
-      if (got) begin
+      if (got_en) begin
         // Latch the wanted word and keep the stream warm.
         inst_r      <= imem_rdata;
         pc_r        <= want_pc_r;
         vld_r       <= 1'b1;
-        want_pc_r   <= want_pc_r + 32'd4;
-        imem_addr_r <= imem_addr_r + 32'd4;
-      end else if (want) begin
+        want_pc_r   <= want_pc_plus4;
+        imem_addr_r <= imem_addr_plus4;
+      end else if (re_steer_en) begin
         // Slot free, arriving word not the wanted one (stale or
         // stream ran ahead): re-steer. If imem_addr_r is already
         // want_pc_r, it is being fetched now so advance to want_pc_r+4.
         vld_r       <= 1'b0;
-        imem_addr_r <= (imem_addr_r == want_pc_r) ? (want_pc_r + 32'd4) : want_pc_r;
-      end else begin
+        imem_addr_r <= re_steer_addr;
+      end else if (hold_en) begin
         // Decode holding: hold next wanted address on imem so it is
         // ready as soon as decode accepts.
         imem_addr_r <= want_pc_r;

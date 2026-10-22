@@ -108,17 +108,37 @@ CELL_LIBS:
   "*_ss_125C_3v00":
   - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ss_125C_3v00.lib
 
-# Exclude delay cells and tiny-gate clkbuf_1/clkbuf_2 from PnR/CTS dummy loads
+# Resizer corners: optimize setup/slew for 3.3V TT signoff corners + hold for 3.6V FF corners
+# (prevents 3.0V/125C SS thick-oxide corner from inserting 18k+ buffers and stalling repair_timing)
+RSZ_CORNERS:
+- nom_tt_025C_3v30
+- min_tt_025C_3v30
+- max_tt_025C_3v30
+- nom_ff_n40C_3v60
+- min_ff_n40C_3v60
+- max_ff_n40C_3v60
+
+# Exclude delay cells, weak buf_1, and tiny-gate clkbuf_1/clkbuf_2 from PnR/CTS
 EXTRA_EXCLUDED_CELLS:
 - gf180mcu_fd_sc_mcu7t5v0__dly*
+- gf180mcu_fd_sc_mcu7t5v0__buf_1
 - gf180mcu_fd_sc_mcu7t5v0__clkbuf_1
 - gf180mcu_fd_sc_mcu7t5v0__clkbuf_2
 
 CTS_CLK_BUFFERS:
 - gf180mcu_fd_sc_mcu7t5v0__clkbuf_4
 - gf180mcu_fd_sc_mcu7t5v0__clkbuf_8
+- gf180mcu_fd_sc_mcu7t5v0__clkbuf_12
+- gf180mcu_fd_sc_mcu7t5v0__clkbuf_16
 
-# Overfix hold violations
+# Cluster macro clock sinks in groups of 3 within <=350um diameter so each 3-SRAM
+# horizontal row (330um pin pitch) gets its own leaf buffer outside the macro block,
+# preventing top+bottom SRAM row clustering (467um apart) from placing buffers in the seam
+CTS_MACRO_CLUSTERING_SIZE: 3
+CTS_MACRO_CLUSTERING_MAX_DIAMETER: 350
+
+# Overfix setup/hold violations to absorb post-route RCX capacitance increase
+PL_RESIZER_SETUP_SLACK_MARGIN: 2.0
 PL_RESIZER_HOLD_SLACK_MARGIN: 0.35
 GRT_RESIZER_HOLD_SLACK_MARGIN: 0.3
 

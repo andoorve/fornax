@@ -179,8 +179,7 @@ module sdram_ctrl #(
 
   logic [15:0] dq_negedge;
   always_ff @(negedge clk) begin
-    if (!rst_n) dq_negedge <= 16'h0000;
-    else dq_negedge <= sdram_dq_in;
+    dq_negedge <= sdram_dq_in;
   end
   logic [15:0] dq_rd;
 
@@ -260,6 +259,14 @@ module sdram_ctrl #(
 
   logic [31:0] cfg_rdata_nxt;
   logic        cfg_done_nxt;
+
+  (* keep *)logic [ 7:0] act_chip_en;
+  genvar gc;
+  generate
+    for (gc = 0; gc < 8; gc++) begin : gen_act_chip_en
+      assign act_chip_en[gc] = (state == ACTIVATE) && pol_keep_open && (cur_chip_w == gc[2:0]);
+    end
+  endgenerate
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -578,14 +585,13 @@ module sdram_ctrl #(
               else state_nxt = WRITE_L;
             end else begin
               if (bank_open_valid[cur_abs_bank_w]) begin
-                command_nxt                         = CMD_PRE;
-                saddr_nxt[10]                       = 1'b0;
-                ba_nxt                              = cur_bank_w;
-                cs_id_nxt                           = cur_chip_w;
-                wait_cnt_nxt                        = tim_trp_cyc;
-                bank_open_valid_nxt[cur_abs_bank_w] = 1'b0;
-                ret_state_nxt                       = ACTIVATE;
-                state_nxt                           = WAIT_STATE;
+                command_nxt   = CMD_PRE;
+                saddr_nxt[10] = 1'b0;
+                ba_nxt        = cur_bank_w;
+                cs_id_nxt     = cur_chip_w;
+                wait_cnt_nxt  = tim_trp_cyc;
+                ret_state_nxt = ACTIVATE;
+                state_nxt     = WAIT_STATE;
               end else begin
                 state_nxt = ACTIVATE;
               end
@@ -605,9 +611,11 @@ module sdram_ctrl #(
         wait_cnt_nxt  = tim_trcd_cyc;
         ret_state_nxt = (wmask == 4'b0000) ? READ_CMD : WRITE_L;
 
-        if (pol_keep_open) begin
-          open_row_nxt[cur_abs_bank_w]        = cur_row_w;
-          bank_open_valid_nxt[cur_abs_bank_w] = 1'b1;
+        for (int c = 0; c < 8; c++) begin
+          if (act_chip_en[c]) begin
+            open_row_nxt[{c[2:0], cur_bank_w}]        = cur_row_w;
+            bank_open_valid_nxt[{c[2:0], cur_bank_w}] = 1'b1;
+          end
         end
         state_nxt = WAIT_STATE;
       end

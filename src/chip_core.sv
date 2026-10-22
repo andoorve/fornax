@@ -78,7 +78,7 @@ module chip_core #(
     rst_n_q1       <= rst_n;
     rst_n_datapath <= rst_n_q1;
     rst_n_sdram    <= rst_n_q1;
-    if (!rst_n_q1) begin
+    if (!rst_n_datapath) begin
       clk_div_en <= 1'b1;
     end else begin
       clk_div_en <= ~clk_div_en;
@@ -117,21 +117,50 @@ module chip_core #(
 `endif
 
   // 1:2 clock-ratio handshake bridge (datapath @ 1x clk_cpu <-> sdram_ctrl @ 2x clk)
+  logic        req_valid_2x;
+  logic [27:0] req_addr_2x;
+  logic [31:0] req_din_2x;
+  logic [ 3:0] req_wmask_2x;
+  logic        rst_n_cpu;
+  logic        dp_ready_1x;
+  logic [31:0] dp_dout_1x;
+
   always_ff @(posedge clk) begin
     if (!rst_n_sdram) begin
-      ready_hold <= 1'b0;
-      dout_hold  <= 32'd0;
-    end else if (clk_div_en) begin
-      ready_hold <= 1'b0;
-    end else if (ctrl_mem_ready) begin
-      ready_hold <= 1'b1;
-      dout_hold  <= ctrl_mem_dout;
+      req_valid_2x <= 1'b0;
+      req_addr_2x  <= 28'd0;
+      req_din_2x   <= 32'd0;
+      req_wmask_2x <= 4'd0;
+      ready_hold   <= 1'b0;
+      dout_hold    <= 32'd0;
+    end else begin
+      req_valid_2x <= dp_mem_valid && !dp_ready_1x;
+      req_addr_2x  <= mem_addr;
+      req_din_2x   <= mem_din;
+      req_wmask_2x <= mem_wmask;
+      if (!req_valid_2x) begin
+        ready_hold <= 1'b0;
+      end else if (ctrl_mem_ready) begin
+        ready_hold <= 1'b1;
+        dout_hold  <= ctrl_mem_dout;
+      end
     end
   end
 
-  assign ctrl_mem_valid = dp_mem_valid & ~ready_hold;
-  assign dp_mem_ready   = ctrl_mem_ready | ready_hold;
-  assign dp_mem_dout    = ready_hold ? dout_hold : ctrl_mem_dout;
+  always_ff @(posedge clk_cpu) begin
+    rst_n_cpu <= rst_n_datapath;
+    if (!rst_n_cpu) begin
+      dp_ready_1x <= 1'b0;
+      dp_dout_1x  <= 32'd0;
+    end else begin
+      dp_ready_1x <= ready_hold && !dp_ready_1x;
+      dp_dout_1x  <= dout_hold;
+    end
+  end
+
+  assign ctrl_mem_valid = req_valid_2x && !ready_hold;
+  assign dp_mem_ready   = dp_ready_1x;
+  assign dp_mem_dout    = dp_dout_1x;
 
   datapath u_datapath (
       .clk        (clk_cpu),
@@ -153,9 +182,9 @@ module chip_core #(
   sdram_ctrl u_sdram_ctrl (
       .clk         (clk),
       .rst_n       (rst_n_sdram),
-      .addr        (mem_addr),
-      .din         (mem_din),
-      .wmask       (mem_wmask),
+      .addr        (req_addr_2x),
+      .din         (req_din_2x),
+      .wmask       (req_wmask_2x),
       .valid       (ctrl_mem_valid),
       .dout        (ctrl_mem_dout),
       .ready       (ctrl_mem_ready),

@@ -50,49 +50,54 @@ module lsu #(
   logic [           1:0] state;
   logic                  op_store;
   logic                  op_scratchpad;
+  logic                  op_sp_we;
+  logic                  op_sd_valid;
+  logic                  sp_wait_q;
   logic [           2:0] op_ldtype;
   logic [ADDR_WIDTH-1:0] op_addr;
+  logic [           3:0] op_wmask;
   logic [DATA_WIDTH-1:0] op_wdata;
+  logic [DATA_WIDTH-1:0] rdata_q;
 
   assign req_ready = (state == S_IDLE);
   assign busy      = (state != S_IDLE);
 
-  // Store write-mask and byte-lane steering
-  logic [           3:0] store_wmask;
-  logic [DATA_WIDTH-1:0] store_wdata;
+  // Store write-mask and byte-lane steering (computed in S_IDLE before registering at t=0)
+  logic [           3:0] req_store_wmask;
+  logic [DATA_WIDTH-1:0] req_store_wdata;
 
   always_comb begin
-    case (op_ldtype)
+    case (req_ldtype)
       `F3_STORE_B: begin
-        store_wmask = 4'b0001 << op_addr[1:0];
-        store_wdata = {4{op_wdata[7:0]}};
+        req_store_wmask = 4'b0001 << req_addr[1:0];
+        req_store_wdata = {4{req_wdata[7:0]}};
       end
       `F3_STORE_H: begin
-        store_wmask = op_addr[1] ? 4'b1100 : 4'b0011;
-        store_wdata = {2{op_wdata[15:0]}};
+        req_store_wmask = req_addr[1] ? 4'b1100 : 4'b0011;
+        req_store_wdata = {2{req_wdata[15:0]}};
       end
       default: begin
-        store_wmask = 4'b1111;
-        store_wdata = op_wdata;
+        req_store_wmask = 4'b1111;
+        req_store_wdata = req_wdata;
       end
     endcase
   end
 
-  // SDRAM interface signals (active when !op_scratchpad)
-  assign sdram_valid = (state == S_MEM) && !op_scratchpad;
+  // SDRAM interface signals (registered flip-flop outputs)
+  assign sdram_valid = op_sd_valid;
   assign sdram_addr  = op_addr[MEM_ADDR_W-1:0];
-  assign sdram_wmask = (op_store && !op_scratchpad) ? store_wmask : 4'b0000;
-  assign sdram_din   = (op_store && !op_scratchpad) ? store_wdata : 32'd0;
+  assign sdram_wmask = op_wmask;
+  assign sdram_din   = op_wdata;
 
-  // Scratchpad interface signals (active when op_scratchpad)
+  // Scratchpad interface signals (registered flip-flop outputs)
   assign sp_addr     = op_addr[SP_ADDR_W+1:2];
-  assign sp_we       = (state == S_MEM) && op_scratchpad && op_store;
-  assign sp_wmask    = (op_store && op_scratchpad) ? store_wmask : 4'b0000;
-  assign sp_wdata    = (op_store && op_scratchpad) ? store_wdata : 32'd0;
+  assign sp_we       = op_sp_we;
+  assign sp_wmask    = op_wmask;
+  assign sp_wdata    = op_wdata;
 
-  // Select raw word from scratchpad or SDRAM
+  // Registered raw word from scratchpad or SDRAM
   logic [DATA_WIDTH-1:0] raw_rdata;
-  assign raw_rdata = op_scratchpad ? sp_rdata : sdram_dout;
+  assign raw_rdata = rdata_q;
 
   // Load byte/halfword extraction and sign/zero extension
   logic [DATA_WIDTH-1:0] load_ext;
@@ -140,9 +145,14 @@ module lsu #(
       state         <= S_IDLE;
       op_store      <= 1'b0;
       op_scratchpad <= 1'b0;
+      op_sp_we      <= 1'b0;
+      op_sd_valid   <= 1'b0;
+      sp_wait_q     <= 1'b0;
       op_ldtype     <= 3'd0;
       op_addr       <= {ADDR_WIDTH{1'b0}};
+      op_wmask      <= 4'b0000;
       op_wdata      <= {DATA_WIDTH{1'b0}};
+      rdata_q       <= {DATA_WIDTH{1'b0}};
     end else begin
       case (state)
         S_IDLE: begin
@@ -150,14 +160,31 @@ module lsu #(
             state         <= S_MEM;
             op_store      <= req_store;
             op_scratchpad <= req_scratchpad;
+            op_sp_we      <= req_scratchpad && req_store;
+            op_sd_valid   <= !req_scratchpad;
+            sp_wait_q     <= 1'b0;
             op_ldtype     <= req_ldtype;
             op_addr       <= req_addr;
-            op_wdata      <= req_wdata;
+            op_wmask      <= req_store ? req_store_wmask : 4'b0000;
+            op_wdata      <= req_store ? req_store_wdata : {DATA_WIDTH{1'b0}};
           end
         end
         S_MEM: begin
-          if (op_scratchpad || sdram_ready) begin
-            state <= S_RESP;
+          if (op_scratchpad) begin
+            op_sp_we <= 1'b0;
+            if (op_store) begin
+              state <= S_RESP;
+            end else if (!sp_wait_q) begin
+              sp_wait_q <= 1'b1;
+            end else begin
+              sp_wait_q <= 1'b0;
+              rdata_q   <= sp_rdata;
+              state     <= S_RESP;
+            end
+          end else if (sdram_ready) begin
+            op_sd_valid <= 1'b0;
+            rdata_q     <= sdram_dout;
+            state       <= S_RESP;
           end
         end
         S_RESP: begin

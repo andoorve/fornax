@@ -34,6 +34,7 @@ module icache #(
     input logic clk,
     input logic clk_2x,
     input logic clk_div_en,
+    input logic hold_clk_div_en,
     input logic rst_n,
     input logic rst_n_2x,
 `ifdef USE_POWER_PINS
@@ -209,42 +210,27 @@ module icache #(
     endcase
   end
 
+  (* keep *)logic p0_stream_qual;
+  (* keep *)logic p0_base_ready;
+  (* keep *)logic p0_base_re;
+  (* keep *)logic p0_stream_re_qual;
+  (* keep *)logic p0_tag_match;
+
+  assign p0_stream_qual    = (state == S_STREAM) && !flush && (TDM_DUAL == 0 || !flush1_i) && p0_valid_q;
+  assign p0_base_ready = ((state == S_IDLE) && cpu_valid_i && !flush) || (state == S_REFILL);
+  assign p0_base_re = (((state == S_IDLE) || (state == S_REFILL)) && cpu_valid_i && !flush);
+  assign p0_stream_re_qual = p0_stream_qual && cpu_valid_i;
+
   always_comb begin
-    cpu_ready_o = 1'b0;
+    cpu_ready_o = p0_base_ready || (p0_stream_qual && p0_tag_match);
     cpu_dout_o  = (state == S_REFILL) ? refill_data_q : p0_rdata;
 
-    ram_valid_o = 1'b0;
+    ram_valid_o = (state == S_MREQ);
     ram_addr_o  = addr_q;
 
-    cache_re    = 1'b0;
-    cache_we    = 1'b0;
+    cache_re    = p0_base_re || (p0_stream_re_qual && p0_tag_match);
+    cache_we    = (state == S_MREQ) && ram_ready_i;
     cache_wdata = ram_rdata_i;
-
-    case (state)
-      S_IDLE: begin
-        if (cpu_valid_i && !flush) begin
-          cpu_ready_o = 1'b1;
-          cache_re    = 1'b1;
-        end
-      end
-      S_STREAM: begin
-        if (!flush && p0_hit) begin
-          cpu_ready_o = 1'b1;
-          cache_re    = cpu_valid_i;
-        end
-      end
-      S_MREQ: begin
-        ram_valid_o = 1'b1;
-        if (ram_ready_i) begin
-          cache_we = 1'b1;
-        end
-      end
-      S_REFILL: begin
-        cpu_ready_o = 1'b1;
-        cache_re    = cpu_valid_i && !flush;
-      end
-      default: ;
-    endcase
   end
 
   logic [ADDR_WIDTH-1:0] p0_sram_addr;
@@ -265,7 +251,8 @@ module icache #(
       assign sram_re      = cache_re;
       assign sram_we      = cache_we;
       assign sram_wdata   = cache_wdata;
-      assign p0_hit       = p0_valid_q && (cache_tag_out == p0_saved_tag) && !flush;
+      assign p0_tag_match = (cache_tag_out == p0_saved_tag);
+      assign p0_hit       = p0_valid_q && p0_tag_match && !flush;
       assign p0_rdata     = cache_rdata;
 
       assign cpu1_dout_o  = 32'b0;
@@ -278,6 +265,7 @@ module icache #(
         1'b0,
         clk_2x,
         clk_div_en,
+        hold_clk_div_en,
         rst_n_2x,
         flush1_i,
         cpu1_addr_i,
@@ -295,14 +283,15 @@ module icache #(
         if (!rst_n_2x) begin
           p0_hit_hold   <= 1'b0;
           p0_rdata_hold <= 32'b0;
-        end else if (!clk_div_en) begin
+        end else if (!hold_clk_div_en) begin
           p0_hit_hold   <= (cache_tag_out == p0_saved_tag);
           p0_rdata_hold <= cache_rdata;
         end
       end
 
-      assign p0_hit   = p0_valid_q && p0_hit_hold && !flush && !flush1_i;
-      assign p0_rdata = p0_rdata_hold;
+      assign p0_tag_match = p0_hit_hold;
+      assign p0_hit       = p0_valid_q && p0_hit_hold && !flush && !flush1_i;
+      assign p0_rdata     = p0_rdata_hold;
 
       logic [ADDR_WIDTH-1:0] addr1_q;
       logic [          31:0] refill1_data_q;
@@ -340,7 +329,7 @@ module icache #(
       (* keep *)logic p1_stream_re_qual;
       (* keep *)logic p1_tag_match;
 
-      assign p1_stream_qual = (state1 == S_STREAM) && !flush1_i && p1_valid_q;
+      assign p1_stream_qual = (state1 == S_STREAM) && !flush && !flush1_i && p1_valid_q;
       assign p1_base_ready     = ((state1 == S_IDLE) && cpu1_valid_i && !flush1_i) || (state1 == S_REFILL);
       assign p1_base_re        = (((state1 == S_IDLE) || (state1 == S_REFILL)) && cpu1_valid_i && !flush1_i);
       assign p1_stream_re_qual = p1_stream_qual && cpu1_valid_i;

@@ -70,7 +70,7 @@ set_false_path -to [get_ports {bidir_PAD[38]}]
 # Internal SDRAM DQ output-enable to read-input loopback arc inside bidirectional I/O pads:
 # sdram_dq_oe drives bidir[0..15].pad/IE on rising edge, while dq_negedge samples bidir[0..15].pad/Y
 # on falling edge during SDRAM read bursts (when sdram_dq_oe is static 0).
-set_false_path -through [get_pins -quiet bidir*.pad/IE] -to [get_pins -quiet *dq_negedge*/D]
+set_false_path -through [get_pins -quiet *pad/IE] -through [get_pins -quiet *pad/Y]
 
 # Asynchronous external reset pad (synchronized inside chip_core)
 set_false_path -from [get_ports rst_n_PAD]

@@ -12,6 +12,7 @@ module scratchpad #(
     input  logic                      clk,
     input  logic                      clk_2x,
     input  logic                      clk_div_en,
+    input  logic                      hold_clk_div_en,
     input  logic                      rst_n,
 `ifdef USE_POWER_PINS
     inout  wire                       VDD,
@@ -50,7 +51,7 @@ module scratchpad #(
       assign rdata1_o   = {DATA_WIDTH{1'b0}};
 
       logic _unused_tdm;
-      assign _unused_tdm = &{1'b0, clk_2x, clk_div_en, addr1_i, we1_i, wmask1_i, wdata1_i};
+      assign _unused_tdm = &{1'b0, clk_2x, clk_div_en, hold_clk_div_en, addr1_i, we1_i, wmask1_i, wdata1_i};
     end else begin : g_tdm_dual
       logic [DATA_WIDTH-1:0] rdata0_hold;
       logic [DATA_WIDTH-1:0] rdata1_hold;
@@ -59,7 +60,7 @@ module scratchpad #(
         if (!rst_n) begin
           rdata0_hold <= {DATA_WIDTH{1'b0}};
           rdata1_hold <= {DATA_WIDTH{1'b0}};
-        end else if (!clk_div_en) begin
+        end else if (!hold_clk_div_en) begin
           rdata0_hold <= sram_rdata;
         end else begin
           rdata1_hold <= sram_rdata;

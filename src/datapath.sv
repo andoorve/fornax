@@ -11,6 +11,16 @@
 `default_nettype none
 `include "core_defines.svh"
 
+// If __librelane__ or SYNTHESIS is defined, instantiate hard GF180MCU cells for
+// dedicated high-fanout TDM phase flip-flops (prevents Yosys opt_merge from
+// collapsing per-cluster TDM phase FFs back into chip_core.clk_div_en).
+`ifdef __librelane__
+`define USE_GF180_HARD_CELLS
+`endif
+`ifdef SYNTHESIS
+`define USE_GF180_HARD_CELLS
+`endif
+
 module datapath #(
     parameter logic   [31:0] RESET_VECTOR = 32'h0000_0000,
     parameter integer        NUM_CORES    = 4,
@@ -250,16 +260,69 @@ module datapath #(
       end
 
       (* keep *)logic sp_clk_div_en;
+      (* keep *)logic sp_hold_clk_div_en;
       (* keep *)logic ic_clk_div_en;
+      (* keep *)logic ic_hold_clk_div_en;
+      logic tdm_div_en_d;
+      assign tdm_div_en_d = (!rst_n) ? 1'b1 : ~clk_div_en;
+
+`ifdef USE_GF180_HARD_CELLS
+      (* keep *)
+      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_sp_clk_div_ff (
+`ifdef USE_POWER_PINS
+          .VDD(VDD),
+          .VSS(VSS),
+          .VNW(VDD),
+          .VPW(VSS),
+`endif
+          .CLK(clk_2x),
+          .D  (tdm_div_en_d),
+          .Q  (sp_clk_div_en)
+      );
+      (* keep *)
+      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_sp_hold_clk_div_ff (
+`ifdef USE_POWER_PINS
+          .VDD(VDD),
+          .VSS(VSS),
+          .VNW(VDD),
+          .VPW(VSS),
+`endif
+          .CLK(clk_2x),
+          .D  (tdm_div_en_d),
+          .Q  (sp_hold_clk_div_en)
+      );
+      (* keep *)
+      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_ic_clk_div_ff (
+`ifdef USE_POWER_PINS
+          .VDD(VDD),
+          .VSS(VSS),
+          .VNW(VDD),
+          .VPW(VSS),
+`endif
+          .CLK(clk_2x),
+          .D  (tdm_div_en_d),
+          .Q  (ic_clk_div_en)
+      );
+      (* keep *)
+      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_ic_hold_clk_div_ff (
+`ifdef USE_POWER_PINS
+          .VDD(VDD),
+          .VSS(VSS),
+          .VNW(VDD),
+          .VPW(VSS),
+`endif
+          .CLK(clk_2x),
+          .D  (tdm_div_en_d),
+          .Q  (ic_hold_clk_div_en)
+      );
+`else
       always_ff @(posedge clk_2x) begin
-        if (!rst_n) begin
-          sp_clk_div_en <= 1'b1;
-          ic_clk_div_en <= 1'b1;
-        end else begin
-          sp_clk_div_en <= ~clk_div_en;
-          ic_clk_div_en <= ~clk_div_en;
-        end
+        sp_clk_div_en      <= tdm_div_en_d;
+        sp_hold_clk_div_en <= tdm_div_en_d;
+        ic_clk_div_en      <= tdm_div_en_d;
+        ic_hold_clk_div_en <= tdm_div_en_d;
       end
+`endif
 
       scratchpad #(
           .ROWS      (2 * SP_ROWS),
@@ -267,24 +330,25 @@ module datapath #(
           .DATA_WIDTH(DATA_WIDTH),
           .TDM_DUAL  (1)
       ) u_scratchpad (
-          .clk       (clk),
-          .clk_2x    (clk_2x),
-          .clk_div_en(sp_clk_div_en),
-          .rst_n     (rst_n),
+          .clk            (clk),
+          .clk_2x         (clk_2x),
+          .clk_div_en     (sp_clk_div_en),
+          .hold_clk_div_en(sp_hold_clk_div_en),
+          .rst_n          (rst_n),
 `ifdef USE_POWER_PINS
-          .VDD       (VDD),
-          .VSS       (VSS),
+          .VDD            (VDD),
+          .VSS            (VSS),
 `endif
-          .addr      ({1'b0, sp_addr[C0]}),
-          .we        (sp_we[C0]),
-          .wmask     (sp_wmask[C0]),
-          .wdata     (sp_wdata[C0]),
-          .rdata     (sp_rdata[C0]),
-          .addr1_i   ({1'b1, sp_addr[C1]}),
-          .we1_i     (sp_we[C1]),
-          .wmask1_i  (sp_wmask[C1]),
-          .wdata1_i  (sp_wdata[C1]),
-          .rdata1_o  (sp_rdata[C1])
+          .addr           ({1'b0, sp_addr[C0]}),
+          .we             (sp_we[C0]),
+          .wmask          (sp_wmask[C0]),
+          .wdata          (sp_wdata[C0]),
+          .rdata          (sp_rdata[C0]),
+          .addr1_i        ({1'b1, sp_addr[C1]}),
+          .we1_i          (sp_we[C1]),
+          .wmask1_i       (sp_wmask[C1]),
+          .wdata1_i       (sp_wdata[C1]),
+          .rdata1_o       (sp_rdata[C1])
       );
 
       logic [CORE_MEM_W-1:0] ic_cpu0_addr;
@@ -301,33 +365,34 @@ module datapath #(
           .ADDR_WIDTH(CORE_MEM_W),
           .TDM_DUAL  (1)
       ) u_icache (
-          .clk         (clk),
-          .clk_2x      (clk_2x),
-          .clk_div_en  (ic_clk_div_en),
-          .rst_n       (ic_rst_n_1x),
-          .rst_n_2x    (rst_n),
+          .clk            (clk),
+          .clk_2x         (clk_2x),
+          .clk_div_en     (ic_clk_div_en),
+          .hold_clk_div_en(ic_hold_clk_div_en),
+          .rst_n          (ic_rst_n_1x),
+          .rst_n_2x       (rst_n),
 `ifdef USE_POWER_PINS
-          .VDD         (VDD),
-          .VSS         (VSS),
+          .VDD            (VDD),
+          .VSS            (VSS),
 `endif
-          .flush       (icache_flush[C0]),
-          .cpu_addr_i  (ic_cpu0_addr),
-          .cpu_valid_i (imem_valid[C0]),
-          .cpu_dout_o  (imem_rdata[C0]),
-          .cpu_ready_o (imem_ready[C0]),
-          .ram_addr_o  (ic_ram_addr[C0]),
-          .ram_rdata_i (ic_ram_rdata[C0]),
-          .ram_valid_o (ic_ram_valid[C0]),
-          .ram_ready_i (ic_ram_ready[C0]),
-          .flush1_i    (icache_flush[C1]),
-          .cpu1_addr_i (ic_cpu1_addr),
-          .cpu1_valid_i(imem_valid[C1]),
-          .cpu1_dout_o (imem_rdata[C1]),
-          .cpu1_ready_o(imem_ready[C1]),
-          .ram1_addr_o (ic_ram_addr[C1]),
-          .ram1_rdata_i(ic_ram_rdata[C1]),
-          .ram1_valid_o(ic_ram_valid[C1]),
-          .ram1_ready_i(ic_ram_ready[C1])
+          .flush          (icache_flush[C0]),
+          .cpu_addr_i     (ic_cpu0_addr),
+          .cpu_valid_i    (imem_valid[C0]),
+          .cpu_dout_o     (imem_rdata[C0]),
+          .cpu_ready_o    (imem_ready[C0]),
+          .ram_addr_o     (ic_ram_addr[C0]),
+          .ram_rdata_i    (ic_ram_rdata[C0]),
+          .ram_valid_o    (ic_ram_valid[C0]),
+          .ram_ready_i    (ic_ram_ready[C0]),
+          .flush1_i       (icache_flush[C1]),
+          .cpu1_addr_i    (ic_cpu1_addr),
+          .cpu1_valid_i   (imem_valid[C1]),
+          .cpu1_dout_o    (imem_rdata[C1]),
+          .cpu1_ready_o   (imem_ready[C1]),
+          .ram1_addr_o    (ic_ram_addr[C1]),
+          .ram1_rdata_i   (ic_ram_rdata[C1]),
+          .ram1_valid_o   (ic_ram_valid[C1]),
+          .ram1_ready_i   (ic_ram_ready[C1])
       );
     end
   endgenerate

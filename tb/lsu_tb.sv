@@ -30,20 +30,21 @@ module lsu_tb;
       .ROWS      (256),
       .ADDR_WIDTH(8)
   ) u_sp (
-      .clk       (clk),
-      .clk_2x    (1'b0),
-      .clk_div_en(1'b1),
-      .rst_n     (rst_n),
-      .addr      (sp_addr),
-      .we        (sp_we),
-      .wmask     (sp_wmask),
-      .wdata     (sp_wdata),
-      .rdata     (sp_rdata),
-      .addr1_i   (8'd0),
-      .we1_i     (1'b0),
-      .wmask1_i  (4'd0),
-      .wdata1_i  (32'd0),
-      .rdata1_o  ()
+      .clk            (clk),
+      .clk_2x         (1'b0),
+      .clk_div_en     (1'b1),
+      .hold_clk_div_en(1'b1),
+      .rst_n          (rst_n),
+      .addr           (sp_addr),
+      .we             (sp_we),
+      .wmask          (sp_wmask),
+      .wdata          (sp_wdata),
+      .rdata          (sp_rdata),
+      .addr1_i        (8'd0),
+      .we1_i          (1'b0),
+      .wmask1_i       (4'd0),
+      .wdata1_i       (32'd0),
+      .rdata1_o       ()
   );
 
   // fake sdram backend

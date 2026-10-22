@@ -115,8 +115,8 @@ module backend (
 
   // Dedicated branch comparator directly on rd1 and rd2 (bypasses alu_a/alu_b muxes
   // and 16:1 ALU result mux, using a single shared 32-bit magnitude comparator):
-  (* keep *)logic br_eq;
-  (* keep *)logic br_lt_u;
+  logic br_eq;
+  logic br_lt_u;
   logic br_lt_s;
   logic br_cond_true;
 

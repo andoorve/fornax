@@ -118,12 +118,38 @@ RSZ_CORNERS:
 - min_ff_n40C_3v60
 - max_ff_n40C_3v60
 
-# Exclude delay cells, weak buf_1, and tiny-gate clkbuf_1/clkbuf_2 from PnR/CTS
+# Exclude delay cells, weak _1/_2 buffers/inverters, and high-resistance 3/4-stack _1 gates
+# so synthesis and OpenROAD repair_design use stronger (_2/_4) drivers and eliminate slew degradation
 EXTRA_EXCLUDED_CELLS:
 - gf180mcu_fd_sc_mcu7t5v0__dly*
 - gf180mcu_fd_sc_mcu7t5v0__buf_1
+- gf180mcu_fd_sc_mcu7t5v0__buf_2
 - gf180mcu_fd_sc_mcu7t5v0__clkbuf_1
 - gf180mcu_fd_sc_mcu7t5v0__clkbuf_2
+- gf180mcu_fd_sc_mcu7t5v0__clkbuf_3
+- gf180mcu_fd_sc_mcu7t5v0__inv_1
+- gf180mcu_fd_sc_mcu7t5v0__clkinv_1
+- gf180mcu_fd_sc_mcu7t5v0__nand4_1
+- gf180mcu_fd_sc_mcu7t5v0__nor4_1
+- gf180mcu_fd_sc_mcu7t5v0__and4_1
+- gf180mcu_fd_sc_mcu7t5v0__or4_1
+- gf180mcu_fd_sc_mcu7t5v0__aoi211_1
+- gf180mcu_fd_sc_mcu7t5v0__oai211_1
+- gf180mcu_fd_sc_mcu7t5v0__aoi221_1
+- gf180mcu_fd_sc_mcu7t5v0__oai221_1
+- gf180mcu_fd_sc_mcu7t5v0__aoi222_1
+- gf180mcu_fd_sc_mcu7t5v0__oai222_1
+- gf180mcu_fd_sc_mcu7t5v0__oai31_1
+- gf180mcu_fd_sc_mcu7t5v0__oai32_1
+- gf180mcu_fd_sc_mcu7t5v0__oai33_1
+
+# Tighten fanout and transition constraints + repair margins so OpenROAD upsizes drivers pre-route
+MAX_FANOUT_CONSTRAINT: 6
+MAX_TRANSITION_CONSTRAINT: 1.5
+SYNTH_DRIVING_CELL: gf180mcu_fd_sc_mcu7t5v0__inv_2/ZN
+SYNTH_BUFFER_CELL: gf180mcu_fd_sc_mcu7t5v0__buf_4/I/Z
+DESIGN_REPAIR_MAX_SLEW_PCT: 30
+DESIGN_REPAIR_MAX_CAP_PCT: 30
 
 CTS_CLK_BUFFERS:
 - gf180mcu_fd_sc_mcu7t5v0__clkbuf_4

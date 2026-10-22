@@ -44,7 +44,11 @@ module fetch #(
     parameter logic [31:0] RESET_VECTOR = 32'h0000_0000
 ) (
     input logic clk,
-    input logic rst_n, // Sync active-low reset
+    input logic rst_n,  // Sync active-low reset
+`ifdef USE_POWER_PINS
+    inout wire  VDD,
+    inout wire  VSS,
+`endif
 
     // From decode
     input logic        stall,         // hold: 1 = freeze present bank, 0 = accept word
@@ -82,7 +86,29 @@ module fetch #(
   assign inst       = inst_r;
   assign pc         = pc_r;
 
-  // Dedicated high-drive buffers on rs1/rs2 bits to split the 64-mux regfile fanout
+  logic        want;  // Present slot can take a new word
+  logic        got;  // Arriving word is exactly the wanted word
+  (* keep *)logic        got_en;
+  (* keep *)logic        re_steer_en;
+  (* keep *)logic        hold_en;
+  (* keep *)logic [31:0] want_pc_plus4;
+  (* keep *)logic [31:0] imem_addr_plus4;
+  (* keep *)logic [31:0] re_steer_addr;
+  logic        inst_latch_en;
+
+  assign want            = !vld_r || !stall;
+  assign got             = want & (inflight_pc_r == want_pc_r);
+  assign got_en          = !branch_taken & got;
+  assign re_steer_en     = !branch_taken & !got & want;
+  assign hold_en         = !branch_taken & !want;
+  assign want_pc_plus4   = want_pc_r + 32'd4;
+  assign imem_addr_plus4 = imem_addr_r + 32'd4;
+  assign re_steer_addr   = (imem_addr_r == want_pc_r) ? want_pc_plus4 : want_pc_r;
+  assign inst_latch_en   = imem_ready & got_en;
+
+  // Dedicated high-drive flip-flops (dffq_4) for rs1/rs2 regfile read indices:
+  // Prevents Yosys opt_merge from collapsing them into inst_r (dffq_1) and gives
+  // each 16-bit half of the register file its own 4x-drive register output.
 `ifdef __librelane__
   `define USE_GF180_FETCH_BUF
 `endif
@@ -93,26 +119,60 @@ module fetch #(
 `ifdef USE_GF180_FETCH_BUF
   genvar gi;
   generate
-    for (gi = 0; gi < 5; gi++) begin : gen_rs_buf
+    for (gi = 0; gi < 5; gi++) begin : gen_rs_ff
+      logic rs1_lo_d, rs1_hi_d, rs2_lo_d, rs2_hi_d;
+      assign rs1_lo_d = !rst_n ? 1'b0 : (inst_latch_en ? imem_rdata[15+gi] : rs1_lo[gi]);
+      assign rs1_hi_d = !rst_n ? 1'b0 : (inst_latch_en ? imem_rdata[15+gi] : rs1_hi[gi]);
+      assign rs2_lo_d = !rst_n ? 1'b0 : (inst_latch_en ? imem_rdata[20+gi] : rs2_lo[gi]);
+      assign rs2_hi_d = !rst_n ? 1'b0 : (inst_latch_en ? imem_rdata[20+gi] : rs2_hi[gi]);
+
       (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__buf_4 u_rs1_lo_buf (
-          .I(inst_r[15+gi]),
-          .Z(rs1_lo[gi])
+      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_rs1_lo_ff (
+`ifdef USE_POWER_PINS
+          .VDD(VDD),
+          .VSS(VSS),
+          .VNW(VDD),
+          .VPW(VSS),
+`endif
+          .CLK(clk),
+          .D  (rs1_lo_d),
+          .Q  (rs1_lo[gi])
       );
       (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__buf_4 u_rs1_hi_buf (
-          .I(inst_r[15+gi]),
-          .Z(rs1_hi[gi])
+      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_rs1_hi_ff (
+`ifdef USE_POWER_PINS
+          .VDD(VDD),
+          .VSS(VSS),
+          .VNW(VDD),
+          .VPW(VSS),
+`endif
+          .CLK(clk),
+          .D  (rs1_hi_d),
+          .Q  (rs1_hi[gi])
       );
       (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__buf_4 u_rs2_lo_buf (
-          .I(inst_r[20+gi]),
-          .Z(rs2_lo[gi])
+      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_rs2_lo_ff (
+`ifdef USE_POWER_PINS
+          .VDD(VDD),
+          .VSS(VSS),
+          .VNW(VDD),
+          .VPW(VSS),
+`endif
+          .CLK(clk),
+          .D  (rs2_lo_d),
+          .Q  (rs2_lo[gi])
       );
       (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__buf_4 u_rs2_hi_buf (
-          .I(inst_r[20+gi]),
-          .Z(rs2_hi[gi])
+      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_rs2_hi_ff (
+`ifdef USE_POWER_PINS
+          .VDD(VDD),
+          .VSS(VSS),
+          .VNW(VDD),
+          .VPW(VSS),
+`endif
+          .CLK(clk),
+          .D  (rs2_hi_d),
+          .Q  (rs2_hi[gi])
       );
     end
   endgenerate
@@ -121,25 +181,9 @@ module fetch #(
   assign rs1_hi = inst_r[19:15];
   assign rs2_lo = inst_r[24:20];
   assign rs2_hi = inst_r[24:20];
+  logic _unused_fetch_en;
+  assign _unused_fetch_en = &{1'b0, inst_latch_en};
 `endif
-
-  logic        want;  // Present slot can take a new word
-  logic        got;  // Arriving word is exactly the wanted word
-  (* keep *)logic        got_en;
-  (* keep *)logic        re_steer_en;
-  (* keep *)logic        hold_en;
-  (* keep *)logic [31:0] want_pc_plus4;
-  (* keep *)logic [31:0] imem_addr_plus4;
-  (* keep *)logic [31:0] re_steer_addr;
-
-  assign want            = !vld_r || !stall;
-  assign got             = want & (inflight_pc_r == want_pc_r);
-  assign got_en          = !branch_taken & got;
-  assign re_steer_en     = !branch_taken & !got & want;
-  assign hold_en         = !branch_taken & !want;
-  assign want_pc_plus4   = want_pc_r + 32'd4;
-  assign imem_addr_plus4 = imem_addr_r + 32'd4;
-  assign re_steer_addr   = (imem_addr_r == want_pc_r) ? want_pc_plus4 : want_pc_r;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin

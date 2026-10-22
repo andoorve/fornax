@@ -58,6 +58,10 @@ module datapath #(
   logic [              31:0] branch_target  [0:NUM_CORES-1];
   logic                      inst_vld       [0:NUM_CORES-1];
   logic [              31:0] inst           [0:NUM_CORES-1];
+  logic [               4:0] rs1_lo         [0:NUM_CORES-1];
+  logic [               4:0] rs1_hi         [0:NUM_CORES-1];
+  logic [               4:0] rs2_lo         [0:NUM_CORES-1];
+  logic [               4:0] rs2_hi         [0:NUM_CORES-1];
   logic [              31:0] pc             [0:NUM_CORES-1];
 
   logic [               2:0] funct3         [0:NUM_CORES-1];
@@ -132,6 +136,10 @@ module datapath #(
           .imem_ready   (imem_ready[c]),
           .inst_vld     (inst_vld[c]),
           .inst         (inst[c]),
+          .rs1_lo       (rs1_lo[c]),
+          .rs1_hi       (rs1_hi[c]),
+          .rs2_lo       (rs2_lo[c]),
+          .rs2_hi       (rs2_hi[c]),
           .pc           (pc[c])
       );
 
@@ -139,6 +147,10 @@ module datapath #(
           .clk          (clk),
           .rst_n        (core_rst_n),
           .inst         (inst[c]),
+          .rs1_lo       (rs1_lo[c]),
+          .rs1_hi       (rs1_hi[c]),
+          .rs2_lo       (rs2_lo[c]),
+          .rs2_hi       (rs2_hi[c]),
           .pc           (pc[c]),
           .reg_wen      (reg_wen[c]),
           .wb_sel       (wb_sel[c]),

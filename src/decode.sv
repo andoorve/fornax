@@ -125,15 +125,6 @@ module decode (
         is_branch = 1'b1;
         reg_wen   = 1'b0;
         imm_src   = `IMMSRC_BTYPE;
-        case (funct3)
-          `F3_BRANCH_BEQ:  alu_ctrl = `ALU_CTRL_BEQ;
-          `F3_BRANCH_BNE:  alu_ctrl = `ALU_CTRL_BNE;
-          `F3_BRANCH_BLT:  alu_ctrl = `ALU_CTRL_BLT;
-          `F3_BRANCH_BGE:  alu_ctrl = `ALU_CTRL_BGE;
-          `F3_BRANCH_BLTU: alu_ctrl = `ALU_CTRL_BLTU;
-          `F3_BRANCH_BGEU: alu_ctrl = `ALU_CTRL_BGEU;
-          default:         alu_ctrl = `ALU_CTRL_BEQ;
-        endcase
       end
       `OP_JAL: begin
         is_jal      = 1'b1;

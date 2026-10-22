@@ -34,6 +34,10 @@ module backend_tb;
       .clk          (clk),
       .rst_n        (rst_n),
       .inst         (inst),
+      .rs1_lo       (inst[19:15]),
+      .rs1_hi       (inst[19:15]),
+      .rs2_lo       (inst[24:20]),
+      .rs2_hi       (inst[24:20]),
       .pc           (pc),
       .reg_wen      (reg_wen),
       .wb_sel       (wb_sel),
@@ -192,6 +196,46 @@ module backend_tb;
     reg_wen = 1'b0;
     #1;
     check32(lsu_addr, 32'hDEAD_BEEF, "WB_SEL_COLL x6 + x0 readback");
+
+    // 9. Direct rd1/rd2 branch comparator (BEQ, BNE, BLT, BGE, BLTU, BGEU)
+    // x1 = 100 (0x0000_0064), x6 = 0xDEAD_BEEF (negative signed, large unsigned)
+    @(negedge clk);
+    inst = {1'b0, 6'h0, 5'd1, 5'd1, `F3_BRANCH_BEQ, 5'h0, `OP_BRANCH};
+    #1;
+    if (alu_zero !== 1'b0) begin
+      $display("FAIL BEQ taken (x1 == x1): alu_zero=%b", alu_zero);
+      errors = errors + 1;
+    end
+    inst = {1'b0, 6'h0, 5'd6, 5'd1, `F3_BRANCH_BNE, 5'h0, `OP_BRANCH};
+    #1;
+    if (alu_zero !== 1'b0) begin
+      $display("FAIL BNE taken (x1 != x6): alu_zero=%b", alu_zero);
+      errors = errors + 1;
+    end
+    inst = {1'b0, 6'h0, 5'd1, 5'd6, `F3_BRANCH_BLT, 5'h0, `OP_BRANCH};
+    #1;
+    if (alu_zero !== 1'b0) begin
+      $display("FAIL BLT taken (signed x6 < x1): alu_zero=%b", alu_zero);
+      errors = errors + 1;
+    end
+    inst = {1'b0, 6'h0, 5'd6, 5'd1, `F3_BRANCH_BGE, 5'h0, `OP_BRANCH};
+    #1;
+    if (alu_zero !== 1'b0) begin
+      $display("FAIL BGE taken (signed x1 >= x6): alu_zero=%b", alu_zero);
+      errors = errors + 1;
+    end
+    inst = {1'b0, 6'h0, 5'd6, 5'd1, `F3_BRANCH_BLTU, 5'h0, `OP_BRANCH};
+    #1;
+    if (alu_zero !== 1'b0) begin
+      $display("FAIL BLTU taken (unsigned x1 < x6): alu_zero=%b", alu_zero);
+      errors = errors + 1;
+    end
+    inst = {1'b0, 6'h0, 5'd1, 5'd6, `F3_BRANCH_BGEU, 5'h0, `OP_BRANCH};
+    #1;
+    if (alu_zero !== 1'b0) begin
+      $display("FAIL BGEU taken (unsigned x6 >= x1): alu_zero=%b", alu_zero);
+      errors = errors + 1;
+    end
 
     if (errors == 0) $display("backend_tb: ALL PASS");
     else begin

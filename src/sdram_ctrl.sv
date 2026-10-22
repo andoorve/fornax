@@ -222,23 +222,35 @@ module sdram_ctrl #(
 
   logic [ 2:0] cur_chip_w;
   logic [ 1:0] cur_bank_w;
-  logic [ 4:0] cur_abs_bank_w;
   logic [12:0] cur_row_w;
-  assign cur_chip_w     = addr[27:25];
-  assign cur_bank_w     = addr[22:21];
-  assign cur_abs_bank_w = {cur_chip_w, cur_bank_w};
-  assign cur_row_w      = {addr[24:23], addr[20:10]};
+  assign cur_chip_w = addr[27:25];
+  assign cur_bank_w = addr[22:21];
+  assign cur_row_w  = {addr[24:23], addr[20:10]};
 
   localparam integer NUM_TOTAL_BANKS = 32;  // 8 chips x 4 banks
   logic [NUM_TOTAL_BANKS-1:0] bank_open_valid, bank_open_valid_nxt;
-  logic [12:0] open_row     [0:NUM_TOTAL_BANKS-1];
-  logic [12:0] open_row_nxt [0:NUM_TOTAL_BANKS-1];
+  logic [12:0] open_row          [0:NUM_TOTAL_BANKS-1];
+  logic [12:0] open_row_nxt      [0:NUM_TOTAL_BANKS-1];
 
-  logic [12:0] open_row_cur;
-  assign open_row_cur = open_row[cur_abs_bank_w];
+  // Partition 32-to-1 open_row / bank_open_valid mux into 4 per-bank 8-to-1 muxes
+  // with explicit keep barriers so synthesis cannot merge cur_bank_w into the
+  // 13-bit comparator tree before the final 4-to-1 bank select.
+  (* keep *)logic [ 3:0] bank_open_by_bank;
+  (* keep *)logic [ 3:0] row_match_by_bank;
+  genvar gb;
+  generate
+    for (gb = 0; gb < 4; gb++) begin : gen_bank_hit
+      (* keep *) logic [12:0] open_row_b;
+      assign open_row_b            = open_row[{cur_chip_w, gb[1:0]}];
+      assign bank_open_by_bank[gb] = bank_open_valid[{cur_chip_w, gb[1:0]}];
+      assign row_match_by_bank[gb] = bank_open_by_bank[gb] && (open_row_b == cur_row_w);
+    end
+  endgenerate
 
-  logic same_row_hit;
-  assign same_row_hit = (bank_open_valid[cur_abs_bank_w] == 1'b1) && (open_row_cur == cur_row_w);
+  (* keep *)logic cur_bank_open;
+  (* keep *)logic same_row_hit;
+  assign cur_bank_open = bank_open_by_bank[cur_bank_w];
+  assign same_row_hit  = row_match_by_bank[cur_bank_w];
 
   logic [15:0] tim_trp_cyc, tim_trp_cyc_nxt;
   logic [15:0] tim_trcd_cyc, tim_trcd_cyc_nxt;
@@ -584,7 +596,7 @@ module sdram_ctrl #(
               if (wmask == 4'b0000) state_nxt = READ_CMD;
               else state_nxt = WRITE_L;
             end else begin
-              if (bank_open_valid[cur_abs_bank_w]) begin
+              if (cur_bank_open) begin
                 command_nxt   = CMD_PRE;
                 saddr_nxt[10] = 1'b0;
                 ba_nxt        = cur_bank_w;

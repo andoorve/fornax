@@ -149,25 +149,19 @@
 //-----------------------------------------------------------------------------
 // ALU CTRL: ALU Control
 //-----------------------------------------------------------------------------
-`define ALU_CTRL_WIDTH            5
-`define ALU_CTRL_AUIPC            5'h00
-`define ALU_CTRL_ADD_ADDI         5'h01
-`define ALU_CTRL_SUB              5'h02
-`define ALU_CTRL_XOR_XORI         5'h03
-`define ALU_CTRL_OR_ORI           5'h04
-`define ALU_CTRL_AND_ANDI         5'h05
-`define ALU_CTRL_SLL_SLLI         5'h06
-`define ALU_CTRL_SRL_SRLI         5'h07
-`define ALU_CTRL_SRA_SRAI         5'h08
-`define ALU_CTRL_SLT_SLTI         5'h09
-`define ALU_CTRL_SLTU_SLTIU       5'h0A
-`define ALU_CTRL_LUI              5'h0B
-`define ALU_CTRL_BEQ              5'h0C
-`define ALU_CTRL_BNE              5'h0D
-`define ALU_CTRL_BGE              5'h0E
-`define ALU_CTRL_BGEU             5'h0F
-`define ALU_CTRL_BLT              5'h10
-`define ALU_CTRL_BLTU             5'h11
+`define ALU_CTRL_WIDTH            4
+`define ALU_CTRL_AUIPC            4'h0
+`define ALU_CTRL_ADD_ADDI         4'h1
+`define ALU_CTRL_SUB              4'h2
+`define ALU_CTRL_XOR_XORI         4'h3
+`define ALU_CTRL_OR_ORI           4'h4
+`define ALU_CTRL_AND_ANDI         4'h5
+`define ALU_CTRL_SLL_SLLI         4'h6
+`define ALU_CTRL_SRL_SRLI         4'h7
+`define ALU_CTRL_SRA_SRAI         4'h8
+`define ALU_CTRL_SLT_SLTI         4'h9
+`define ALU_CTRL_SLTU_SLTIU       4'hA
+`define ALU_CTRL_LUI              4'hB
 
 //-----------------------------------------------------------------------------
 // Writeback mux select (ctlpath.sv / backend.sv)

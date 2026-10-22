@@ -60,6 +60,10 @@ module fetch #(
     // To decode
     output logic        inst_vld,
     output logic [31:0] inst,
+    output logic [ 4:0] rs1_lo,
+    output logic [ 4:0] rs1_hi,
+    output logic [ 4:0] rs2_lo,
+    output logic [ 4:0] rs2_hi,
     output logic [31:0] pc         // pc of the presented word
 );
   // --- stream registers ---
@@ -69,6 +73,10 @@ module fetch #(
 
   // --- present registers (decode-facing) ---
   logic [31:0] inst_r;  // Presented word
+  (* keep *)logic [ 4:0] rs1_lo_r;  // Dedicated low-half regfile A1 index (cuts inst_r[19:15] fanout)
+  (* keep *)logic [ 4:0] rs1_hi_r;  // Dedicated high-half regfile A1 index
+  (* keep *)logic [ 4:0] rs2_lo_r;  // Dedicated low-half regfile A2 index (cuts inst_r[24:20] fanout)
+  (* keep *)logic [ 4:0] rs2_hi_r;  // Dedicated high-half regfile A2 index
   logic [31:0] pc_r;  // Pc of the presented word
   logic        vld_r;  // Presented word valid
 
@@ -76,59 +84,65 @@ module fetch #(
   assign imem_valid = 1'b1;  // Address always driven; data once settled
   assign inst_vld   = vld_r;
   assign inst       = inst_r;
+  assign rs1_lo     = rs1_lo_r;
+  assign rs1_hi     = rs1_hi_r;
+  assign rs2_lo     = rs2_lo_r;
+  assign rs2_hi     = rs2_hi_r;
   assign pc         = pc_r;
 
   logic        want;  // Present slot can take a new word
   logic        got;  // Arriving word is exactly the wanted word
-  (* keep *)logic        got_en;
-  (* keep *)logic        re_steer_en;
-  (* keep *)logic        hold_en;
+  (* keep *)logic        got_raw;
+  (* keep *)logic        re_steer_raw;
+  (* keep *)logic        hold_raw;
   (* keep *)logic [31:0] want_pc_plus4;
   (* keep *)logic [31:0] imem_addr_plus4;
   (* keep *)logic [31:0] re_steer_addr;
+  (* keep *)logic [31:0] next_stream_addr;
+  (* keep *)logic [31:0] next_want_pc;
 
-  assign want            = !vld_r || !stall;
-  assign got             = want & (inflight_pc_r == want_pc_r);
-  assign got_en          = !branch_taken & got;
-  assign re_steer_en     = !branch_taken & !got & want;
-  assign hold_en         = !branch_taken & !want;
-  assign want_pc_plus4   = want_pc_r + 32'd4;
+  assign want = !vld_r || !stall;
+  assign got = want & (inflight_pc_r == want_pc_r);
+  assign got_raw = imem_ready & got;
+  assign re_steer_raw = imem_ready & !got & want;
+  assign hold_raw = imem_ready & !want;
+  assign want_pc_plus4 = want_pc_r + 32'd4;
   assign imem_addr_plus4 = imem_addr_r + 32'd4;
-  assign re_steer_addr   = (imem_addr_r == want_pc_r) ? want_pc_plus4 : want_pc_r;
+  assign re_steer_addr = (imem_addr_r == want_pc_r) ? want_pc_plus4 : want_pc_r;
+  assign next_stream_addr = got_raw ? imem_addr_plus4 : (re_steer_raw ? re_steer_addr : (hold_raw ? want_pc_r : imem_addr_r));
+  assign next_want_pc = got_raw ? want_pc_plus4 : want_pc_r;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       imem_addr_r <= RESET_VECTOR;
       want_pc_r   <= RESET_VECTOR;
       inst_r      <= 32'h0000_0013;
+      rs1_lo_r    <= 5'd0;
+      rs1_hi_r    <= 5'd0;
+      rs2_lo_r    <= 5'd0;
+      rs2_hi_r    <= 5'd0;
       pc_r        <= RESET_VECTOR;
       vld_r       <= 1'b0;
     end else if (branch_taken) begin
       vld_r       <= 1'b0;
       imem_addr_r <= branch_target;
       want_pc_r   <= branch_target;
-    end else if (imem_ready) begin
-      if (got_en) begin
+    end else begin
+      imem_addr_r <= next_stream_addr;
+      want_pc_r   <= next_want_pc;
+      if (got_raw) begin
         // Latch the wanted word and keep the stream warm.
-        inst_r      <= imem_rdata;
-        pc_r        <= want_pc_r;
-        vld_r       <= 1'b1;
-        want_pc_r   <= want_pc_plus4;
-        imem_addr_r <= imem_addr_plus4;
-      end else if (re_steer_en) begin
-        // Slot free, arriving word not the wanted one (stale or
-        // stream ran ahead): re-steer. If imem_addr_r is already
-        // want_pc_r, it is being fetched now so advance to want_pc_r+4.
-        vld_r       <= 1'b0;
-        imem_addr_r <= re_steer_addr;
-      end else if (hold_en) begin
-        // Decode holding: hold next wanted address on imem so it is
-        // ready as soon as decode accepts.
-        imem_addr_r <= want_pc_r;
+        inst_r   <= imem_rdata;
+        rs1_lo_r <= imem_rdata[19:15];
+        rs1_hi_r <= imem_rdata[19:15];
+        rs2_lo_r <= imem_rdata[24:20];
+        rs2_hi_r <= imem_rdata[24:20];
+        pc_r     <= want_pc_r;
+        vld_r    <= 1'b1;
+      end else if (want) begin
+        // Either re-steering on imem_ready or stream frozen (!imem_ready): drop vld_r.
+        vld_r <= 1'b0;
       end
-    end else if (want) begin
-      // !imem_ready: stream frozen; drop vld_r if decode accepted word.
-      vld_r <= 1'b0;
     end
   end
 

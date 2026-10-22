@@ -12,6 +12,10 @@ module backend (
 
     // From fetch
     input logic [31:0] inst,
+    input logic [ 4:0] rs1_lo,
+    input logic [ 4:0] rs1_hi,
+    input logic [ 4:0] rs2_lo,
+    input logic [ 4:0] rs2_hi,
     input logic [31:0] pc,
 
     // From ctlpath
@@ -83,14 +87,16 @@ module backend (
   logic [31:0] wb_data;
 
   register_file u_regfile (
-      .clk(clk),
-      .we (reg_wen),
-      .A1 (reg_s1),
-      .A2 (reg_s2),
-      .A3 (reg_d),
-      .wd (wb_data),
-      .rd1(rd1),
-      .rd2(rd2)
+      .clk  (clk),
+      .we   (reg_wen),
+      .A1   (rs1_lo),
+      .A1_hi(rs1_hi),
+      .A2   (rs2_lo),
+      .A2_hi(rs2_hi),
+      .A3   (reg_d),
+      .wd   (wb_data),
+      .rd1  (rd1),
+      .rd2  (rd2)
   );
 
   logic [31:0] alu_a;
@@ -104,9 +110,33 @@ module backend (
       .a         (alu_a),
       .b         (alu_b),
       .alucontrol(alu_ctrl),
-      .result    (alu_result),
-      .zero      (alu_zero)
+      .result    (alu_result)
   );
+
+  // Dedicated branch comparator directly on rd1 and rd2 (bypasses alu_a/alu_b muxes
+  // and 16:1 ALU result mux, using a single shared 32-bit magnitude comparator):
+  (* keep *)logic br_eq;
+  (* keep *)logic br_lt_u;
+  logic br_lt_s;
+  logic br_cond_true;
+
+  assign br_eq   = (rd1 == rd2);
+  assign br_lt_u = (rd1 < rd2);
+  assign br_lt_s = (rd1[31] != rd2[31]) ? rd1[31] : br_lt_u;
+
+  always_comb begin
+    case (funct3)
+      `F3_BRANCH_BEQ:  br_cond_true = br_eq;
+      `F3_BRANCH_BNE:  br_cond_true = !br_eq;
+      `F3_BRANCH_BLT:  br_cond_true = br_lt_s;
+      `F3_BRANCH_BGE:  br_cond_true = !br_lt_s;
+      `F3_BRANCH_BLTU: br_cond_true = br_lt_u;
+      `F3_BRANCH_BGEU: br_cond_true = !br_lt_u;
+      default:         br_cond_true = 1'b0;
+    endcase
+  end
+
+  assign alu_zero = !br_cond_true;
 
   // Branch / jump target address:
   //   - FENCE.I: pc + 4
@@ -139,7 +169,7 @@ module backend (
   end
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, rst_n};
+  assign _unused_ok = &{1'b0, rst_n, reg_s1, reg_s2};
 
 endmodule
 

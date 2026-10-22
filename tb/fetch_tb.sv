@@ -16,6 +16,7 @@ module fetch_tb;
 
   logic        inst_vld;
   logic [31:0] inst;
+  logic [4:0] rs1_lo, rs1_hi, rs2_lo, rs2_hi;
   logic [31:0] pc;
 
   // 1-cycle synchronous instruction memory model:
@@ -39,6 +40,10 @@ module fetch_tb;
       .imem_ready   (imem_ready),
       .inst_vld     (inst_vld),
       .inst         (inst),
+      .rs1_lo       (rs1_lo),
+      .rs1_hi       (rs1_hi),
+      .rs2_lo       (rs2_lo),
+      .rs2_hi       (rs2_hi),
       .pc           (pc)
   );
 

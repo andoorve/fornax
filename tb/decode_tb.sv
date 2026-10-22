@@ -128,20 +128,20 @@ module decode_tb;
               1'b0, 1'b0, 1'b1, 6'b000011, "SWS");
 
     // Branch: all 6 RV32I branch operations + default funct3
-    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BEQ, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BEQ,
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BEQ, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_ADD_ADDI,
               32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BEQ");
-    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BNE, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BNE,
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BNE, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_ADD_ADDI,
               32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BNE");
-    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BLT, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BLT,
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BLT, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_ADD_ADDI,
               32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BLT");
-    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BGE, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BGE,
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BGE, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_ADD_ADDI,
               32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BGE");
-    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BLTU, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BLTU,
-              32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BLTU");
-    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BGEU, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BGEU,
-              32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BGEU");
-    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, 3'h2, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_BEQ, 32'hFFFF_FFFC,
-              1'b0, 1'b0, 1'b0, 6'b100000, "BR_DFLT");
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BLTU, 4'hE, 1'b1, `OP_BRANCH},
+              `ALU_CTRL_ADD_ADDI, 32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BLTU");
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BGEU, 4'hE, 1'b1, `OP_BRANCH},
+              `ALU_CTRL_ADD_ADDI, 32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BGEU");
+    check_dec({1'b1, 6'h3F, 5'd2, 5'd1, 3'h2, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_ADD_ADDI,
+              32'hFFFF_FFFC, 1'b0, 1'b0, 1'b0, 6'b100000, "BR_DFLT");
 
     // JAL x1, +16  &  JALR x1, 8(x2)
     check_dec({1'b0, 10'd8, 1'b0, 8'd0, 5'd1, `OP_JAL}, `ALU_CTRL_ADD_ADDI, 32'd16, 1'b1, 1'b1,

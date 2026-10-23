@@ -179,9 +179,11 @@ PL_TARGET_DENSITY_PCT: 65
 GRT_ALLOW_CONGESTION: false
 
 # Macro placement halos: overlap across 25-29um intra-cluster SRAM gaps
-# so no standard cell rows are cut/trapped between adjacent SRAM macros
+# so no standard cell rows are cut/trapped between adjacent SRAM macros,
+# and prune narrow (<150um) edge row slivers between SRAMs and core ring.
 FP_MACRO_HORIZONTAL_HALO: 15
 FP_MACRO_VERTICAL_HALO: 15
+FP_PRUNE_THRESHOLD: 150
 
 # Allow a larger Y displacement
 PL_MAX_DISPLACEMENT_Y: 200

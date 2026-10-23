@@ -148,12 +148,12 @@ EXTRA_EXCLUDED_CELLS:
 # setting 1.5ns (1.05ns target) is below the intrinsic 0-load slew (1.174ns) of
 # 3-stack OAI/AOI cells in 3.3V TT when driven by unbuffered inputs, causing
 # OpenROAD's repairNetWire to enter an infinite buffer-insertion loop and OOM.
-MAX_FANOUT_CONSTRAINT: 6
+MAX_FANOUT_CONSTRAINT: 8
 MAX_TRANSITION_CONSTRAINT: 3.0
 SYNTH_DRIVING_CELL: gf180mcu_fd_sc_mcu7t5v0__inv_2/ZN
 SYNTH_BUFFER_CELL: gf180mcu_fd_sc_mcu7t5v0__buf_4/I/Z
 DESIGN_REPAIR_MAX_SLEW_PCT: 30
-DESIGN_REPAIR_MAX_CAP_PCT: 50
+DESIGN_REPAIR_MAX_CAP_PCT: 25
 
 CTS_CLK_BUFFERS:
 - gf180mcu_fd_sc_mcu7t5v0__clkbuf_4

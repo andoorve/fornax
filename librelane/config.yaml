@@ -22,8 +22,9 @@ meta:
     # Save time during development
     # Enable for sign-off
     #OpenROAD.IRDropReport: null
-    #Magic.DRC: null
-    #Checker.MagicDRC: null
+    OpenROAD.STAMidPNR: null
+    Magic.DRC: null
+    Checker.MagicDRC: null
     #KLayout.XOR: null
     #Netgen.LVS: null
     #Checker.LVS: null
@@ -289,20 +290,22 @@ KLAYOUT_PROPERTIES: dir::gf180mcu_render.lyp
 # workers * threads should equal the available
 # hardware threads for a best possible utilization.
 
-KLAYOUT_DRC_THREADS: 32
+KLAYOUT_DRC_THREADS: 4
 
 # "max" equals max hardware threads
 KLAYOUT_DRC_OPTIONS:
   decks: "all,-antenna,-density,-cup" # disable CUP for now
   variant: ref::$PDK
-  workers: max
+  workers: 8
 
 KLAYOUT_DENSITY_OPTIONS:
   decks: "density"
   variant: ref::$PDK
-  workers: max
+  workers: 1
+  threads: 32
 
 KLAYOUT_ANTENNA_OPTIONS:
   decks: "antenna"
   variant: ref::$PDK
-  workers: max
+  workers: 8
+  threads: 4

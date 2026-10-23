@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""Assembler for the 4-core RV32I + Scratchpad + Collective processor.
+
+Outputs $readmemh-compatible hex files (one 32-bit word per line).
+Usage:
+  python3 scripts/asm.py input.s -o output.hex
+  python3 scripts/asm.py --self-test
+"""
+
+import argparse
+import re
+import sys
+
+REG_MAP = {f"x{i}": i for i in range(32)}
+REG_MAP.update({
+    "zero": 0, "ra": 1, "sp": 2, "gp": 3, "tp": 4,
+    "t0": 5, "t1": 6, "t2": 7,
+    "s0": 8, "fp": 8, "s1": 9,
+    "a0": 10, "a1": 11, "a2": 12, "a3": 13, "a4": 14, "a5": 15, "a6": 16, "a7": 17,
+    "s2": 18, "s3": 19, "s4": 20, "s5": 21, "s6": 22, "s7": 23,
+    "s8": 24, "s9": 25, "s10": 26, "s11": 27,
+    "t3": 28, "t4": 29, "t5": 30, "t6": 31,
+})
+
+R_OPS = {
+    "add":  (0x00, 0x0), "sub":  (0x20, 0x0), "sll":  (0x00, 0x1),
+    "slt":  (0x00, 0x2), "sltu": (0x00, 0x3), "xor":  (0x00, 0x4),
+    "srl":  (0x00, 0x5), "sra":  (0x20, 0x5), "or":   (0x00, 0x6),
+    "and":  (0x00, 0x7),
+}
+
+I_OPS = {
+    "addi": 0x0, "slti": 0x2, "sltiu": 0x3,
+    "xori": 0x4, "ori":  0x6, "andi":  0x7,
+}
+
+SHIFT_I_OPS = {
+    "slli": (0x00, 0x1), "srli": (0x00, 0x5), "srai": (0x20, 0x5),
+}
+
+LOAD_OPS = {
+    "lb":   (0x03, 0x0), "lh":   (0x03, 0x1), "lw":   (0x03, 0x2),
+    "lbu":  (0x03, 0x4), "lhu":  (0x03, 0x5),
+    "lbs":  (0x0B, 0x0), "lhs":  (0x0B, 0x1), "lws":  (0x0B, 0x2),
+    "lbus": (0x0B, 0x4), "lhus": (0x0B, 0x5),
+}
+
+STORE_OPS = {
+    "sb":  (0x23, 0x0), "sh":  (0x23, 0x1), "sw":  (0x23, 0x2),
+    "sbs": (0x2B, 0x0), "shs": (0x2B, 0x1), "sws": (0x2B, 0x2),
+}
+
+BRANCH_OPS = {
+    "beq": 0x0, "bne": 0x1, "blt": 0x4,
+    "bge": 0x5, "bltu": 0x6, "bgeu": 0x7,
+}
+
+COLL_OPS = {
+    "barrier":     0x0, "add":     0x1, "max":         0x2, "min":       0x3,
+    "xor":         0x4, "or":      0x5, "and":         0x6, "shuffle":   0x7,
+    "core_id":     0x8, "ballot":  0x9, "maxu":        0xA, "minu":      0xB,
+    "allgather_b": 0xC, "scatter_b": 0xD,
+}
+
+
+def parse_reg(tok, lineno):
+    key = tok.strip().lower()
+    if key not in REG_MAP:
+        raise ValueError(f"line {lineno}: unknown register '{tok}'")
+    return REG_MAP[key]
+
+
+def parse_int(tok, labels, pc, lineno, relative=False):
+    s = tok.strip()
+    if s in labels:
+        return labels[s] - pc if relative else labels[s]
+    try:
+        return int(s, 0)
+    except ValueError:
+        raise ValueError(f"line {lineno}: invalid immediate or undefined label '{tok}'")
+
+
+def parse_mem_operand(ops, labels, pc, lineno):
+    """Parse either (rd/rs2, imm(rs1)) or (rd/rs2, rs1, imm)."""
+    if len(ops) == 2:
+        m = re.match(r"^([^()]+)\(\s*([^()]+)\s*\)$", ops[1].strip())
+        if not m:
+            raise ValueError(f"line {lineno}: expected offset(rs1), got '{ops[1]}'")
+        imm = parse_int(m.group(1), labels, pc, lineno)
+        rs1 = parse_reg(m.group(2), lineno)
+        return parse_reg(ops[0], lineno), rs1, imm
+    if len(ops) == 3:
+        return parse_reg(ops[0], lineno), parse_reg(ops[1], lineno), parse_int(ops[2], labels, pc, lineno)
+    raise ValueError(f"line {lineno}: bad memory operand count")
+
+
+def check_signed(val, bits, lineno):
+    lo, hi = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+    if not (lo <= val <= hi):
+        raise ValueError(f"line {lineno}: immediate {val} out of {bits}-bit signed range [{lo}, {hi}]")
+    return val & ((1 << bits) - 1)
+
+
+def enc_r(funct7, rs2, rs1, funct3, rd, opcode=0x33):
+    return ((funct7 & 0x7F) << 25) | ((rs2 & 0x1F) << 20) | ((rs1 & 0x1F) << 15) | ((funct3 & 0x7) << 12) | ((rd & 0x1F) << 7) | (opcode & 0x7F)
+
+
+def enc_i(imm, rs1, funct3, rd, opcode):
+    imm12 = imm & 0xFFF
+    return (imm12 << 20) | ((rs1 & 0x1F) << 15) | ((funct3 & 0x7) << 12) | ((rd & 0x1F) << 7) | (opcode & 0x7F)
+
+
+def enc_s(imm, rs2, rs1, funct3, opcode):
+    imm12 = imm & 0xFFF
+    return ((imm12 >> 5) << 25) | ((rs2 & 0x1F) << 20) | ((rs1 & 0x1F) << 15) | ((funct3 & 0x7) << 12) | ((imm12 & 0x1F) << 7) | (opcode & 0x7F)
+
+
+def enc_b(imm, rs2, rs1, funct3, lineno, opcode=0x63):
+    if imm & 1:
+        raise ValueError(f"line {lineno}: branch offset {imm} must be 2-byte aligned")
+    u = check_signed(imm, 13, lineno)
+    b12 = (u >> 12) & 1
+    b11 = (u >> 11) & 1
+    b10_5 = (u >> 5) & 0x3F
+    b4_1 = (u >> 1) & 0xF
+    return (b12 << 31) | (b10_5 << 25) | ((rs2 & 0x1F) << 20) | ((rs1 & 0x1F) << 15) | ((funct3 & 0x7) << 12) | (b4_1 << 8) | (b11 << 7) | opcode
+
+
+def enc_u(imm20, rd, opcode):
+    return ((imm20 & 0xFFFFF) << 12) | ((rd & 0x1F) << 7) | (opcode & 0x7F)
+
+
+def enc_j(imm, rd, lineno, opcode=0x6F):
+    if imm & 1:
+        raise ValueError(f"line {lineno}: jal offset {imm} must be 2-byte aligned")
+    u = check_signed(imm, 21, lineno)
+    b20 = (u >> 20) & 1
+    b19_12 = (u >> 12) & 0xFF
+    b11 = (u >> 11) & 1
+    b10_1 = (u >> 1) & 0x3FF
+    return (b20 << 31) | (b10_1 << 21) | (b11 << 20) | (b19_12 << 12) | ((rd & 0x1F) << 7) | opcode
+
+
+def expand_pseudo(mnem, ops, lineno):
+    """Expand pseudo-instructions into base instruction tuples (mnem, ops)."""
+    if mnem == "nop":
+        return [("addi", ["x0", "x0", "0"])]
+    if mnem == "halt":
+        # Core halts by spinning on self-branch: beq x0, x0, 0 (0x00000063)
+        return [("beq", ["x0", "x0", "0"])]
+    if mnem == "mv":
+        return [("addi", [ops[0], ops[1], "0"])]
+    if mnem == "not":
+        return [("xori", [ops[0], ops[1], "-1"])]
+    if mnem == "neg":
+        return [("sub", [ops[0], "x0", ops[1]])]
+    if mnem == "seqz":
+        return [("sltiu", [ops[0], ops[1], "1"])]
+    if mnem == "snez":
+        return [("sltu", [ops[0], "x0", ops[1]])]
+    if mnem == "j":
+        return [("jal", ["x0", ops[0]])]
+    if mnem == "jr":
+        return [("jalr", ["x0", f"0({ops[0]})"])]
+    if mnem == "ret":
+        return [("jalr", ["x0", "0(ra)"])]
+    if mnem == "beqz":
+        return [("beq", [ops[0], "x0", ops[1]])]
+    if mnem == "bnez":
+        return [("bne", [ops[0], "x0", ops[1]])]
+    if mnem == "bltz":
+        return [("blt", [ops[0], "x0", ops[1]])]
+    if mnem == "bgez":
+        return [("bge", [ops[0], "x0", ops[1]])]
+    if mnem == "bgt":
+        return [("blt", [ops[1], ops[0], ops[2]])]
+    if mnem == "ble":
+        return [("bge", [ops[1], ops[0], ops[2]])]
+    if mnem == "bgtu":
+        return [("bltu", [ops[1], ops[0], ops[2]])]
+    if mnem == "bleu":
+        return [("bgeu", [ops[1], ops[0], ops[2]])]
+    if mnem == "li":
+        rd = ops[0]
+        val = int(ops[1], 0) & 0xFFFFFFFF
+        sval = val - 0x100000000 if val & 0x80000000 else val
+        if -2048 <= sval <= 2047:
+            return [("addi", [rd, "x0", str(sval)])]
+        hi = (val + 0x800) >> 12 & 0xFFFFF
+        lo = val & 0xFFF
+        if lo >= 0x800:
+            lo -= 0x1000
+        res = [("lui", [rd, str(hi)])]
+        if lo != 0:
+            res.append(("addi", [rd, rd, str(lo)]))
+        return res
+    return [(mnem, ops)]
+
+
+def assemble(text):
+    """Assemble source string into dict {word_addr: u32_word}."""
+    items = []  # (pc, lineno, mnem, ops)
+    labels = {}
+    pc = 0
+
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = re.split(r"#|//|;", raw, maxsplit=1)[0].strip()
+        if not line:
+            continue
+        while ":" in line:
+            lbl, line = line.split(":", 1)
+            lbl = lbl.strip()
+            if not lbl:
+                raise ValueError(f"line {lineno}: empty label")
+            if lbl in labels:
+                raise ValueError(f"line {lineno}: duplicate label '{lbl}'")
+            labels[lbl] = pc
+            line = line.strip()
+        if not line:
+            continue
+
+        parts = line.split(None, 1)
+        mnem = parts[0].lower()
+        ops = [o.strip() for o in parts[1].split(",") if o.strip()] if len(parts) > 1 else []
+
+        if mnem == ".org":
+            target = int(ops[0], 0)
+            if target & 3:
+                raise ValueError(f"line {lineno}: .org {target} must be 4-byte aligned")
+            pc = target
+            continue
+        if mnem == ".word":
+            for op in ops:
+                items.append((pc, lineno, ".word", [op]))
+                pc += 4
+            continue
+
+        for sub_mnem, sub_ops in expand_pseudo(mnem, ops, lineno):
+            items.append((pc, lineno, sub_mnem, sub_ops))
+            pc += 4
+
+    mem = {}
+    for pc, lineno, mnem, ops in items:
+        if mnem == ".word":
+            val = parse_int(ops[0], labels, pc, lineno) & 0xFFFFFFFF
+        elif mnem in R_OPS:
+            f7, f3 = R_OPS[mnem]
+            rd, rs1, rs2 = parse_reg(ops[0], lineno), parse_reg(ops[1], lineno), parse_reg(ops[2], lineno)
+            val = enc_r(f7, rs2, rs1, f3, rd)
+        elif mnem in I_OPS:
+            rd, rs1 = parse_reg(ops[0], lineno), parse_reg(ops[1], lineno)
+            imm = check_signed(parse_int(ops[2], labels, pc, lineno), 12, lineno)
+            val = enc_i(imm, rs1, I_OPS[mnem], rd, 0x13)
+        elif mnem in SHIFT_I_OPS:
+            f7, f3 = SHIFT_I_OPS[mnem]
+            rd, rs1 = parse_reg(ops[0], lineno), parse_reg(ops[1], lineno)
+            shamt = parse_int(ops[2], labels, pc, lineno)
+            if not (0 <= shamt < 32):
+                raise ValueError(f"line {lineno}: shift amount {shamt} out of range 0..31")
+            val = enc_r(f7, shamt, rs1, f3, rd, 0x13)
+        elif mnem in LOAD_OPS:
+            opcode, f3 = LOAD_OPS[mnem]
+            rd, rs1, imm = parse_mem_operand(ops, labels, pc, lineno)
+            val = enc_i(check_signed(imm, 12, lineno), rs1, f3, rd, opcode)
+        elif mnem in STORE_OPS:
+            opcode, f3 = STORE_OPS[mnem]
+            rs2, rs1, imm = parse_mem_operand(ops, labels, pc, lineno)
+            val = enc_s(check_signed(imm, 12, lineno), rs2, rs1, f3, opcode)
+        elif mnem in BRANCH_OPS:
+            rs1, rs2 = parse_reg(ops[0], lineno), parse_reg(ops[1], lineno)
+            off = parse_int(ops[2], labels, pc, lineno, relative=True)
+            val = enc_b(off, rs2, rs1, BRANCH_OPS[mnem], lineno)
+        elif mnem == "jal":
+            if len(ops) == 1:
+                rd, target = 1, ops[0]
+            else:
+                rd, target = parse_reg(ops[0], lineno), ops[1]
+            off = parse_int(target, labels, pc, lineno, relative=True)
+            val = enc_j(off, rd, lineno)
+        elif mnem == "jalr":
+            if len(ops) == 1:
+                rd, rs1, imm = 1, parse_reg(ops[0], lineno), 0
+            else:
+                rd, rs1, imm = parse_mem_operand(ops, labels, pc, lineno)
+            val = enc_i(check_signed(imm, 12, lineno), rs1, 0x0, rd, 0x67)
+        elif mnem in ("lui", "auipc"):
+            rd = parse_reg(ops[0], lineno)
+            imm20 = parse_int(ops[1], labels, pc, lineno)
+            if not (0 <= imm20 <= 0xFFFFF):
+                raise ValueError(f"line {lineno}: upper immediate {imm20} out of 20-bit range")
+            val = enc_u(imm20, rd, 0x37 if mnem == "lui" else 0x17)
+        elif mnem == "fence":
+            val = enc_i(0, 0, 0x0, 0, 0x0F)
+        elif mnem in ("fence.i", "fence_i"):
+            val = enc_i(0, 0, 0x1, 0, 0x0F)
+        elif mnem.startswith("coll.") or mnem.startswith("coll_"):
+            op_name = mnem[5:]
+            if op_name not in COLL_OPS:
+                raise ValueError(f"line {lineno}: unknown collective op '{mnem}'")
+            cop = COLL_OPS[op_name]
+            if len(ops) == 0 and op_name == "barrier":
+                rd, rs1, rs2 = 0, 0, 0
+            elif len(ops) == 1 and op_name in ("core_id", "barrier"):
+                rd, rs1, rs2 = parse_reg(ops[0], lineno), 0, 0
+            elif len(ops) == 2:
+                rd, rs1, rs2 = parse_reg(ops[0], lineno), parse_reg(ops[1], lineno), 0
+            elif len(ops) == 3:
+                rd, rs1, rs2 = parse_reg(ops[0], lineno), parse_reg(ops[1], lineno), parse_reg(ops[2], lineno)
+            else:
+                raise ValueError(f"line {lineno}: bad operand count for '{mnem}'")
+            val = enc_r((cop >> 3) & 1, rs2, rs1, cop & 0x7, rd, 0x5B)
+        else:
+            raise ValueError(f"line {lineno}: unknown instruction '{mnem}'")
+
+        mem[pc >> 2] = val
+    return mem
+
+
+def format_hex(mem, pad_nop=True):
+    if not mem:
+        return ""
+    max_word = max(mem.keys())
+    lines = []
+    for w in range(max_word + 1):
+        lines.append(f"{mem.get(w, 0x00000013 if pad_nop else 0):08x}")
+    return "\n".join(lines) + "\n"
+
+
+def self_test():
+    src = """
+        coll_core_id x1, x0, x0
+        addi x2, x1, 1
+        slli x3, x2, 3
+        slli x4, x2, 1
+        add  x3, x3, x4
+        sws  x3, 32(x0)
+        lws  x5, 32(x0)
+    loop:
+        addi x2, x2, -1
+        bne  x2, x0, loop
+        coll_add x6, x5, x0
+        sw   x26, 256(x0)
+        lw   x30, 256(x0)
+        sbs  x20, 33(x0)
+        lhus x12, 32(x0)
+        jalr x0, 512(x0)
+        .org 0x200
+        lw   x15, 264(x0)
+        fence.i
+        halt
+    """
+    mem = assemble(src)
+    expected = {
+        0:   0x020000db,  # coll_core_id x1, x0, x0 (funct7=1, rd=1, op=0x5b)
+        1:   0x00108113,  # addi x2, x1, 1
+        2:   0x00311193,  # slli x3, x2, 3
+        3:   0x00111213,  # slli x4, x2, 1
+        4:   0x004181b3,  # add x3, x3, x4
+        5:   0x0230202b,  # sws x3, 32(x0)
+        6:   0x0200228b,  # lws x5, 32(x0)
+        7:   0xfff10113,  # addi x2, x2, -1
+        8:   0xfe011ee3,  # bne x2, x0, -4
+        9:   0x0002935b,  # coll_add x6, x5, x0
+        10:  0x10002023 | (26 << 20),  # sw x26, 256(x0)
+        11:  0x10002f03,  # lw x30, 256(x0)
+        12:  0x020000ab | (20 << 20),  # sbs x20, 33(x0)
+        13:  0x0200560b,  # lhus x12, 32(x0)
+        14:  0x20000067,  # jalr x0, 512(x0)
+        128: 0x10802783,  # lw x15, 264(x0)
+        129: 0x0000100f,  # fence.i
+        130: 0x00000063,  # halt (beq x0, x0, 0)
+    }
+    for k, exp in expected.items():
+        got = mem.get(k)
+        assert got == exp, f"word {k}: got {got:#010x}, expected {exp:#010x}"
+    print("asm.py self-test: PASS")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="RV32I + Scratchpad + Collective Assembler")
+    ap.add_argument("input", nargs="?", help="Input assembly file (.s)")
+    ap.add_argument("-o", "--output", help="Output hex file (.hex), default stdout")
+    ap.add_argument("--self-test", action="store_true", help="Run encoding self-test")
+    args = ap.parse_args()
+
+    if args.self_test:
+        self_test()
+        return
+
+    if not args.input:
+        ap.error("input file required (or use --self-test)")
+
+    with open(args.input, "r", encoding="utf-8") as f:
+        mem = assemble(f.read())
+
+    out = format_hex(mem)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(out)
+    else:
+        sys.stdout.write(out)
+
+
+if __name__ == "__main__":
+    main()

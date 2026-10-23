@@ -43,6 +43,24 @@ module sram512x8m8wm1_wrapper (
 
 `ifdef GF180
 
+  // Protect thin-oxide 3.3V SRAM data input pins (D[7:0]) with antenna diodes so
+  // vertical Metal4 routing across SRAM blocks always passes KLayout ANT.16_i.
+  genvar gd;
+  generate
+    for (gd = 0; gd < 8; gd++) begin : gen_ant_d
+      (* keep *)
+      gf180mcu_fd_sc_mcu7t5v0__antenna u_ant_d (
+`ifdef USE_POWER_PINS
+          .VDD(VDD),
+          .VSS(VSS),
+          .VNW(VDD),
+          .VPW(VSS),
+`endif
+          .I  (D[gd])
+      );
+    end
+  endgenerate
+
   (* keep *)
   gf180mcu_ocd_ip_sram__sram512x8m8wm1 u_prim (
 `ifdef USE_POWER_PINS

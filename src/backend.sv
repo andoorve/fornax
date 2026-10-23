@@ -12,10 +12,6 @@ module backend (
 
     // From fetch
     input logic [31:0] inst,
-    input logic [ 4:0] rs1_lo,
-    input logic [ 4:0] rs1_hi,
-    input logic [ 4:0] rs2_lo,
-    input logic [ 4:0] rs2_hi,
     input logic [31:0] pc,
 
     // From ctlpath
@@ -87,16 +83,14 @@ module backend (
   logic [31:0] wb_data;
 
   register_file u_regfile (
-      .clk  (clk),
-      .we   (reg_wen),
-      .A1   (rs1_lo),
-      .A1_hi(rs1_hi),
-      .A2   (rs2_lo),
-      .A2_hi(rs2_hi),
-      .A3   (reg_d),
-      .wd   (wb_data),
-      .rd1  (rd1),
-      .rd2  (rd2)
+      .clk(clk),
+      .we (reg_wen),
+      .A1 (reg_s1),
+      .A2 (reg_s2),
+      .A3 (reg_d),
+      .wd (wb_data),
+      .rd1(rd1),
+      .rd2(rd2)
   );
 
   logic [31:0] alu_a;
@@ -169,7 +163,7 @@ module backend (
   end
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, rst_n, reg_s1, reg_s2};
+  assign _unused_ok = &{1'b0, rst_n};
 
 endmodule
 

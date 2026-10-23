@@ -64,10 +64,6 @@ module fetch #(
     // To decode
     output logic        inst_vld,
     output logic [31:0] inst,
-    output logic [ 4:0] rs1_lo,
-    output logic [ 4:0] rs1_hi,
-    output logic [ 4:0] rs2_lo,
-    output logic [ 4:0] rs2_hi,
     output logic [31:0] pc         // pc of the presented word
 );
   // --- stream registers ---
@@ -77,13 +73,15 @@ module fetch #(
 
   // --- present registers (decode-facing) ---
   logic [31:0] inst_r;  // Presented word
+  logic [ 4:0] rs1_q;
+  logic [ 4:0] rs2_q;
   logic [31:0] pc_r;  // Pc of the presented word
   logic        vld_r;  // Presented word valid
 
   assign imem_addr  = imem_addr_r;
   assign imem_valid = 1'b1;  // Address always driven; data once settled
   assign inst_vld   = vld_r;
-  assign inst       = inst_r;
+  assign inst       = {inst_r[31:25], rs2_q, rs1_q, inst_r[14:0]};
   assign pc         = pc_r;
 
   logic        want;  // Present slot can take a new word
@@ -104,14 +102,12 @@ module fetch #(
   assign want_pc_plus4   = want_pc_r + 32'd4;
   assign imem_addr_plus4 = imem_addr_r + 32'd4;
   assign re_steer_addr   = (imem_addr_r == want_pc_r) ? want_pc_plus4 : want_pc_r;
-  // Latch inst_r / pc_r / u_rs*_ff whenever imem_ready & got is true:
+  // Latch rs1_q / rs2_q whenever imem_ready & got is true:
   // If branch_taken=1 on the same cycle, vld_r is cleared to 0 so the present slot is
-  // invalid anyway; omitting !branch_taken removes 240+ FF loads from branch_taken.
+  // invalid anyway; omitting !branch_taken removes FF loads from branch_taken.
   assign inst_latch_en   = imem_ready & got;
 
-  // Dedicated high-drive flip-flops (dffq_4) for rs1/rs2 regfile read indices:
-  // Prevents Yosys opt_merge from collapsing them into inst_r (dffq_1) and gives
-  // each 16-bit half of the register file its own 4x-drive register output.
+  // Dedicated single 4x-drive flip-flops (dffq_4) for inst[19:15] (rs1) and inst[24:20] (rs2)
 `ifdef __librelane__
   `define USE_GF180_FETCH_BUF
 `endif
@@ -123,14 +119,12 @@ module fetch #(
   genvar gi;
   generate
     for (gi = 0; gi < 5; gi++) begin : gen_rs_ff
-      logic rs1_lo_d, rs1_hi_d, rs2_lo_d, rs2_hi_d;
-      assign rs1_lo_d = !rst_n ? 1'b0 : (inst_latch_en ? imem_rdata[15+gi] : rs1_lo[gi]);
-      assign rs1_hi_d = !rst_n ? 1'b0 : (inst_latch_en ? imem_rdata[15+gi] : rs1_hi[gi]);
-      assign rs2_lo_d = !rst_n ? 1'b0 : (inst_latch_en ? imem_rdata[20+gi] : rs2_lo[gi]);
-      assign rs2_hi_d = !rst_n ? 1'b0 : (inst_latch_en ? imem_rdata[20+gi] : rs2_hi[gi]);
+      logic rs1_d, rs2_d;
+      assign rs1_d = !rst_n ? 1'b0 : (inst_latch_en ? imem_rdata[15+gi] : rs1_q[gi]);
+      assign rs2_d = !rst_n ? 1'b0 : (inst_latch_en ? imem_rdata[20+gi] : rs2_q[gi]);
 
       (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_rs1_lo_ff (
+      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_rs1_ff (
 `ifdef USE_POWER_PINS
           .VDD(VDD),
           .VSS(VSS),
@@ -138,11 +132,11 @@ module fetch #(
           .VPW(VSS),
 `endif
           .CLK(clk),
-          .D  (rs1_lo_d),
-          .Q  (rs1_lo[gi])
+          .D  (rs1_d),
+          .Q  (rs1_q[gi])
       );
       (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_rs1_hi_ff (
+      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_rs2_ff (
 `ifdef USE_POWER_PINS
           .VDD(VDD),
           .VSS(VSS),
@@ -150,40 +144,14 @@ module fetch #(
           .VPW(VSS),
 `endif
           .CLK(clk),
-          .D  (rs1_hi_d),
-          .Q  (rs1_hi[gi])
-      );
-      (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_rs2_lo_ff (
-`ifdef USE_POWER_PINS
-          .VDD(VDD),
-          .VSS(VSS),
-          .VNW(VDD),
-          .VPW(VSS),
-`endif
-          .CLK(clk),
-          .D  (rs2_lo_d),
-          .Q  (rs2_lo[gi])
-      );
-      (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_rs2_hi_ff (
-`ifdef USE_POWER_PINS
-          .VDD(VDD),
-          .VSS(VSS),
-          .VNW(VDD),
-          .VPW(VSS),
-`endif
-          .CLK(clk),
-          .D  (rs2_hi_d),
-          .Q  (rs2_hi[gi])
+          .D  (rs2_d),
+          .Q  (rs2_q[gi])
       );
     end
   endgenerate
 `else
-  assign rs1_lo = inst_r[19:15];
-  assign rs1_hi = inst_r[19:15];
-  assign rs2_lo = inst_r[24:20];
-  assign rs2_hi = inst_r[24:20];
+  assign rs1_q = inst_r[19:15];
+  assign rs2_q = inst_r[24:20];
   logic _unused_fetch_en;
   assign _unused_fetch_en = &{1'b0, inst_latch_en};
 `endif
@@ -230,6 +198,11 @@ module fetch #(
     else if (imem_ready) inflight_pc_r <= imem_addr_r;
     else if (branch_taken) inflight_pc_r <= ~branch_target;
   end
+
+`ifdef USE_GF180_FETCH_BUF
+  logic _unused_inst_r_rs;
+  assign _unused_inst_r_rs = &{1'b0, inst_r[24:15]};
+`endif
 
 endmodule
 

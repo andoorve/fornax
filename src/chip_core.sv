@@ -117,39 +117,13 @@ module chip_core #(
 `endif
 
   // 1:2 clock-ratio handshake bridge (datapath @ 1x clk_cpu <-> sdram_ctrl @ 2x clk)
-  logic                  req_valid_2x;
-  (* keep *)logic [          27:0] req_addr_2x;
-  (* keep *)logic [           2:0] req_chip_b_2x;
-  logic [          31:0] req_din_2x;
-  logic [           3:0] req_wmask_2x;
-  logic                  rst_n_cpu;
-  logic                  dp_ready_1x;
-  logic [          31:0] dp_dout_1x;
-
-`ifdef USE_GF180_ICG
-  genvar gc_ff;
-  generate
-    for (gc_ff = 0; gc_ff < 3; gc_ff++) begin : gen_chip_ff
-      (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_req_chip_ff (
-`ifdef USE_POWER_PINS
-          .VDD(VDD),
-          .VSS(VSS),
-          .VNW(VDD),
-          .VPW(VSS),
-`endif
-          .CLK(clk),
-          .D  (rst_n_sdram ? mem_addr[25+gc_ff] : 1'b0),
-          .Q  (req_chip_b_2x[gc_ff])
-      );
-    end
-  endgenerate
-`else
-  always_ff @(posedge clk) begin
-    if (!rst_n_sdram) req_chip_b_2x <= 3'd0;
-    else req_chip_b_2x <= mem_addr[27:25];
-  end
-`endif
+  logic        req_valid_2x;
+  logic [27:0] req_addr_2x;
+  logic [31:0] req_din_2x;
+  logic [ 3:0] req_wmask_2x;
+  logic        rst_n_cpu;
+  logic        dp_ready_1x;
+  logic [31:0] dp_dout_1x;
 
   always_ff @(posedge clk) begin
     if (!rst_n_sdram) begin
@@ -208,7 +182,7 @@ module chip_core #(
   sdram_ctrl u_sdram_ctrl (
       .clk         (clk),
       .rst_n       (rst_n_sdram),
-      .addr        ({req_chip_b_2x, req_addr_2x[24:0]}),
+      .addr        (req_addr_2x),
       .din         (req_din_2x),
       .wmask       (req_wmask_2x),
       .valid       (ctrl_mem_valid),
@@ -275,9 +249,7 @@ module chip_core #(
   assign bidir_out = {{(NUM_BIDIR_PADS - 43) {1'b0}}, sdram_ctrl_pins, sdram_dq_out};
 
   logic _unused_ok;
-  assign _unused_ok = &{
-    1'b0, input_in, bidir_in[NUM_BIDIR_PADS-1:16], cfg_rdata, cfg_done, req_addr_2x[27:25]
-  };
+  assign _unused_ok = &{1'b0, input_in, bidir_in[NUM_BIDIR_PADS-1:16], cfg_rdata, cfg_done};
 
 endmodule
 

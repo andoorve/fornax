@@ -24,9 +24,7 @@ module register_file (
     input  logic        clk,
     input  logic        we,
     input  logic [ 4:0] A1,
-    input  logic [ 4:0] A1_hi,
     input  logic [ 4:0] A2,
-    input  logic [ 4:0] A2_hi,
     input  logic [ 4:0] A3,
     input  logic [31:0] wd,
     output logic [31:0] rd1,
@@ -40,19 +38,8 @@ module register_file (
     end
   end
 
-  always_comb begin
-    if (A1 == 5'd0) rd1[15:0] = 16'b0;
-    else rd1[15:0] = registers[A1][15:0];
-
-    if (A1_hi == 5'd0) rd1[31:16] = 16'b0;
-    else rd1[31:16] = registers[A1_hi][31:16];
-
-    if (A2 == 5'd0) rd2[15:0] = 16'b0;
-    else rd2[15:0] = registers[A2][15:0];
-
-    if (A2_hi == 5'd0) rd2[31:16] = 16'b0;
-    else rd2[31:16] = registers[A2_hi][31:16];
-  end
+  assign rd1 = (A1 != 5'd0) ? registers[A1] : 32'b0;
+  assign rd2 = (A2 != 5'd0) ? registers[A2] : 32'b0;
 
 endmodule
 

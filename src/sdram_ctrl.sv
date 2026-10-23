@@ -590,11 +590,12 @@ module sdram_ctrl #(
         end else if (valid && !ready) begin
           ba_nxt       = cur_bank_w;
           cs_id_nxt    = cur_chip_w;
-          // Pre-load wait_cnt_nxt = tim_trp_cyc unconditionally on valid && !ready in IDLE:
-          // wait_cnt is only read in WAIT_STATE (row-conflict precharge); if IDLE transitions
-          // to READ_CMD, WRITE_L, or ACTIVATE instead, those states overwrite wait_cnt before
-          // entering WAIT_STATE. This removes same_row_hit from the 16-bit wait_cnt D-input cone.
-          wait_cnt_nxt = tim_trp_cyc;
+          // Pre-load wait_cnt_nxt = tim_trp_cyc and ret_state_nxt = ACTIVATE unconditionally
+          // on valid && !ready in IDLE: both are only read in WAIT_STATE (row-conflict precharge);
+          // if IDLE transitions to READ_CMD, WRITE_L, or ACTIVATE instead, those states overwrite
+          // them before entering WAIT_STATE. Removes same_row_hit from wait_cnt and ret_state cones.
+          wait_cnt_nxt  = tim_trp_cyc;
+          ret_state_nxt = ACTIVATE;
 
           if (pol_keep_open) begin
             if (same_row_hit) begin
@@ -606,7 +607,6 @@ module sdram_ctrl #(
                 saddr_nxt[10] = 1'b0;
                 ba_nxt        = cur_bank_w;
                 cs_id_nxt     = cur_chip_w;
-                ret_state_nxt = ACTIVATE;
                 state_nxt     = WAIT_STATE;
               end else begin
                 state_nxt = ACTIVATE;

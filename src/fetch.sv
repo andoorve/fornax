@@ -86,26 +86,35 @@ module fetch #(
 
   logic        want;  // Present slot can take a new word
   logic        got;  // Arriving word is exactly the wanted word
-  logic        got_en;
   logic        re_steer_en;
-  logic        hold_en;
   (* keep *)logic [31:0] want_pc_plus4;
   (* keep *)logic [31:0] imem_addr_plus4;
   (* keep *)logic [31:0] re_steer_addr;
   logic        inst_latch_en;
+  (* keep *)logic [31:0] imem_addr_nobr;
+  (* keep *)logic [31:0] want_pc_nobr;
+  (* keep *)logic [31:0] pc_nobr;
+  (* keep *)logic [31:0] inflight_pc_nobr;
 
   assign want            = !vld_r || !stall;
   assign got             = want & (inflight_pc_r == want_pc_r);
-  assign got_en          = !branch_taken & got;
-  assign re_steer_en     = !branch_taken & !got & want;
-  assign hold_en         = !branch_taken & !want;
+  assign re_steer_en     = !got & want;
   assign want_pc_plus4   = want_pc_r + 32'd4;
   assign imem_addr_plus4 = imem_addr_r + 32'd4;
   assign re_steer_addr   = (imem_addr_r == want_pc_r) ? want_pc_plus4 : want_pc_r;
-  // Latch rs1_q / rs2_q whenever imem_ready & got is true:
+  // Latch inst_r / rs1_q / rs2_q whenever imem_ready & got is true:
   // If branch_taken=1 on the same cycle, vld_r is cleared to 0 so the present slot is
   // invalid anyway; omitting !branch_taken removes FF loads from branch_taken.
   assign inst_latch_en   = imem_ready & got;
+
+  // Pre-compute non-branch next-state values from early imem_ready/got/want signals
+  // so late-arriving branch_taken only traverses a single final 2:1 mux stage at FF D pins
+  // instead of cascading through branch_taken -> !branch_taken -> got_en/imem_addr_en buffer trees.
+  assign imem_addr_nobr = !imem_ready ? imem_addr_r :
+                          (got ? imem_addr_plus4 : (re_steer_en ? re_steer_addr : want_pc_r));
+  assign want_pc_nobr   = inst_latch_en ? want_pc_plus4 : want_pc_r;
+  assign pc_nobr        = inst_latch_en ? want_pc_r : pc_r;
+  assign inflight_pc_nobr = imem_ready ? imem_addr_r : inflight_pc_r;
 
   // Dedicated single 4x-drive flip-flops (dffq_4) for inst[19:15] (rs1) and inst[24:20] (rs2)
 `ifdef __librelane__
@@ -152,51 +161,41 @@ module fetch #(
 `else
   assign rs1_q = inst_r[19:15];
   assign rs2_q = inst_r[24:20];
-  logic _unused_fetch_en;
-  assign _unused_fetch_en = &{1'b0, inst_latch_en};
 `endif
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      inst_r <= 32'h0000_0013;
+    end else if (inst_latch_en) begin
+      inst_r <= imem_rdata;
+    end
+  end
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       imem_addr_r <= RESET_VECTOR;
       want_pc_r   <= RESET_VECTOR;
-      inst_r      <= 32'h0000_0013;
       pc_r        <= RESET_VECTOR;
       vld_r       <= 1'b0;
-    end else if (branch_taken) begin
-      vld_r       <= 1'b0;
-      imem_addr_r <= branch_target;
-      want_pc_r   <= branch_target;
-    end else if (imem_ready) begin
-      if (got_en) begin
-        // Latch the wanted word and keep the stream warm.
-        inst_r      <= imem_rdata;
-        pc_r        <= want_pc_r;
-        vld_r       <= 1'b1;
-        want_pc_r   <= want_pc_plus4;
-        imem_addr_r <= imem_addr_plus4;
-      end else if (re_steer_en) begin
-        // Slot free, arriving word not the wanted one (stale or
-        // stream ran ahead): re-steer. If imem_addr_r is already
-        // want_pc_r, it is being fetched now so advance to want_pc_r+4.
-        vld_r       <= 1'b0;
-        imem_addr_r <= re_steer_addr;
-      end else if (hold_en) begin
-        // Decode holding: hold next wanted address on imem so it is
-        // ready as soon as decode accepts.
-        imem_addr_r <= want_pc_r;
+    end else begin
+      imem_addr_r <= branch_taken ? branch_target : imem_addr_nobr;
+      want_pc_r   <= branch_taken ? branch_target : want_pc_nobr;
+      pc_r        <= branch_taken ? pc_r : pc_nobr;
+      if (branch_taken) begin
+        vld_r <= 1'b0;
+      end else if (imem_ready) begin
+        if (got) vld_r <= 1'b1;
+        else if (re_steer_en) vld_r <= 1'b0;
+      end else if (want) begin
+        vld_r <= 1'b0;
       end
-    end else if (want) begin
-      // !imem_ready: stream frozen; drop vld_r if decode accepted word.
-      vld_r <= 1'b0;
     end
   end
 
   // Track the pc of the arriving word: the address driven on the last ready cycle.
   always_ff @(posedge clk) begin
     if (!rst_n) inflight_pc_r <= ~RESET_VECTOR;
-    else if (imem_ready) inflight_pc_r <= imem_addr_r;
-    else if (branch_taken) inflight_pc_r <= ~branch_target;
+    else inflight_pc_r <= (branch_taken && !imem_ready) ? ~branch_target : inflight_pc_nobr;
   end
 
 `ifdef USE_GF180_FETCH_BUF

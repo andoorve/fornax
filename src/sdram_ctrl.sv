@@ -229,20 +229,40 @@ module sdram_ctrl #(
 
   localparam integer NUM_TOTAL_BANKS = 32;  // 8 chips x 4 banks
   logic [NUM_TOTAL_BANKS-1:0] bank_open_valid, bank_open_valid_nxt;
-  logic [12:0] open_row          [0:NUM_TOTAL_BANKS-1];
-  logic [12:0] open_row_nxt      [0:NUM_TOTAL_BANKS-1];
+  logic [12:0] open_row    [0:NUM_TOTAL_BANKS-1];
+  logic [12:0] open_row_nxt[0:NUM_TOTAL_BANKS-1];
 
   // Partition 32-to-1 open_row / bank_open_valid mux into 4 per-bank 8-to-1 muxes
-  // with explicit keep barriers so synthesis cannot merge cur_bank_w into the
-  // 13-bit comparator tree before the final 4-to-1 bank select.
-  (* keep *)logic [ 3:0] bank_open_by_bank;
-  (* keep *)logic [ 3:0] row_match_by_bank;
+  // with explicit keep barriers and per-bank buffered cur_chip_w so each 8-to-1
+  // bank mux has only 1/4th the fanout on addr[27:25].
+`ifdef __librelane__
+  `define USE_GF180_SDRAM_BUF
+`endif
+`ifdef SYNTHESIS
+  `define USE_GF180_SDRAM_BUF
+`endif
+
+  (* keep *)logic [3:0] bank_open_by_bank;
+  (* keep *)logic [3:0] row_match_by_bank;
   genvar gb;
   generate
     for (gb = 0; gb < 4; gb++) begin : gen_bank_hit
+      logic [2:0] chip_b;
+`ifdef USE_GF180_SDRAM_BUF
+      genvar gcb;
+      for (gcb = 0; gcb < 3; gcb++) begin : gen_chip_buf
+        (* keep *)
+        gf180mcu_fd_sc_mcu7t5v0__buf_8 u_chip_buf (
+            .I(cur_chip_w[gcb]),
+            .Z(chip_b[gcb])
+        );
+      end
+`else
+      assign chip_b = cur_chip_w;
+`endif
       (* keep *) logic [12:0] open_row_b;
-      assign open_row_b            = open_row[{cur_chip_w, gb[1:0]}];
-      assign bank_open_by_bank[gb] = bank_open_valid[{cur_chip_w, gb[1:0]}];
+      assign open_row_b            = open_row[{chip_b, gb[1:0]}];
+      assign bank_open_by_bank[gb] = bank_open_valid[{chip_b, gb[1:0]}];
       assign row_match_by_bank[gb] = bank_open_by_bank[gb] && (open_row_b == cur_row_w);
     end
   endgenerate

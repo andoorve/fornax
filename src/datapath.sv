@@ -418,10 +418,6 @@ module datapath #(
   (* keep *)logic [`COLL_OP_WIDTH-1:0] coll_op_q;
   (* keep *)logic [              31:0] coll_data_q      [0:NUM_CORES-1];
   (* keep *)logic [               1:0] coll_src_q       [0:NUM_CORES-1];
-  (* keep *)logic [              31:0] coll_sum01_q;
-  (* keep *)logic [              31:0] coll_sum23_q;
-  (* keep *)logic [              31:0] coll_cmp01_q;
-  (* keep *)logic [              31:0] coll_cmp23_q;
 
   generate
     for (c = 0; c < NUM_CORES; c++) begin : gen_coll_meta
@@ -475,13 +471,9 @@ module datapath #(
 
   always_ff @(posedge clk) begin
     if (!rst_n_1x) begin
-      coll_done_q  <= 4'b0000;
-      coll_mask_q  <= 4'b0000;
-      coll_op_q    <= {`COLL_OP_WIDTH{1'b0}};
-      coll_sum01_q <= 32'd0;
-      coll_sum23_q <= 32'd0;
-      coll_cmp01_q <= 32'd0;
-      coll_cmp23_q <= 32'd0;
+      coll_done_q <= 4'b0000;
+      coll_mask_q <= 4'b0000;
+      coll_op_q   <= {`COLL_OP_WIDTH{1'b0}};
       for (int k = 0; k < NUM_CORES; k++) begin
         coll_data_q[k] <= 32'd0;
         coll_src_q[k]  <= 2'd0;
@@ -491,30 +483,32 @@ module datapath #(
       logic        in_min_cmp;
       logic        in_and_op;
       logic [31:0] in_flip_mask;
-      logic [31:0] d_eff         [0:NUM_CORES-1];
 
       in_signed_cmp = (coll_active_op == `COLL_MAX) || (coll_active_op == `COLL_MIN);
       in_min_cmp    = (coll_active_op == `COLL_MIN) || (coll_active_op == `COLL_MINU);
       in_and_op     = (coll_active_op == `COLL_AND);
       in_flip_mask  = {in_signed_cmp ^ in_min_cmp, {31{in_min_cmp}}};
 
+      coll_done_q <= coll_active_mask;
+      coll_mask_q <= coll_active_mask;
+      coll_op_q   <= coll_active_op;
       for (int k = 0; k < NUM_CORES; k++) begin
-        d_eff[k] = coll_active_mask[k] ? (coll_data[k] ^ in_flip_mask) : {32{in_and_op}};
-        coll_data_q[k] <= d_eff[k];
+        coll_data_q[k] <= coll_active_mask[k] ? (coll_data[k] ^ in_flip_mask) : {32{in_and_op}};
         coll_src_q[k]  <= coll_src_core[k];
       end
-
-      coll_done_q  <= coll_active_mask;
-      coll_mask_q  <= coll_active_mask;
-      coll_op_q    <= coll_active_op;
-      coll_sum01_q <= d_eff[0] + d_eff[1];
-      coll_sum23_q <= d_eff[2] + d_eff[3];
-      coll_cmp01_q <= (d_eff[0] >= d_eff[1]) ? d_eff[0] : d_eff[1];
-      coll_cmp23_q <= (d_eff[2] >= d_eff[3]) ? d_eff[2] : d_eff[3];
     end else begin
       coll_done_q <= 4'b0000;
     end
   end
+
+  // Parallel 6-comparator tournament for 4-way MAX/MIN (1 comparator carry-chain depth instead of 2)
+  (* keep *) logic c01, c02, c03, c12, c13, c23;
+  assign c01 = (coll_data_q[0] >= coll_data_q[1]);
+  assign c02 = (coll_data_q[0] >= coll_data_q[2]);
+  assign c03 = (coll_data_q[0] >= coll_data_q[3]);
+  assign c12 = (coll_data_q[1] >= coll_data_q[2]);
+  assign c13 = (coll_data_q[1] >= coll_data_q[3]);
+  assign c23 = (coll_data_q[2] >= coll_data_q[3]);
 
   always_comb begin
     logic        is_signed_cmp;
@@ -526,11 +520,20 @@ module datapath #(
     is_min_cmp    = (coll_op_q == `COLL_MIN) || (coll_op_q == `COLL_MINU);
     flip_mask     = {is_signed_cmp ^ is_min_cmp, {31{is_min_cmp}}};
 
-    k_best        = (coll_cmp01_q >= coll_cmp23_q) ? coll_cmp01_q : coll_cmp23_q;
+    if (c01 && c02 && c03) begin
+      k_best = coll_data_q[0];
+    end else if (!c01 && c12 && c13) begin
+      k_best = coll_data_q[1];
+    end else if (!c02 && !c12 && c23) begin
+      k_best = coll_data_q[2];
+    end else begin
+      k_best = coll_data_q[3];
+    end
 
     case (coll_op_q)
       `COLL_BARRIER: coll_shared_res = {28'd0, coll_mask_q};
-      `COLL_ADD: coll_shared_res = coll_sum01_q + coll_sum23_q;
+      `COLL_ADD:
+      coll_shared_res = (coll_data_q[0] + coll_data_q[1]) + (coll_data_q[2] + coll_data_q[3]);
       `COLL_MAX, `COLL_MIN, `COLL_MAXU, `COLL_MINU: coll_shared_res = k_best ^ flip_mask;
       `COLL_XOR:
       coll_shared_res = (coll_data_q[0] ^ coll_data_q[1]) ^ (coll_data_q[2] ^ coll_data_q[3]);

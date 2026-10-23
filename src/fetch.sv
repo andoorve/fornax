@@ -88,9 +88,9 @@ module fetch #(
 
   logic        want;  // Present slot can take a new word
   logic        got;  // Arriving word is exactly the wanted word
-  (* keep *)logic        got_en;
-  (* keep *)logic        re_steer_en;
-  (* keep *)logic        hold_en;
+  logic        got_en;
+  logic        re_steer_en;
+  logic        hold_en;
   (* keep *)logic [31:0] want_pc_plus4;
   (* keep *)logic [31:0] imem_addr_plus4;
   (* keep *)logic [31:0] re_steer_addr;
@@ -104,7 +104,10 @@ module fetch #(
   assign want_pc_plus4   = want_pc_r + 32'd4;
   assign imem_addr_plus4 = imem_addr_r + 32'd4;
   assign re_steer_addr   = (imem_addr_r == want_pc_r) ? want_pc_plus4 : want_pc_r;
-  assign inst_latch_en   = imem_ready & got_en;
+  // Latch inst_r / pc_r / u_rs*_ff whenever imem_ready & got is true:
+  // If branch_taken=1 on the same cycle, vld_r is cleared to 0 so the present slot is
+  // invalid anyway; omitting !branch_taken removes 240+ FF loads from branch_taken.
+  assign inst_latch_en   = imem_ready & got;
 
   // Dedicated high-drive flip-flops (dffq_4) for rs1/rs2 regfile read indices:
   // Prevents Yosys opt_merge from collapsing them into inst_r (dffq_1) and gives

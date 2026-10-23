@@ -323,11 +323,11 @@ module icache #(
         end
       end
 
-      (* keep *)logic p1_stream_qual;
-      (* keep *)logic p1_base_ready;
-      (* keep *)logic p1_base_re;
-      (* keep *)logic p1_stream_re_qual;
-      (* keep *)logic p1_tag_match;
+      logic p1_stream_qual;
+      logic p1_base_ready;
+      logic p1_base_re;
+      logic p1_stream_re_qual;
+      logic p1_tag_match;
 
       assign p1_stream_qual = (state1 == S_STREAM) && !flush && !flush1_i && p1_valid_q;
       assign p1_base_ready     = ((state1 == S_IDLE) && cpu1_valid_i && !flush1_i) || (state1 == S_REFILL);

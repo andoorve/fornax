@@ -71,16 +71,9 @@ module fetch #(
     output logic [31:0] pc         // pc of the presented word
 );
   // --- stream registers ---
-  // Stream pipeline state encoded as {inflight_vld, addr_ahead}:
-  //   S_FILL  (2'b00): arriving imem_rdata is stale; imem_addr_r == want_pc
-  //   S_HOLD  (2'b10): arriving imem_rdata is valid; imem_addr_r == want_pc (stalled)
-  //   S_AHEAD (2'b11): arriving imem_rdata is valid; imem_addr_r == want_pc + 4 (streaming)
-  localparam logic [1:0] S_FILL  = 2'b00;
-  localparam logic [1:0] S_HOLD  = 2'b10;
-  localparam logic [1:0] S_AHEAD = 2'b11;
-
   logic [31:0] imem_addr_r;  // Address driven on the imem bus
-  (* fsm_encoding = "none" *) logic [1:0] state_r;
+  logic        inflight_vld_r;  // 1 if word arriving on imem_rdata matches wanted PC
+  logic        addr_ahead_r;  // 1 if imem_addr_r is already one word ahead (want_pc + 4)
 
   // --- present registers (decode-facing) ---
   logic [31:0] inst_r;  // Presented word
@@ -93,16 +86,14 @@ module fetch #(
   assign inst       = inst_r;
   assign pc         = pc_r;
 
-  logic        inflight_vld;  // 1 if word arriving on imem_rdata matches wanted PC
-  logic        can_accept;    // Present slot is empty or being consumed by decode
-  logic        got;           // Present slot ready AND arriving imem_rdata matches want_pc
+  logic        can_accept;  // Present slot is empty or being consumed by decode
+  logic        got;         // Present slot ready AND arriving imem_rdata matches want_pc
   logic        inst_latch_en;
   (* keep *)logic [31:0] imem_addr_nobr;
   (* keep *)logic [31:0] pc_nobr;
 
-  assign inflight_vld   = state_r[1];
   assign can_accept     = !vld_r || !stall;
-  assign got            = can_accept && inflight_vld;
+  assign got            = can_accept && inflight_vld_r;
   assign inst_latch_en  = imem_ready && got;
 
   // Pre-compute non-branch next-state values so late-arriving branch_taken
@@ -115,11 +106,12 @@ module fetch #(
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      inst_r      <= 32'h0000_0013;
-      imem_addr_r <= RESET_VECTOR;
-      pc_r        <= RESET_VECTOR;
-      vld_r       <= 1'b0;
-      state_r     <= S_FILL;
+      inst_r         <= 32'h0000_0013;
+      imem_addr_r    <= RESET_VECTOR;
+      pc_r           <= RESET_VECTOR;
+      vld_r          <= 1'b0;
+      inflight_vld_r <= 1'b0;
+      addr_ahead_r   <= 1'b0;
     end else begin
       if (inst_latch_en) begin
         inst_r <= imem_rdata;
@@ -128,14 +120,18 @@ module fetch #(
       pc_r        <= branch_taken ? branch_target : pc_nobr;
       vld_r       <= !branch_taken && (inst_latch_en || (vld_r && stall));
       if (branch_taken) begin
-        state_r <= S_FILL;
+        inflight_vld_r <= 1'b0;
+        addr_ahead_r   <= 1'b0;
       end else if (imem_ready) begin
-        case (state_r)
-          S_FILL:  state_r <= can_accept ? S_AHEAD : S_HOLD;
-          S_HOLD:  state_r <= can_accept ? S_FILL  : S_HOLD;
-          S_AHEAD: state_r <= can_accept ? S_AHEAD : S_FILL;
-          default: state_r <= S_FILL;
-        endcase
+        if (!can_accept) begin
+          // Stalled: rewind imem_addr_r to want_pc (pc_r + 4) and hold it there
+          inflight_vld_r <= !addr_ahead_r;
+          addr_ahead_r   <= 1'b0;
+        end else begin
+          // Streaming: advance imem_addr_r by +4
+          inflight_vld_r <= (addr_ahead_r == inflight_vld_r);
+          addr_ahead_r   <= !inflight_vld_r || addr_ahead_r;
+        end
       end
     end
   end

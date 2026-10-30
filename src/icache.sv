@@ -41,9 +41,9 @@ module icache #(
     inout wire  VDD,
     inout wire  VSS,
 `endif
-    input logic flush,
 
     // Port 0 (Even core in TDM mode, or sole core when TDM_DUAL=0)
+    input logic flush,
     input  logic [ADDR_WIDTH-1:0] cpu_addr_i,
     input  logic                  cpu_valid_i,
     output logic [          31:0] cpu_dout_o,

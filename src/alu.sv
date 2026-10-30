@@ -28,13 +28,11 @@ module alu (
     output logic [               31:0] result
 );
 
-  logic signed [31:0] signed_a;
-  logic               lt_u;
-  logic               lt_s;
+  logic lt_u;
+  logic lt_s;
 
-  assign signed_a = $signed(a);
-  assign lt_u     = (a < b);
-  assign lt_s     = (a[31] != b[31]) ? a[31] : lt_u;
+  assign lt_u = (a < b);
+  assign lt_s = ($signed(a) < $signed(b));
 
   always_comb begin
     case (alucontrol)
@@ -45,7 +43,7 @@ module alu (
       `ALU_CTRL_AND_ANDI:                  result = a & b;
       `ALU_CTRL_SLL_SLLI:                  result = a << b[4:0];
       `ALU_CTRL_SRL_SRLI:                  result = a >> b[4:0];
-      `ALU_CTRL_SRA_SRAI:                  result = signed_a >>> b[4:0];
+      `ALU_CTRL_SRA_SRAI:                  result = $signed(a) >>> b[4:0];
       `ALU_CTRL_SLT_SLTI:                  result = {31'b0, lt_s};
       `ALU_CTRL_SLTU_SLTIU:                result = {31'b0, lt_u};
       `ALU_CTRL_LUI:                       result = b;

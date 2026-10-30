@@ -133,10 +133,6 @@ module datapath #(
       ) u_fetch (
           .clk          (clk),
           .rst_n        (core_rst_n),
-`ifdef USE_POWER_PINS
-          .VDD          (VDD),
-          .VSS          (VSS),
-`endif
           .stall        (stall[c]),
           .branch_taken (branch_taken[c]),
           .branch_target(branch_target[c]),

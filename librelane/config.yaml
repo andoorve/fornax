@@ -21,17 +21,37 @@ meta:
 
     # Save time during development
     # Enable for sign-off
-    #OpenROAD.IRDropReport: null
-    #Magic.DRC: null
-    #Checker.MagicDRC: null
-    #KLayout.XOR: null
-    #Netgen.LVS: null
-    #Checker.LVS: null
+    OpenROAD.IRDropReport: null
+    Magic.DRC: null
+    Checker.MagicDRC: null
+    KLayout.XOR: null
+    Netgen.LVS: null
+    Checker.LVS: null
 
 DESIGN_NAME: chip_top
+VERILOG_INCLUDE_DIRS:
+- dir::../src
 VERILOG_FILES:
 - dir::../src/chip_top.sv
 - dir::../src/chip_core.sv
+- dir::../src/datapath.sv
+- dir::../src/backend.sv
+- dir::../src/ctlpath.sv
+- dir::../src/control_transfer.sv
+- dir::../src/fetch.sv
+- dir::../src/icache.sv
+- dir::../src/cache_sram_I.sv
+- dir::../src/sram256_sp.sv
+- dir::../src/sram256x8m8wm1_wrapper.sv
+- dir::../src/decode.sv
+- dir::../src/extend.sv
+- dir::../src/register_file.sv
+- dir::../src/alu.sv
+- dir::../src/lsu.sv
+- dir::../src/scratchpad.sv
+- dir::../src/sram512_sp.sv
+- dir::../src/sram512x8m8wm1_wrapper.sv
+- dir::../src/sdram_ctrl.sv
 
 # Enable plugin for better SystemVerilog support
 # USE_SLANG: True
@@ -64,23 +84,104 @@ IGNORE_DISCONNECTED_MODULES:
 # Clock
 CLOCK_PORT: clk_PAD
 CLOCK_NET: clk_pad/Y
-CLOCK_PERIOD: 40 # 25 MHz
+CLOCK_PERIOD: 25
+
+# 3.3V Timing Corners & Liberty Models (for 5V-capable mcu7t5v0 stdcells + 3.3V SRAMs)
+VDD_PIN_VOLTAGE: 3.30
+DEFAULT_CORNER: nom_tt_025C_3v30
+STA_CORNERS:
+- nom_tt_025C_3v30
+- nom_ss_125C_3v00
+- nom_ff_n40C_3v60
+- min_tt_025C_3v30
+- min_ss_125C_3v00
+- min_ff_n40C_3v60
+- max_tt_025C_3v30
+- max_ss_125C_3v00
+- max_ff_n40C_3v60
+
+CELL_LIBS:
+  "*_tt_025C_3v30":
+  - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30.lib
+  "*_ff_n40C_3v60":
+  - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ff_n40C_3v60.lib
+  "*_ss_125C_3v00":
+  - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ss_125C_3v00.lib
+
+# Resizer corners: optimize setup/slew for 3.3V TT signoff corners + hold for 3.6V FF corners
+# (prevents 3.0V/125C SS thick-oxide corner from inserting 18k+ buffers and stalling repair_timing)
+RSZ_CORNERS:
+- nom_tt_025C_3v30
+- min_tt_025C_3v30
+- max_tt_025C_3v30
+- nom_ff_n40C_3v60
+- min_ff_n40C_3v60
+- max_ff_n40C_3v60
+
+# Exclude delay cells, weak _1/_2 buffers/inverters, and high-resistance 3/4-stack _1 gates
+# so synthesis and OpenROAD repair_design use stronger (_2/_4) drivers and eliminate slew degradation
+EXTRA_EXCLUDED_CELLS:
+- gf180mcu_fd_sc_mcu7t5v0__dly*
+- gf180mcu_fd_sc_mcu7t5v0__buf_1
+- gf180mcu_fd_sc_mcu7t5v0__buf_2
+- gf180mcu_fd_sc_mcu7t5v0__clkbuf_1
+- gf180mcu_fd_sc_mcu7t5v0__clkbuf_2
+- gf180mcu_fd_sc_mcu7t5v0__inv_1
+- gf180mcu_fd_sc_mcu7t5v0__clkinv_1
+- gf180mcu_fd_sc_mcu7t5v0__nand4_1
+- gf180mcu_fd_sc_mcu7t5v0__nor4_1
+- gf180mcu_fd_sc_mcu7t5v0__and4_1
+- gf180mcu_fd_sc_mcu7t5v0__or4_1
+- gf180mcu_fd_sc_mcu7t5v0__aoi211_1
+- gf180mcu_fd_sc_mcu7t5v0__oai211_1
+- gf180mcu_fd_sc_mcu7t5v0__aoi221_1
+- gf180mcu_fd_sc_mcu7t5v0__oai221_1
+- gf180mcu_fd_sc_mcu7t5v0__aoi222_1
+- gf180mcu_fd_sc_mcu7t5v0__oai222_1
+- gf180mcu_fd_sc_mcu7t5v0__oai31_1
+- gf180mcu_fd_sc_mcu7t5v0__oai32_1
+- gf180mcu_fd_sc_mcu7t5v0__oai33_1
+
+MAX_FANOUT_CONSTRAINT: 8
+
+CTS_CLK_BUFFERS:
+- gf180mcu_fd_sc_mcu7t5v0__clkbuf_4
+- gf180mcu_fd_sc_mcu7t5v0__clkbuf_8
+- gf180mcu_fd_sc_mcu7t5v0__clkbuf_12
+- gf180mcu_fd_sc_mcu7t5v0__clkbuf_16
+
+# Cluster macro clock sinks in groups of 3 within <=350um diameter so each 3-SRAM
+# horizontal row (330um pin pitch) gets its own leaf buffer outside the macro block,
+# preventing top+bottom SRAM row clustering (467um apart) from placing buffers in the seam
+CTS_MACRO_CLUSTERING_SIZE: 3
+CTS_MACRO_CLUSTERING_MAX_DIAMETER: 350
 
 # Overfix hold violations
+PL_RESIZER_SETUP_SLACK_MARGIN: 0.1
 PL_RESIZER_HOLD_SLACK_MARGIN: 0.35
 GRT_RESIZER_HOLD_SLACK_MARGIN: 0.3
+# RUN_POST_GRT_RESIZER_TIMING: true
 
 # Increase density for more 
 # logic on your die
-PL_TARGET_DENSITY_PCT: 35
+PL_TARGET_DENSITY_PCT: 65
 GRT_ALLOW_CONGESTION: true
 
 # Allow a larger Y displacement
 PL_MAX_DISPLACEMENT_Y: 200
 
-# Fix antenna violations after DRT
+# Macro placement halos: overlap across 25-29um intra-cluster SRAM gaps
+# so no standard cell rows are cut/trapped between adjacent SRAM macros,
+# and prune narrow (<150um) edge row slivers between SRAMs and core ring.
+FP_MACRO_HORIZONTAL_HALO: 15
+FP_MACRO_VERTICAL_HALO: 15
+FP_PRUNE_THRESHOLD: 150
+
+# Fix antenna violations in GRT and DRT
+GRT_ANTENNA_REPAIR_ITERS: 10
+GRT_ANTENNA_REPAIR_MARGIN: 30 # %
 DRT_ANTENNA_REPAIR_ITERS: 10
-DRT_ANTENNA_REPAIR_MARGIN: 10 # %
+DRT_ANTENNA_REPAIR_MARGIN: 30 # %
 
 # PDN
 PDN_CFG: dir::pdn/pdn_cfg.tcl
@@ -163,20 +264,22 @@ KLAYOUT_PROPERTIES: dir::gf180mcu_render.lyp
 # workers * threads should equal the available
 # hardware threads for a best possible utilization.
 
-KLAYOUT_DRC_THREADS: 1
+KLAYOUT_DRC_THREADS: 4
 
 # "max" equals max hardware threads
 KLAYOUT_DRC_OPTIONS:
   decks: "all,-antenna,-density,-cup" # disable CUP for now
   variant: ref::$PDK
-  workers: max
+  workers: 8
 
 KLAYOUT_DENSITY_OPTIONS:
   decks: "density"
   variant: ref::$PDK
-  workers: max
+  workers: 1
+  threads: 32
 
 KLAYOUT_ANTENNA_OPTIONS:
   decks: "antenna"
   variant: ref::$PDK
-  workers: max
+  workers: 8
+  threads: 4

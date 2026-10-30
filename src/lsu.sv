@@ -50,19 +50,20 @@ module lsu #(
   logic [           1:0] state;
   logic                  op_store;
   logic                  op_scratchpad;
-  logic                  op_sp_we;
   logic                  op_sd_valid;
-  logic                  sp_wait_q;
   logic [           2:0] op_ldtype;
   logic [ADDR_WIDTH-1:0] op_addr;
   logic [           3:0] op_wmask;
   logic [DATA_WIDTH-1:0] op_wdata;
   logic [DATA_WIDTH-1:0] rdata_q;
 
-  assign req_ready = (state == S_IDLE);
-  assign busy      = (state != S_IDLE);
+  logic                  sp_store_1cyc;
+  assign sp_store_1cyc = (state == S_IDLE) && req_scratchpad && req_store;
 
-  // Store write-mask and byte-lane steering (computed in S_IDLE before registering at t=0)
+  assign req_ready     = (state == S_IDLE);
+  assign busy          = (state != S_IDLE);
+
+  // Store write-mask and byte-lane steering
   logic [           3:0] req_store_wmask;
   logic [DATA_WIDTH-1:0] req_store_wdata;
 
@@ -89,15 +90,17 @@ module lsu #(
   assign sdram_wmask = op_wmask;
   assign sdram_din   = op_wdata;
 
-  // Scratchpad interface signals (registered flip-flop outputs)
-  assign sp_addr     = op_addr[SP_ADDR_W+1:2];
-  assign sp_we       = op_sp_we;
-  assign sp_wmask    = op_wmask;
-  assign sp_wdata    = op_wdata;
+  // Scratchpad interface signals:
+  //   - 1-cycle store: driven in S_IDLE and committed on the rising clock edge
+  //   - 2-cycle load:  sp_addr driven in S_IDLE (cycle 1) and held from op_addr in S_RESP (cycle 2)
+  assign sp_addr     = (state == S_IDLE) ? req_addr[SP_ADDR_W+1:2] : op_addr[SP_ADDR_W+1:2];
+  assign sp_we       = sp_store_1cyc;
+  assign sp_wmask    = req_store_wmask;
+  assign sp_wdata    = req_store_wdata;
 
-  // Registered raw word from scratchpad or SDRAM
+  // Raw word from scratchpad (in S_RESP of 2-cycle load) or registered SDRAM read data
   logic [DATA_WIDTH-1:0] raw_rdata;
-  assign raw_rdata = rdata_q;
+  assign raw_rdata = op_scratchpad ? sp_rdata : rdata_q;
 
   // Load byte/halfword extraction and sign/zero extension
   logic [DATA_WIDTH-1:0] load_ext;
@@ -136,18 +139,16 @@ module lsu #(
     endcase
   end
 
-  assign resp_valid = (state == S_RESP);
-  assign resp_load  = !op_store;
-  assign resp_data  = op_store ? 32'd0 : load_ext;
+  assign resp_valid = (state == S_RESP) || sp_store_1cyc;
+  assign resp_load  = (state == S_IDLE) ? !req_store : !op_store;
+  assign resp_data  = ((state == S_IDLE) || op_store) ? 32'd0 : load_ext;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       state         <= S_IDLE;
       op_store      <= 1'b0;
       op_scratchpad <= 1'b0;
-      op_sp_we      <= 1'b0;
       op_sd_valid   <= 1'b0;
-      sp_wait_q     <= 1'b0;
       op_ldtype     <= 3'd0;
       op_addr       <= {ADDR_WIDTH{1'b0}};
       op_wmask      <= 4'b0000;
@@ -156,32 +157,19 @@ module lsu #(
     end else begin
       case (state)
         S_IDLE: begin
-          if (req_valid) begin
-            state         <= S_MEM;
+          if (req_valid && !(req_scratchpad && req_store)) begin
             op_store      <= req_store;
             op_scratchpad <= req_scratchpad;
-            op_sp_we      <= req_scratchpad && req_store;
             op_sd_valid   <= !req_scratchpad;
-            sp_wait_q     <= 1'b0;
             op_ldtype     <= req_ldtype;
             op_addr       <= req_addr;
             op_wmask      <= req_store ? req_store_wmask : 4'b0000;
             op_wdata      <= req_store ? req_store_wdata : {DATA_WIDTH{1'b0}};
+            state         <= req_scratchpad ? S_RESP : S_MEM;
           end
         end
         S_MEM: begin
-          if (op_scratchpad) begin
-            op_sp_we <= 1'b0;
-            if (op_store) begin
-              state <= S_RESP;
-            end else if (!sp_wait_q) begin
-              sp_wait_q <= 1'b1;
-            end else begin
-              sp_wait_q <= 1'b0;
-              rdata_q   <= sp_rdata;
-              state     <= S_RESP;
-            end
-          end else if (sdram_ready) begin
+          if (sdram_ready) begin
             op_sd_valid <= 1'b0;
             rdata_q     <= sdram_dout;
             state       <= S_RESP;
@@ -191,14 +179,15 @@ module lsu #(
           state <= S_IDLE;
         end
         default: begin
-          state <= S_IDLE;
+          op_sd_valid <= 1'b0;
+          state       <= S_IDLE;
         end
       endcase
     end
   end
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, op_addr[ADDR_WIDTH-1:MEM_ADDR_W]};
+  assign _unused_ok = &{1'b0, req_addr[ADDR_WIDTH-1:SP_ADDR_W+2], op_addr[ADDR_WIDTH-1:MEM_ADDR_W]};
 
 endmodule
 

@@ -37,7 +37,7 @@ module sram512_sp #(
     output logic [        WIDTH-1:0] dout
 );
   localparam integer ROWS = 512;
-  localparam integer ROW_BITS = 9;
+  localparam integer ROW_BITS = $clog2(ROWS);
   localparam integer ADDR_BITS = $clog2(DEPTH);
   localparam integer BYTES = WIDTH / 8;
 

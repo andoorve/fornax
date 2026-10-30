@@ -588,8 +588,8 @@ module sdram_ctrl #(
           end
 
         end else if (valid && !ready) begin
-          ba_nxt       = cur_bank_w;
-          cs_id_nxt    = cur_chip_w;
+          ba_nxt        = cur_bank_w;
+          cs_id_nxt     = cur_chip_w;
           // Pre-load wait_cnt_nxt = tim_trp_cyc and ret_state_nxt = ACTIVATE unconditionally
           // on valid && !ready in IDLE: both are only read in WAIT_STATE (row-conflict precharge);
           // if IDLE transitions to READ_CMD, WRITE_L, or ACTIVATE instead, those states overwrite

@@ -87,14 +87,12 @@ module fetch #(
   assign pc         = pc_r;
 
   logic        can_accept;  // Present slot is empty or being consumed by decode
-  logic        got;         // Present slot ready AND arriving imem_rdata matches want_pc
   logic        inst_latch_en;
   (* keep *)logic [31:0] imem_addr_nobr;
   (* keep *)logic [31:0] pc_nobr;
 
-  assign can_accept     = !vld_r || !stall;
-  assign got            = can_accept && inflight_vld_r;
-  assign inst_latch_en  = imem_ready && got;
+  assign can_accept     = !(vld_r && stall);
+  assign inst_latch_en  = imem_ready && can_accept && inflight_vld_r;
 
   // Pre-compute non-branch next-state values so late-arriving branch_taken
   // only traverses a single final 2:1 mux stage at FF D pins.
@@ -118,7 +116,7 @@ module fetch #(
       end
       imem_addr_r <= branch_taken ? branch_target : imem_addr_nobr;
       pc_r        <= branch_taken ? branch_target : pc_nobr;
-      vld_r       <= !branch_taken && (inst_latch_en || (vld_r && stall));
+      vld_r       <= !branch_taken && (inst_latch_en || !can_accept);
       if (branch_taken) begin
         inflight_vld_r <= 1'b0;
         addr_ahead_r   <= 1'b0;

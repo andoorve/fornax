@@ -161,47 +161,61 @@ module lsu_tb;
   endtask
 
   task do_load_sp(input logic [2:0] f3, input logic [31:0] addr, input logic [31:0] exp);
+    integer cyc;
     begin
       @(posedge clk);
+      while (!req_ready) @(posedge clk);
       req_valid <= 1;
       req_store <= 0;
       req_scratchpad <= 1;
       req_ldtype <= f3;
       req_addr <= addr;
       req_wdata <= 0;
-      @(posedge clk);
-      while (!req_ready) @(posedge clk);
-      req_valid <= 1;
+      cyc = 1;
       @(negedge clk);
-      while (!resp_valid) @(negedge clk);
+      while (!resp_valid) begin
+        cyc = cyc + 1;
+        @(negedge clk);
+      end
+      if (cyc !== 2) begin
+        $display("FAIL load_s latency: got %0d exp 2", cyc);
+        errors = errors + 1;
+      end
       check(resp_data, exp, "load_s");
+      @(posedge clk);
       req_valid <= 0;
       req_scratchpad <= 0;
-      @(posedge clk);
     end
   endtask
 
   task do_store_sp(input logic [2:0] f3, input logic [31:0] addr, input logic [31:0] data);
+    integer cyc;
     begin
       @(posedge clk);
+      while (!req_ready) @(posedge clk);
       req_valid <= 1;
       req_store <= 1;
       req_scratchpad <= 1;
       req_ldtype <= f3;
       req_addr <= addr;
       req_wdata <= data;
-      @(posedge clk);
-      while (!req_ready) @(posedge clk);
-      req_valid <= 1;
+      cyc = 1;
       @(negedge clk);
-      while (!resp_valid) @(negedge clk);
+      while (!resp_valid) begin
+        cyc = cyc + 1;
+        @(negedge clk);
+      end
+      if (cyc !== 1) begin
+        $display("FAIL store_s latency: got %0d exp 1", cyc);
+        errors = errors + 1;
+      end
       if (resp_load !== 1'b0) begin
         $display("FAIL store_s resp_load");
         errors = errors + 1;
       end
+      @(posedge clk);
       req_valid <= 0;
       req_scratchpad <= 0;
-      @(posedge clk);
     end
   endtask
 

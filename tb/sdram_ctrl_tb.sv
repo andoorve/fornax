@@ -15,6 +15,7 @@ module sdram_ctrl_tb;
   logic [31:0] din = 32'd0;
   logic [ 3:0] wmask = 4'd0;
   logic        valid = 1'b0;
+  logic        burst4 = 1'b0;
   logic [31:0] dout;
   logic        ready;
   logic        init_done;
@@ -68,6 +69,7 @@ module sdram_ctrl_tb;
       .din         (din),
       .wmask       (wmask),
       .valid       (valid),
+      .burst4      (burst4),
       .dout        (dout),
       .ready       (ready),
       .init_done   (init_done),
@@ -141,14 +143,65 @@ module sdram_ctrl_tb;
     logic [31:0] captured;
     begin
       @(posedge clk);
-      addr  <= a;
-      wmask <= 4'b0000;
-      valid <= 1'b1;
+      addr   <= a;
+      wmask  <= 4'b0000;
+      burst4 <= 1'b0;
+      valid  <= 1'b1;
       @(posedge clk);
       while (!ready) @(posedge clk);
       captured = dout;
       valid <= 1'b0;
       check(captured, exp, name);
+    end
+  endtask
+
+  task sdram_burst4_read_check(input logic [27:0] a, input logic [31:0] exp0,
+                               input logic [31:0] exp1, input logic [31:0] exp2,
+                               input logic [31:0] exp3, input logic [8*48:1] name);
+    logic [31:0] cap[0:3];
+    integer gap1, gap2, gap3;
+    begin
+      @(posedge clk);
+      addr   <= a;
+      wmask  <= 4'b0000;
+      burst4 <= 1'b1;
+      valid  <= 1'b1;
+      @(posedge clk);
+      while (!ready) @(posedge clk);
+      cap[0] = dout;
+      valid <= 1'b0;  // deassert valid after beat 0 just like chip_core req_done_2x
+
+      gap1 = 0;
+      do begin
+        @(posedge clk);
+        gap1 = gap1 + 1;
+      end while (!ready);
+      cap[1] = dout;
+
+      gap2   = 0;
+      do begin
+        @(posedge clk);
+        gap2 = gap2 + 1;
+      end while (!ready);
+      cap[2] = dout;
+
+      gap3   = 0;
+      do begin
+        @(posedge clk);
+        gap3 = gap3 + 1;
+      end while (!ready);
+      cap[3] = dout;
+      burst4 <= 1'b0;
+
+      check(cap[0], exp0, {name, " [w0]"});
+      check(cap[1], exp1, {name, " [w1]"});
+      check(cap[2], exp2, {name, " [w2]"});
+      check(cap[3], exp3, {name, " [w3]"});
+      if (gap1 !== 2 || gap2 !== 2 || gap3 !== 2) begin
+        $display("FAIL [%0s] burst4 inter-beat spacing: gaps=%0d,%0d,%0d (exp 2,2,2)", name, gap1,
+                 gap2, gap3);
+        errors = errors + 1;
+      end
     end
   endtask
 
@@ -307,6 +360,27 @@ module sdram_ctrl_tb;
       sdram_read_check(make_chip_addr(ch[2:0], 2'd3, 13'h123, 8'h20),
                        32'hD000_0000 | (ch << 24) | (ch << 8) | ch, "Multi-chip CS isolation");
     end
+
+    // 9b. 4-word (8-halfword) pipelined burst4 instruction read (both KEEP_OPEN=1 and KEEP_OPEN=0)
+    $display("--- 9b. 4-word burst4 read (1 word per 2 sdram_clk cycles) ---");
+    sdram_write(make_addr(2'd0, 13'h033, 8'h10), 32'h1010_0000, 4'b1111);
+    sdram_write(make_addr(2'd0, 13'h033, 8'h11), 32'h1010_0004, 4'b1111);
+    sdram_write(make_addr(2'd0, 13'h033, 8'h12), 32'h1010_0008, 4'b1111);
+    sdram_write(make_addr(2'd0, 13'h033, 8'h13), 32'h1010_000C, 4'b1111);
+    // Open-page burst4 hit
+    sdram_burst4_read_check(make_addr(2'd0, 13'h033, 8'h10), 32'h1010_0000, 32'h1010_0004,
+                            32'h1010_0008, 32'h1010_000C, "burst4 open-page hit");
+    // Row-conflict burst4 read (switch from Row 0x000 to Row 0x033)
+    sdram_read_check(make_addr(2'd0, 13'h000, 8'h00), 32'hDEAD_BEEF, "switch Bank 0 to R000");
+    sdram_burst4_read_check(make_addr(2'd0, 13'h033, 8'h12), 32'h1010_0000, 32'h1010_0004,
+                            32'h1010_0008, 32'h1010_000C, "burst4 row-conflict");
+    // Closed-page (KEEP_OPEN = 0) burst4 read
+    cfg_write(6'h10, 32'h1);
+    repeat (12) @(posedge clk);
+    cfg_write(6'h08, 32'd0);
+    sdram_burst4_read_check(make_addr(2'd0, 13'h033, 8'h10), 32'h1010_0000, 32'h1010_0004,
+                            32'h1010_0008, 32'h1010_000C, "burst4 closed-page");
+    cfg_write(6'h08, 32'd1);
 
     // 10. Check W9825G6KH internal AC timing / protocol violation counter across all 8 chips
     $display("--- 10. W9825G6KH AC Timing & Protocol Violation Check (8 chips) ---");

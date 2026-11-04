@@ -32,18 +32,15 @@ module cache_sram_I #(
     inout wire  VDD,
     inout wire  VSS,
 `endif
-    input logic flush,
 
     input logic [                              $clog2(NUM_LINES)-1:0] idx,
     input logic [ADDR_WIDTH-$clog2(NUM_LINES)-$clog2(LINE_BYTES)-1:0] tag,
 
     input logic                  we,
-    input logic                  re,
     input logic [DATA_WIDTH-1:0] wdata,
 
     output logic [                                     DATA_WIDTH-1:0] rdata,
-    output logic [ADDR_WIDTH-$clog2(NUM_LINES)-$clog2(LINE_BYTES)-1:0] tag_o,
-    output logic                                                       hit
+    output logic [ADDR_WIDTH-$clog2(NUM_LINES)-$clog2(LINE_BYTES)-1:0] tag_o
 );
 
   localparam integer OFFSET_BITS = $clog2(LINE_BYTES);
@@ -118,152 +115,8 @@ module cache_sram_I #(
     end
   endgenerate
 
-  logic _unused_ctrl;
-  assign _unused_ctrl = &{1'b0, flush, re};
-
   assign rdata = data0;
   assign tag_o = tag0;
-  assign hit = 1'b0;
-
-`ifdef CACHE_DBG
-
-`ifndef DBG_PERIOD
-  localparam integer DBG_PERIOD_BASE = 100000;
-`else
-  localparam integer DBG_PERIOD_BASE = `DBG_PERIOD;
-`endif
-  localparam integer DBG_PERIOD = DBG_PERIOD_BASE * 10;
-
-  localparam integer DBG_BANKS = (NUM_LINES / 256);
-  localparam integer TILES_PER_WAY = DBG_BANKS * PACK_BYTES;
-  initial begin
-    $display("[I$] Geometry: SETS=%0d LINE_BYTES=%0d TAG_BITS=%0d DATA_BITS=%0d", NUM_LINES,
-             LINE_BYTES, TAG_BITS, DATA_WIDTH);
-    $display("[I$] SRAM tiles: ways=1 banks=%0d bytes/word=%0d tiles/way=%0d total_tiles=%0d",
-             DBG_BANKS, PACK_BYTES, TILES_PER_WAY, TILES_PER_WAY);
-    $display("[I$] Debug period: %0d cycles (10 × %0d)", DBG_PERIOD, DBG_PERIOD_BASE);
-  end
-
-  logic re_q;
-  always_ff @(posedge clk) begin
-    if (!rst_n || flush) re_q <= 1'b0;
-    else re_q <= re;
-  end
-  logic re_rise;
-  assign re_rise = re & ~re_q;
-
-  logic hit_q, re_rise_d;
-  always_ff @(posedge clk) begin
-    if (!rst_n || flush) begin
-      hit_q     <= 1'b0;
-      re_rise_d <= 1'b0;
-    end else begin
-      hit_q     <= hit;
-      re_rise_d <= re_rise;
-    end
-  end
-
-  logic [63:0] cnt_access, cnt_hit, cnt_miss;
-  logic [63:0] cnt_fills, cnt_new, cnt_evict;
-  logic [31:0] valid_count_way0;
-
-  logic [63:0] snap_access, snap_hit, snap_miss;
-  logic [63:0] snap_fills, snap_new, snap_evict;
-  logic [31:0] snap_valid0;
-
-  logic [63:0] cyc, next_cyc;
-
-  real hr_tot, hr_win, occ_tot, occ_win;
-
-  always_ff @(posedge clk) begin
-    if (!rst_n || flush) begin
-      cnt_access       <= 0;
-      cnt_hit          <= 0;
-      cnt_miss         <= 0;
-      cnt_fills        <= 0;
-      cnt_new          <= 0;
-      cnt_evict        <= 0;
-      valid_count_way0 <= 0;
-
-      snap_access      <= 0;
-      snap_hit         <= 0;
-      snap_miss        <= 0;
-      snap_fills       <= 0;
-      snap_new         <= 0;
-      snap_evict       <= 0;
-      snap_valid0      <= 0;
-
-      cyc              <= 0;
-      next_cyc         <= DBG_PERIOD;
-    end else begin
-      cyc <= cyc + 64'd1;
-
-      if (re_rise) cnt_access <= cnt_access + 64'd1;
-      if (re_rise_d) begin
-        if (hit_q) cnt_hit <= cnt_hit + 64'd1;
-        else cnt_miss <= cnt_miss + 64'd1;
-      end
-
-      if (we) begin
-        cnt_fills <= cnt_fills + 64'd1;
-        if (!valid0[sram_idx]) begin
-          cnt_new          <= cnt_new + 64'd1;
-          valid_count_way0 <= valid_count_way0 + 32'd1;
-        end else begin
-          cnt_evict <= cnt_evict + 64'd1;
-        end
-      end
-
-      if (DBG_PERIOD != 0 && cyc >= next_cyc) begin
-        logic [63:0] d_acc, d_hit, d_miss, d_fill, d_new, d_evict;
-        logic [31:0] d_valid0;
-        logic [31:0] valid_total, d_valid_total;
-
-        d_acc = cnt_access - snap_access;
-        d_hit = cnt_hit - snap_hit;
-        d_miss = cnt_miss - snap_miss;
-        d_fill = cnt_fills - snap_fills;
-        d_new = cnt_new - snap_new;
-        d_evict = cnt_evict - snap_evict;
-
-        d_valid0 = valid_count_way0 - snap_valid0;
-
-        valid_total = valid_count_way0;
-        d_valid_total = d_valid0;
-
-        hr_tot = (cnt_access != 0) ? (100.0 * cnt_hit) / cnt_access : 0.0;
-        hr_win = (d_acc != 0) ? (100.0 * d_hit) / d_acc : 0.0;
-        occ_tot = (1.0 * NUM_LINES != 0.0) ? (100.0 * valid_total) / (1.0 * NUM_LINES) : 0.0;
-        occ_win = (1.0 * NUM_LINES != 0.0) ? (100.0 * d_valid_total) / (1.0 * NUM_LINES) : 0.0;
-
-        if (d_acc != 0 || d_fill != 0 || d_evict != 0 || d_valid_total != 0) begin
-          $display("\n[I$] cyc=%0d  acc=%0d hit=%0d miss=%0d  HR=%.2f%%  occ=%0d/%0d (%.2f%%)",
-                   cyc, cnt_access, cnt_hit, cnt_miss, hr_tot, valid_total, NUM_LINES, occ_tot);
-          $display(
-              "[I$] Δacc=%0d Δhit=%0d Δmiss=%0d  HR(win)=%.2f%%  |  Δfills=%0d Δnew=%0d Δevict=%0d  |  Δocc=%0d (%.2f%%)",
-              d_acc, d_hit, d_miss, hr_win, d_fill, d_new, d_evict, d_valid_total, occ_win);
-          $display("[I$] occ way0=%0d (Δway0=%0d)", valid_count_way0, d_valid0);
-
-          if (d_fill != 0 && d_new == 0 && ((100 * d_evict) / d_fill) >= 90)
-            $display(
-                "[I$] THRASH WARNING: evictions=%0d / fills=%0d (>=90%% in window)", d_evict, d_fill
-            );
-        end
-
-        snap_access <= cnt_access;
-        snap_hit    <= cnt_hit;
-        snap_miss   <= cnt_miss;
-        snap_fills  <= cnt_fills;
-        snap_new    <= cnt_new;
-        snap_evict  <= cnt_evict;
-        snap_valid0 <= valid_count_way0;
-
-        next_cyc    <= next_cyc + DBG_PERIOD;
-      end
-    end
-  end
-
-`endif
 
 endmodule
 `default_nettype wire

@@ -5,7 +5,7 @@
 //   - 4 RV32 cores (fetch + backend + ctlpath + lsu)
 //   - 2 shared 2x-clocked TDM 2 KB scratchpads (SMEM0 for Cores 0-1, SMEM1 for Cores 2-3; 256 rows/core)
 //   - 2 shared 2x-clocked TDM instruction caches (I$0 for Cores 0-1, I$1 for Cores 2-3)
-//   - 1-cycle Fast Collective Interconnect (custom-2 opcode OP_COLL = 7'h5B)
+//   - Fast Collective Interconnect (collective.sv; custom-2 opcode OP_COLL = 7'h5B)
 //   - 8-port Round-Robin SDRAM arbiter with Bank-Per-Core mapping (sdram_ba = c[1:0])
 
 `default_nettype none
@@ -45,6 +45,7 @@ module datapath #(
     output logic [DATA_WIDTH-1:0] sdram_din,
     output logic [           3:0] sdram_wmask,
     output logic                  sdram_valid,
+    output logic                  sdram_burst4,
     input  logic [DATA_WIDTH-1:0] sdram_dout,
     input  logic                  sdram_ready
 );
@@ -66,7 +67,7 @@ module datapath #(
   logic                      branch_taken   [0:NUM_CORES-1];
   logic                      icache_flush   [0:NUM_CORES-1];
   logic [              31:0] branch_target  [0:NUM_CORES-1];
-  logic                      inst_vld       [0:NUM_CORES-1];
+  logic [     NUM_CORES-1:0] inst_vld;
   logic [              31:0] inst           [0:NUM_CORES-1];
   logic [              31:0] pc             [0:NUM_CORES-1];
 
@@ -81,12 +82,12 @@ module datapath #(
   logic                      is_store       [0:NUM_CORES-1];
   logic                      is_scratchpad  [0:NUM_CORES-1];
   logic                      is_fence_i     [0:NUM_CORES-1];
-  logic                      is_coll        [0:NUM_CORES-1];
-  logic [`COLL_OP_WIDTH-1:0] coll_op        [0:NUM_CORES-1];
-  logic [              31:0] coll_data      [0:NUM_CORES-1];
-  logic [               5:0] coll_meta      [0:NUM_CORES-1];
-  logic [              31:0] coll_rdata     [0:NUM_CORES-1];
-  logic                      coll_ready     [0:NUM_CORES-1];
+  logic [     NUM_CORES-1:0] is_coll;
+  logic [NUM_CORES-1:0][`COLL_OP_WIDTH-1:0] coll_op;
+  logic [NUM_CORES-1:0][              31:0] coll_data;
+  logic [NUM_CORES-1:0][               5:0] coll_meta;
+  logic [NUM_CORES-1:0][              31:0] coll_rdata;
+  logic [     NUM_CORES-1:0] coll_ready;
   logic                      alu_zero       [0:NUM_CORES-1];
 
   logic                      lsu_req_valid  [0:NUM_CORES-1];
@@ -339,17 +340,9 @@ module datapath #(
           .rdata1_o       (sp_rdata[C1])
       );
 
-      logic [CORE_MEM_W-1:0] ic_cpu0_addr;
-      logic [CORE_MEM_W-1:0] ic_cpu1_addr;
-
-      // Hard-partition cache rows: rows 0..127 -> Even Core (C0), rows 128..255 -> Odd Core (C1)
-      // while preserving original imem_addr[9] in tag bit [9+1] so no core_id tag bit is needed
-      assign ic_cpu0_addr = {imem_addr[C0][24:9], 1'b0, imem_addr[C0][8:0]};
-      assign ic_cpu1_addr = {imem_addr[C1][24:9], 1'b1, imem_addr[C1][8:0]};
-
       icache #(
-          .NUM_SETS  (256),
-          .LINE_BYTES(4),
+          .NUM_SETS  (64),
+          .LINE_BYTES(16),
           .ADDR_WIDTH(CORE_MEM_W),
           .TDM_DUAL  (1)
       ) u_icache (
@@ -364,7 +357,7 @@ module datapath #(
           .VSS            (VSS),
 `endif
           .flush          (icache_flush[C0]),
-          .cpu_addr_i     (ic_cpu0_addr),
+          .cpu_addr_i     (imem_addr[C0][CORE_MEM_W-1:0]),
           .cpu_valid_i    (imem_valid[C0]),
           .cpu_dout_o     (imem_rdata[C0]),
           .cpu_ready_o    (imem_ready[C0]),
@@ -373,7 +366,7 @@ module datapath #(
           .ram_valid_o    (ic_ram_valid[C0]),
           .ram_ready_i    (ic_ram_ready[C0]),
           .flush1_i       (icache_flush[C1]),
-          .cpu1_addr_i    (ic_cpu1_addr),
+          .cpu1_addr_i    (imem_addr[C1][CORE_MEM_W-1:0]),
           .cpu1_valid_i   (imem_valid[C1]),
           .cpu1_dout_o    (imem_rdata[C1]),
           .cpu1_ready_o   (imem_ready[C1]),
@@ -386,181 +379,21 @@ module datapath #(
   endgenerate
 
   // -------------------------------------------------------------------------
-  // Fast Collective Interconnect (2-Cycle Registered-Input Shared ALU)
+  // Fast Collective Interconnect (collective.sv)
   // -------------------------------------------------------------------------
-  logic [               3:0] coll_eff_mask    [0:NUM_CORES-1];
-  logic [               1:0] coll_src_core    [0:NUM_CORES-1];
-  logic [     NUM_CORES-1:0] coll_req;
-  logic [     NUM_CORES-1:0] coll_group_rdy;
-  logic [               1:0] coll_lead_core;
-  logic [               3:0] coll_active_mask;
-  logic [`COLL_OP_WIDTH-1:0] coll_active_op;
-  logic [              31:0] coll_shared_res;
-
-  (* keep *)logic [     NUM_CORES-1:0] coll_done_q;
-  (* keep *)logic [               3:0] coll_mask_q;
-  (* keep *)logic [`COLL_OP_WIDTH-1:0] coll_op_q;
-  (* keep *)logic [              31:0] coll_data_q      [0:NUM_CORES-1];
-  (* keep *)logic [               1:0] coll_src_q       [0:NUM_CORES-1];
-  (* keep *)logic [              31:0] coll_cmp01_q;
-  (* keep *)logic [              31:0] coll_cmp23_q;
-
-  // Per-core pre-flipped comparator operands (depend only on local coll_op[c] and coll_data[c],
-  // NOT on rd2/coll_meta/coll_group_rdy) so pairwise 32-bit comparisons ge_01 and ge_23 run
-  // in parallel with rd2 regfile read and barrier matching in Stage 1.
-  (* keep *)logic [              31:0] coll_cmp_in      [0:NUM_CORES-1];
-  (* keep *)logic                      coll_ge_01;
-  (* keep *)logic                      coll_ge_23;
-
-  generate
-    for (c = 0; c < NUM_CORES; c++) begin : gen_coll_meta
-      logic        c_signed_cmp;
-      logic        c_min_cmp;
-      logic [31:0] c_flip_mask;
-
-      assign c_signed_cmp = (coll_op[c] == `COLL_MAX) || (coll_op[c] == `COLL_MIN);
-      assign c_min_cmp = (coll_op[c] == `COLL_MIN) || (coll_op[c] == `COLL_MINU);
-      assign c_flip_mask = {c_signed_cmp ^ c_min_cmp, {31{c_min_cmp}}};
-      assign coll_cmp_in[c] = coll_data[c] ^ c_flip_mask;
-
-      assign coll_eff_mask[c] = (coll_meta[c][3:0] == 4'b0000) ? 4'b1111 : coll_meta[c][3:0];
-      assign coll_src_core[c] = coll_meta[c][5:4];
-      assign coll_req[c]      = inst_vld[c] && is_coll[c] && (coll_op[c] != `COLL_CORE_ID) && !coll_done_q[c];
-    end
-  endgenerate
-
-  assign coll_ge_01 = (coll_cmp_in[0] >= coll_cmp_in[1]);
-  assign coll_ge_23 = (coll_cmp_in[2] >= coll_cmp_in[3]);
-
-  always_comb begin
-    for (int i = 0; i < NUM_CORES; i++) begin
-      if (coll_req[i] && coll_eff_mask[i][i]) begin
-        coll_group_rdy[i] = 1'b1;
-        for (int k = 0; k < NUM_CORES; k++) begin
-          if (coll_eff_mask[i][k] && (!coll_req[k] || (coll_eff_mask[k] != coll_eff_mask[i]))) begin
-            coll_group_rdy[i] = 1'b0;
-          end
-        end
-      end else begin
-        coll_group_rdy[i] = 1'b0;
-      end
-    end
-
-    if (coll_group_rdy[0]) begin
-      coll_lead_core   = 2'd0;
-      coll_active_mask = coll_eff_mask[0];
-    end else if (coll_group_rdy[1]) begin
-      coll_lead_core   = 2'd1;
-      coll_active_mask = coll_eff_mask[1];
-    end else if (coll_group_rdy[2]) begin
-      coll_lead_core   = 2'd2;
-      coll_active_mask = coll_eff_mask[2];
-    end else if (coll_group_rdy[3]) begin
-      coll_lead_core   = 2'd3;
-      coll_active_mask = coll_eff_mask[3];
-    end else begin
-      coll_lead_core   = 2'd0;
-      coll_active_mask = 4'b0000;
-    end
-
-    coll_active_op = coll_op[coll_lead_core];
-
-    for (int i = 0; i < NUM_CORES; i++) begin
-      if (coll_op[i] == `COLL_CORE_ID) begin
-        coll_ready[i] = 1'b1;
-      end else begin
-        coll_ready[i] = coll_done_q[i];
-      end
-    end
-  end
-
-  always_ff @(posedge clk) begin
-    if (!rst_n_1x) begin
-      coll_done_q  <= 4'b0000;
-      coll_mask_q  <= 4'b0000;
-      coll_op_q    <= {`COLL_OP_WIDTH{1'b0}};
-      coll_cmp01_q <= 32'd0;
-      coll_cmp23_q <= 32'd0;
-      for (int k = 0; k < NUM_CORES; k++) begin
-        coll_data_q[k] <= 32'd0;
-        coll_src_q[k]  <= 2'd0;
-      end
-    end else if (|coll_group_rdy) begin
-      logic in_and_op;
-      logic sel_c0;
-      logic sel_c2;
-
-      in_and_op = (coll_active_op == `COLL_AND);
-      sel_c0    = coll_active_mask[0] && (!coll_active_mask[1] || coll_ge_01);
-      sel_c2    = coll_active_mask[2] && (!coll_active_mask[3] || coll_ge_23);
-
-      coll_done_q  <= coll_active_mask;
-      coll_mask_q  <= coll_active_mask;
-      coll_op_q    <= coll_active_op;
-      coll_cmp01_q <= sel_c0 ? coll_cmp_in[0] : (coll_active_mask[1] ? coll_cmp_in[1] : 32'd0);
-      coll_cmp23_q <= sel_c2 ? coll_cmp_in[2] : (coll_active_mask[3] ? coll_cmp_in[3] : 32'd0);
-      for (int k = 0; k < NUM_CORES; k++) begin
-        coll_data_q[k] <= coll_active_mask[k] ? coll_data[k] : {32{in_and_op}};
-        coll_src_q[k]  <= coll_src_core[k];
-      end
-    end else begin
-      coll_done_q <= 4'b0000;
-    end
-  end
-
-  always_comb begin
-    logic        is_signed_cmp;
-    logic        is_min_cmp;
-    logic [31:0] flip_mask;
-    logic        ge_final;
-    logic        sel_01;
-    logic [31:0] k_best;
-
-    is_signed_cmp = (coll_op_q == `COLL_MAX) || (coll_op_q == `COLL_MIN);
-    is_min_cmp    = (coll_op_q == `COLL_MIN) || (coll_op_q == `COLL_MINU);
-    flip_mask     = {is_signed_cmp ^ is_min_cmp, {31{is_min_cmp}}};
-
-    ge_final      = (coll_cmp01_q >= coll_cmp23_q);
-    sel_01        = (|coll_mask_q[1:0]) && (!(|coll_mask_q[3:2]) || ge_final);
-    k_best        = sel_01 ? coll_cmp01_q : coll_cmp23_q;
-
-    case (coll_op_q)
-      `COLL_BARRIER: coll_shared_res = {28'd0, coll_mask_q};
-      `COLL_ADD:
-      coll_shared_res = (coll_data_q[0] + coll_data_q[1]) + (coll_data_q[2] + coll_data_q[3]);
-      `COLL_MAX, `COLL_MIN, `COLL_MAXU, `COLL_MINU: coll_shared_res = k_best ^ flip_mask;
-      `COLL_XOR:
-      coll_shared_res = (coll_data_q[0] ^ coll_data_q[1]) ^ (coll_data_q[2] ^ coll_data_q[3]);
-      `COLL_OR:
-      coll_shared_res = (coll_data_q[0] | coll_data_q[1]) | (coll_data_q[2] | coll_data_q[3]);
-      `COLL_AND:
-      coll_shared_res = (coll_data_q[0] & coll_data_q[1]) & (coll_data_q[2] & coll_data_q[3]);
-      `COLL_BALLOT:
-      coll_shared_res = {
-        28'd0,
-        coll_data_q[3] != 32'd0,
-        coll_data_q[2] != 32'd0,
-        coll_data_q[1] != 32'd0,
-        coll_data_q[0] != 32'd0
-      };
-      `COLL_ALLGATHER_B:
-      coll_shared_res = {
-        coll_data_q[3][7:0], coll_data_q[2][7:0], coll_data_q[1][7:0], coll_data_q[0][7:0]
-      };
-      default: coll_shared_res = 32'd0;
-    endcase
-
-    for (int i = 0; i < NUM_CORES; i++) begin
-      logic [1:0] s;
-      s = coll_src_q[i];
-      case (coll_op[i])
-        `COLL_CORE_ID: coll_rdata[i] = {30'd0, i[1:0]};
-        `COLL_SHUFFLE: coll_rdata[i] = coll_data_q[s];
-        `COLL_SCATTER_B: coll_rdata[i] = {24'd0, coll_data_q[s][i*8+:8]};
-        default: coll_rdata[i] = coll_shared_res;
-      endcase
-    end
-  end
+  collective #(
+      .NUM_CORES(NUM_CORES)
+  ) u_collective (
+      .clk       (clk),
+      .rst_n     (rst_n_1x),
+      .inst_vld  (inst_vld),
+      .is_coll   (is_coll),
+      .coll_op   (coll_op),
+      .coll_data (coll_data),
+      .coll_meta (coll_meta),
+      .coll_rdata(coll_rdata),
+      .coll_ready(coll_ready)
+  );
 
   // -------------------------------------------------------------------------
   // 8-Port Round-Robin SDRAM Arbiter (Ports 0..3: LSU[0..3], Ports 4..7: IMiss[0..3])
@@ -572,14 +405,10 @@ module datapath #(
   logic [MEM_ADDR_W-1:0] port_addr       [0:NUM_ARB_PORTS-1];
   logic [DATA_WIDTH-1:0] port_din        [0:NUM_ARB_PORTS-1];
   logic [           3:0] port_wmask      [0:NUM_ARB_PORTS-1];
-  logic [CORE_MEM_W-1:0] imiss_local_addr[    0:NUM_CORES-1];
 
   generate
     for (c = 0; c < NUM_CORES; c++) begin : gen_arb_ports
       localparam logic [1:0] CORE_BANK = c[1:0];
-
-      // Recover original 26-bit fetch address from row-partitioned ic_ram_addr
-      assign imiss_local_addr[c] = {1'b0, ic_ram_addr[c][25:10], ic_ram_addr[c][8:0]};
 
       // Port c: LSU[c]
       assign port_valid[c] = lsu_sdram_valid[c];
@@ -589,7 +418,7 @@ module datapath #(
 
       // Port 4 + c: IMiss[c]
       assign port_valid[4+c] = ic_ram_valid[c];
-      assign port_addr[4+c] = {imiss_local_addr[c][25:21], CORE_BANK, imiss_local_addr[c][20:0]};
+      assign port_addr[4+c] = {ic_ram_addr[c][25:21], CORE_BANK, ic_ram_addr[c][20:0]};
       assign port_din[4+c] = 32'd0;
       assign port_wmask[4+c] = 4'b0000;
     end
@@ -597,6 +426,8 @@ module datapath #(
 
   logic                  arb_busy;
   (* keep *)logic [           2:0] arb_grant_q;
+  logic [           1:0] arb_burst_cnt;
+  logic                  sdram_burst4_q;
   logic [           2:0] rr_ptr;
   logic                  any_req;
   logic [           2:0] pick_idx;
@@ -619,32 +450,47 @@ module datapath #(
 
   always_ff @(posedge clk) begin
     if (!rst_n_1x) begin
-      arb_busy      <= 1'b0;
-      arb_grant_q   <= 3'd0;
-      rr_ptr        <= 3'd0;
-      sdram_addr_q  <= {MEM_ADDR_W{1'b0}};
-      sdram_din_q   <= 32'd0;
-      sdram_wmask_q <= 4'b0000;
+      arb_busy       <= 1'b0;
+      arb_grant_q    <= 3'd0;
+      arb_burst_cnt  <= 2'd0;
+      sdram_burst4_q <= 1'b0;
+      rr_ptr         <= 3'd0;
+      sdram_addr_q   <= {MEM_ADDR_W{1'b0}};
+      sdram_din_q    <= 32'd0;
+      sdram_wmask_q  <= 4'b0000;
     end else if (!arb_busy) begin
       if (any_req) begin
-        arb_busy      <= 1'b1;
-        arb_grant_q   <= pick_idx;
-        sdram_addr_q  <= port_addr[pick_idx];
-        sdram_din_q   <= port_din[pick_idx];
-        sdram_wmask_q <= port_wmask[pick_idx];
+        arb_busy       <= 1'b1;
+        arb_grant_q    <= pick_idx;
+        arb_burst_cnt  <= 2'd0;
+        sdram_burst4_q <= pick_idx[2];
+        sdram_addr_q   <= port_addr[pick_idx];
+        sdram_din_q    <= port_din[pick_idx];
+        sdram_wmask_q  <= port_wmask[pick_idx];
       end
     end else begin
-      if (sdram_ready || !port_valid[arb_grant_q]) begin
-        arb_busy <= 1'b0;
-        rr_ptr   <= arb_grant_q + 3'd1;
+      if (!port_valid[arb_grant_q]) begin
+        arb_busy       <= 1'b0;
+        sdram_burst4_q <= 1'b0;
+        rr_ptr         <= arb_grant_q + 3'd1;
+      end else if (sdram_ready) begin
+        if (sdram_burst4_q && (arb_burst_cnt != 2'd3)) begin
+          arb_burst_cnt     <= arb_burst_cnt + 2'd1;
+          sdram_addr_q[3:2] <= arb_burst_cnt + 2'd1;
+        end else begin
+          arb_busy       <= 1'b0;
+          sdram_burst4_q <= 1'b0;
+          rr_ptr         <= arb_grant_q + 3'd1;
+        end
       end
     end
   end
 
-  assign sdram_valid = arb_busy;
-  assign sdram_addr  = sdram_addr_q;
-  assign sdram_din   = sdram_din_q;
-  assign sdram_wmask = sdram_wmask_q;
+  assign sdram_valid  = arb_busy;
+  assign sdram_burst4 = sdram_burst4_q;
+  assign sdram_addr   = sdram_addr_q;
+  assign sdram_din    = sdram_din_q;
+  assign sdram_wmask  = sdram_wmask_q;
 
   generate
     for (c = 0; c < NUM_CORES; c++) begin : gen_arb_resp
@@ -662,14 +508,10 @@ module datapath #(
   logic _unused_ok;
   assign _unused_ok = &{
     1'b0,
-    imem_addr[0][31:25],
-    imem_addr[1][31:25],
-    imem_addr[2][31:25],
-    imem_addr[3][31:25],
-    ic_ram_addr[0][9],
-    ic_ram_addr[1][9],
-    ic_ram_addr[2][9],
-    ic_ram_addr[3][9],
+    imem_addr[0][31:26],
+    imem_addr[1][31:26],
+    imem_addr[2][31:26],
+    imem_addr[3][31:26],
     lsu_resp_load[0],
     lsu_resp_load[1],
     lsu_resp_load[2],

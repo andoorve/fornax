@@ -26,31 +26,34 @@ module datapath_tb;
   logic [31:0] sdram_din;
   logic [ 3:0] sdram_wmask;
   logic        sdram_valid;
+  logic        sdram_burst4;
   logic [31:0] sdram_dout = 32'd0;
   logic        sdram_ready = 1'b0;
 
   datapath #(
       .RESET_VECTOR(32'h0000_0000)
   ) u_dut (
-      .clk        (clk),
-      .clk_2x     (clk_2x),
-      .clk_div_en (clk_div_en),
-      .rst_n      (rst_n),
-      .sdram_addr (sdram_addr),
-      .sdram_din  (sdram_din),
-      .sdram_wmask(sdram_wmask),
-      .sdram_valid(sdram_valid),
-      .sdram_dout (sdram_dout),
-      .sdram_ready(sdram_ready)
+      .clk         (clk),
+      .clk_2x      (clk_2x),
+      .clk_div_en  (clk_div_en),
+      .rst_n       (rst_n),
+      .sdram_addr  (sdram_addr),
+      .sdram_din   (sdram_din),
+      .sdram_wmask (sdram_wmask),
+      .sdram_valid (sdram_valid),
+      .sdram_burst4(sdram_burst4),
+      .sdram_dout  (sdram_dout),
+      .sdram_ready (sdram_ready)
   );
 
   // Per-core SDRAM bank model:
   //   - bank = sdram_addr[22:21] (Core 0..3)
   //   - chip = sdram_addr[27:25] (Chip 0..7, mapped from local_addr[25:23])
   //   - word = sdram_addr[10:2]  (512 words per bank to cover PC >= 0x200 MPMD + SMC region)
-  logic [31:0] mem             [0:3] [0:511];
-  logic [31:0] last_chip_seen  [0:3];
+  logic [31:0] mem               [0:3] [0:511];
+  logic [31:0] last_chip_seen    [0:3];
   logic [ 1:0] wait_cnt = 2'd0;
+  logic [ 1:0] burst_beat = 2'd0;
   logic [ 1:0] req_bank;
   logic [ 2:0] req_chip;
   logic [ 8:0] req_word;
@@ -64,15 +67,21 @@ module datapath_tb;
       sdram_ready <= 1'b0;
       sdram_dout  <= 32'd0;
       wait_cnt    <= 2'd0;
+      burst_beat  <= 2'd0;
       for (int c = 0; c < 4; c++) last_chip_seen[c] <= 32'd0;
     end else begin
       sdram_ready <= 1'b0;
-      if (sdram_valid && !sdram_ready) begin
+      if (sdram_valid && sdram_burst4 && (burst_beat != 2'd0)) begin
+        sdram_ready <= 1'b1;
+        sdram_dout  <= mem[req_bank][{req_word[8:2], burst_beat}];
+        burst_beat  <= burst_beat + 2'd1;
+      end else if (sdram_valid && !sdram_ready) begin
         if (wait_cnt == 2'd1) begin
           sdram_ready <= 1'b1;
           wait_cnt    <= 2'd0;
           if (sdram_wmask == 4'b0000) begin
-            sdram_dout <= mem[req_bank][req_word];
+            sdram_dout <= mem[req_bank][sdram_burst4?{req_word[8:2], 2'b00} : req_word];
+            burst_beat <= sdram_burst4 ? 2'd1 : 2'd0;
           end else begin
             if (req_word == 9'd65) last_chip_seen[req_bank] <= {29'd0, req_chip};
             if (sdram_wmask[0]) mem[req_bank][req_word][7:0] <= sdram_din[7:0];
@@ -84,7 +93,8 @@ module datapath_tb;
           wait_cnt <= wait_cnt + 2'd1;
         end
       end else begin
-        wait_cnt <= 2'd0;
+        wait_cnt   <= 2'd0;
+        burst_beat <= 2'd0;
       end
     end
   end

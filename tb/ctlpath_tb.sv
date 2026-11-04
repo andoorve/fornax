@@ -111,7 +111,7 @@ module ctlpath_tb;
     alu_zero = 0;
     check_ctl(1'b0, 1'b1, 1'b0, `WB_SEL_ALU, 1'b0, "bgeu_taken");
     funct3   = 3'h2;
-    alu_zero = 0;
+    alu_zero = 1;  // backend forces alu_zero=1 for invalid funct3
     check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_ALU, 1'b0, "br_invalid_f3");
     is_branch = 0;
 

@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 700" font-family="ui-monospace, Menlo, monospace" font-size="13">
+  <defs>
+    <marker id="ar" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+      <path d="M0,0 L8,3.5 L0,7 z" fill="#333"/>
+    </marker>
+  </defs>
+
+  <rect width="1320" height="700" fill="#ffffff"/>
+
+  <text x="20" y="30" font-size="16" font-weight="bold">chip_core — high-level RTL structure</text>
+  <text x="20" y="50" fill="#555">src/chip_core.sv · src/datapath.sv — external clk = SDRAM domain (2x); cpu clock gated to 1x</text>
+
+  <g stroke="#333" stroke-width="1.5" fill="none">
+    <!-- clk: pin -> sync box, branch down to sdram_ctrl (2x) -->
+    <line x1="20" y1="240" x2="90"  y2="240" marker-end="url(#ar)"/>
+    <polyline points="20,240 20,640 1050,640 1050,478" marker-end="url(#ar)"/>
+    <line x1="80" y1="245" x2="80" y2="245"/>
+    <!-- rst_n: pin -> sync box -->
+    <line x1="20" y1="300" x2="90"  y2="300" marker-end="url(#ar)"/>
+    <!-- sync box -> datapath -->
+    <line x1="280" y1="255" x2="330" y2="255" marker-end="url(#ar)"/>
+    <line x1="280" y1="325" x2="330" y2="325" marker-end="url(#ar)"/>
+    <!-- datapath <-> bridge <-> sdram_ctrl -->
+    <line x1="890" y1="210" x2="950" y2="210" marker-end="url(#ar)"/>
+    <line x1="1050" y1="250" x2="1050" y2="328" marker-end="url(#ar)"/>
+    <line x1="1150" y1="400" x2="1210" y2="400" marker-end="url(#ar)"/>
+    <!-- core stubs -> shared bus -> banks -->
+    <line x1="400" y1="340" x2="400" y2="395"/>
+    <line x1="540" y1="340" x2="540" y2="395"/>
+    <line x1="680" y1="340" x2="680" y2="395"/>
+    <line x1="820" y1="340" x2="820" y2="395"/>
+    <line x1="342" y1="395" x2="877" y2="395" stroke-width="2.5"/>
+    <line x1="470" y1="395" x2="470" y2="430"/>
+    <line x1="750" y1="395" x2="750" y2="430"/>
+  </g>
+
+  <!-- pin labels -->
+  <text x="20" y="228">clk (2x)</text>
+  <text x="20" y="288">rst_n</text>
+  <text x="300" y="632" fill="#555">ext clk (2x)</text>
+  <text x="305" y="247" font-size="10" text-anchor="middle">clk_cpu (1x)</text>
+  <text x="305" y="317" font-size="10" text-anchor="middle">rst_n_dp</text>
+  <text x="920" y="200" font-size="10" text-anchor="middle">mem bus</text>
+  <text x="610" y="388" font-size="10" text-anchor="middle" fill="#555">per-core imem / sp req–rdy bus (TDM)</text>
+
+  <!-- clock / reset block -->
+  <g>
+    <rect x="90" y="210" width="190" height="150" fill="#e8f0fe" stroke="#36c"/>
+    <text x="185" y="240" text-anchor="middle" font-weight="bold">clk / rst domain</text>
+    <text x="185" y="268" text-anchor="middle" font-size="12">reset sync (2 FF)</text>
+    <text x="185" y="290" text-anchor="middle" font-size="12">2:1 toggle divider</text>
+    <text x="185" y="312" text-anchor="middle" font-size="12">ICG gate</text>
+    <text x="185" y="338" text-anchor="middle" font-size="11" fill="#555">outputs: clk_cpu (1x),</text>
+    <text x="185" y="352" text-anchor="middle" font-size="11" fill="#555">rst_n_dp / rst_n_sdram</text>
+  </g>
+
+  <!-- datapath frame -->
+  <rect x="330" y="90" width="560" height="480" fill="#f4f8ff" stroke="#36c"/>
+  <text x="345" y="110" font-weight="bold">datapath (NUM_CORES = 4, in-order pipe per core)</text>
+
+  <!-- cores -->
+  <g font-size="12">
+    <!-- core[0] -->
+    <rect x="342" y="130" width="115" height="210" fill="#fff" stroke="#99a"/>
+    <text x="399" y="147" text-anchor="middle" font-weight="bold">core[0]</text>
+    <rect x="352" y="154" width="95" height="34" fill="#fff" stroke="#aab"/><text x="399" y="176" text-anchor="middle">fetch</text>
+    <rect x="352" y="192" width="95" height="34" fill="#fff" stroke="#aab"/><text x="399" y="214" text-anchor="middle">backend</text>
+    <rect x="352" y="230" width="95" height="34" fill="#fff" stroke="#aab"/><text x="399" y="252" text-anchor="middle">ctlpath</text>
+    <rect x="352" y="268" width="95" height="34" fill="#fff" stroke="#aab"/><text x="399" y="290" text-anchor="middle">lsu</text>
+    <!-- core[1] -->
+    <rect x="482" y="130" width="115" height="210" fill="#fff" stroke="#99a"/>
+    <text x="539" y="147" text-anchor="middle" font-weight="bold">core[1]</text>
+    <rect x="492" y="154" width="95" height="34" fill="#fff" stroke="#aab"/><text x="539" y="176" text-anchor="middle">fetch</text>
+    <rect x="492" y="192" width="95" height="34" fill="#fff" stroke="#aab"/><text x="539" y="214" text-anchor="middle">backend</text>
+    <rect x="492" y="230" width="95" height="34" fill="#fff" stroke="#aab"/><text x="539" y="252" text-anchor="middle">ctlpath</text>
+    <rect x="492" y="268" width="95" height="34" fill="#fff" stroke="#aab"/><text x="539" y="290" text-anchor="middle">lsu</text>
+    <!-- core[2] -->
+    <rect x="622" y="130" width="115" height="210" fill="#fff" stroke="#99a"/>
+    <text x="679" y="147" text-anchor="middle" font-weight="bold">core[2]</text>
+    <rect x="632" y="154" width="95" height="34" fill="#fff" stroke="#aab"/><text x="679" y="176" text-anchor="middle">fetch</text>
+    <rect x="632" y="192" width="95" height="34" fill="#fff" stroke="#aab"/><text x="679" y="214" text-anchor="middle">backend</text>
+    <rect x="632" y="230" width="95" height="34" fill="#fff" stroke="#aab"/><text x="679" y="252" text-anchor="middle">ctlpath</text>
+    <rect x="632" y="268" width="95" height="34" fill="#fff" stroke="#aab"/><text x="679" y="290" text-anchor="middle">lsu</text>
+    <!-- core[3] -->
+    <rect x="762" y="130" width="115" height="210" fill="#fff" stroke="#99a"/>
+    <text x="819" y="147" text-anchor="middle" font-weight="bold">core[3]</text>
+    <rect x="772" y="154" width="95" height="34" fill="#fff" stroke="#aab"/><text x="819" y="176" text-anchor="middle">fetch</text>
+    <rect x="772" y="192" width="95" height="34" fill="#fff" stroke="#aab"/><text x="819" y="214" text-anchor="middle">backend</text>
+    <rect x="772" y="230" width="95" height="34" fill="#fff" stroke="#aab"/><text x="819" y="252" text-anchor="middle">ctlpath</text>
+    <rect x="772" y="268" width="95" height="34" fill="#fff" stroke="#aab"/><text x="819" y="290" text-anchor="middle">lsu</text>
+  </g>
+
+  <!-- shared banks -->
+  <g text-anchor="middle" font-size="12">
+    <rect x="350" y="430" width="240" height="110" fill="#fff3e6" stroke="#c80"/>
+    <text x="470" y="455" font-weight="bold">I$0 — icache (TDM, 2x clk)</text>
+    <text x="470" y="480">SP0 — scratchpad (TDM, 2x clk)</text>
+    <text x="470" y="510" fill="#555">shared: core[0] + core[1]</text>
+    <text x="470" y="528" fill="#555">hard-partitioned rows per core</text>
+
+    <rect x="630" y="430" width="240" height="110" fill="#fff3e6" stroke="#c80"/>
+    <text x="750" y="455" font-weight="bold">I$1 — icache (TDM, 2x clk)</text>
+    <text x="750" y="480">SP1 — scratchpad (TDM, 2x clk)</text>
+    <text x="750" y="510" fill="#555">shared: core[2] + core[3]</text>
+    <text x="750" y="528" fill="#555">hard-partitioned rows per core</text>
+  </g>
+
+  <!-- handshake bridge -->
+  <g text-anchor="middle">
+    <rect x="950" y="150" width="200" height="100" fill="#eaf7ea" stroke="#3a3"/>
+    <text x="1050" y="182" font-weight="bold">1x ↔ 2x handshake bridge</text>
+    <text x="1050" y="205" font-size="12">req latched @ 2x, held</text>
+    <text x="1050" y="223" font-size="12">ready/dout captured @ 1x</text>
+  </g>
+
+  <!-- sdram_ctrl -->
+  <g text-anchor="middle">
+    <rect x="950" y="330" width="200" height="140" fill="#fdeaea" stroke="#a33"/>
+    <text x="1050" y="365" font-weight="bold">sdram_ctrl</text>
+    <text x="1050" y="390" font-size="12">(runs on ext clk, 2x)</text>
+    <text x="1050" y="415" font-size="11" fill="#555">init / row–col timing / DM</text>
+    <text x="1050" y="432" font-size="11" fill="#555">cfg bus tied off</text>
+  </g>
+
+  <!-- pads -->
+  <g text-anchor="middle" font-size="10">
+    <rect x="1210" y="330" width="105" height="200" fill="#f3f3f3" stroke="#555"/>
+    <text x="1262" y="350" font-weight="bold" font-size="11">bidir pads [44:0]</text>
+    <text x="1262" y="372">[15:0] DQ&lt;15:0&gt;</text>
+    <text x="1262" y="390">[28:16] A&lt;12:0&gt;</text>
+    <text x="1262" y="408">[32:31] DQM</text>
+    <text x="1262" y="424">[30:29] BA</text>
+    <text x="1262" y="440">[37:33] CKE/WEN/…/CSN</text>
+    <text x="1262" y="456">[38] SDRAM CLK</text>
+    <text x="1262" y="472">[39] init_done</text>
+    <text x="1262" y="488">[42:40] cs_id</text>
+  </g>
+
+  <!-- misc pins -->
+  <text x="35" y="668" font-size="11" fill="#555">input_in[*]: pu=0, pd=1 (tied)</text>
+  <text x="35" y="684" font-size="11" fill="#555">analog: pass-through</text>
+</svg>

@@ -189,8 +189,8 @@ module fetch_tb;
     branch_taken  <= 1'b1;
     branch_target <= 32'h0000_0300;
     @(posedge clk);
-    branch_taken  <= 1'b0;
-    stall          = 1'b0;
+    branch_taken <= 1'b0;
+    stall = 1'b0;
     expect_retire(32'h300);
     expect_retire_next_cycle(32'h304);
 
@@ -201,7 +201,7 @@ module fetch_tb;
     branch_taken  <= 1'b1;
     branch_target <= 32'h0000_0400;
     @(posedge clk);
-    branch_taken  <= 1'b0;
+    branch_taken <= 1'b0;
     repeat (2) begin
       @(negedge clk);
       if (inst_vld !== 1'b0) begin
@@ -228,7 +228,7 @@ module fetch_tb;
       @(posedge clk);
       @(negedge clk);
     end
-    stall      = 1'b1;
+    stall = 1'b1;
     imem_ready <= 1'b0;
     repeat (3) begin
       @(posedge clk);
@@ -238,7 +238,7 @@ module fetch_tb;
         errors = errors + 1;
       end
     end
-    stall      = 1'b0;
+    stall = 1'b0;
     imem_ready <= 1'b1;
     @(posedge clk);  // accept 0x408
     expect_retire(32'h40C);
@@ -252,9 +252,9 @@ module fetch_tb;
     @(negedge clk);
     branch_taken  <= 1'b1;
     branch_target <= 32'h0000_0600;
-    stall          = 1'b1;  // stall high during bubble (vld_r=0): must still latch 0x600
+    stall = 1'b1;  // stall high during bubble (vld_r=0): must still latch 0x600
     @(posedge clk);
-    branch_taken  <= 1'b0;
+    branch_taken <= 1'b0;
     repeat (2) @(posedge clk);  // allow 0x600 to latch into present slot while stall=1
     @(negedge clk);
     if (!inst_vld || pc !== 32'h600 || inst !== 32'hA000_0600) begin

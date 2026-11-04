@@ -44,12 +44,8 @@ module ctlpath (
 
   assign is_mem = is_load | is_store;
 
-  control_transfer u_ctrl_xfer (
-      .result_equal_zero(alu_zero),
-      .is_branch        (is_branch),
-      .inst_funct3      (funct3),
-      .take_branch      (take_branch)
-  );
+  // backend already resolves the branch condition per funct3; alu_zero = !condition
+  assign take_branch = is_branch & ~alu_zero;
 
   // Hold fetch while a valid load/store or collective is waiting for completion
   assign stall = inst_vld & ((is_mem & ~lsu_resp_valid) | (is_coll & ~coll_ready));
@@ -75,7 +71,7 @@ module ctlpath (
   end
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, lsu_req_ready, lsu_busy};
+  assign _unused_ok = &{1'b0, lsu_req_ready, lsu_busy, funct3};
 
 endmodule
 

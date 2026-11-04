@@ -91,8 +91,8 @@ module fetch #(
   (* keep *)logic [31:0] imem_addr_nobr;
   (* keep *)logic [31:0] pc_nobr;
 
-  assign can_accept     = !(vld_r && stall);
-  assign inst_latch_en  = imem_ready && can_accept && inflight_vld_r;
+  assign can_accept = !(vld_r && stall);
+  assign inst_latch_en = imem_ready && can_accept && inflight_vld_r;
 
   // Pre-compute non-branch next-state values so late-arriving branch_taken
   // only traverses a single final 2:1 mux stage at FF D pins.
@@ -100,7 +100,7 @@ module fetch #(
   // next needed word is held on the imem bus until decode un-stalls.
   assign imem_addr_nobr = !imem_ready ? imem_addr_r :
                           (can_accept ? (imem_addr_r + 32'd4) : (pc_r + 32'd4));
-  assign pc_nobr        = (vld_r && !stall) ? (pc_r + 32'd4) : pc_r;
+  assign pc_nobr = (vld_r && !stall) ? (pc_r + 32'd4) : pc_r;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin

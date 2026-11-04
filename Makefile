@@ -150,17 +150,18 @@ test: ## Run SystemVerilog unit testbenches
 	iverilog -g2012 -I src -I tb -o tb/alu_tb.vvp src/alu.sv tb/alu_tb.sv && vvp tb/alu_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/register_file_tb.vvp src/register_file.sv tb/register_file_tb.sv && vvp tb/register_file_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/decode_tb.vvp src/decode.sv src/extend.sv tb/decode_tb.sv && vvp tb/decode_tb.vvp
-	iverilog -g2012 -I src -I tb -o tb/ctlpath_tb.vvp src/ctlpath.sv src/control_transfer.sv tb/ctlpath_tb.sv && vvp tb/ctlpath_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/ctlpath_tb.vvp src/ctlpath.sv tb/ctlpath_tb.sv && vvp tb/ctlpath_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/backend_tb.vvp src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv tb/backend_tb.sv && vvp tb/backend_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/fetch_tb.vvp src/fetch.sv tb/fetch_tb.sv && vvp tb/fetch_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/icache_tb.vvp src/icache.sv src/cache_sram_I.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv tb/icache_tb.sv && vvp tb/icache_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/collective_tb.vvp src/collective.sv tb/collective_tb.sv && vvp tb/collective_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/lsu_tb.vvp src/lsu.sv src/scratchpad.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv tb/lsu_tb.sv && vvp tb/lsu_tb.vvp
-	iverilog -g2012 -I src -I tb -o tb/datapath_tb.vvp src/datapath.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/control_transfer.sv src/lsu.sv src/scratchpad.sv tb/datapath_tb.sv && vvp tb/datapath_tb.vvp
+	iverilog -g2012 -I src -I tb -o tb/datapath_tb.vvp src/datapath.sv src/collective.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv tb/datapath_tb.sv && vvp tb/datapath_tb.vvp
 	iverilog -g2012 -I src -I tb -DT5CL2 -o tb/sdram_ctrl_tb.vvp src/sdram_ctrl.sv tb/W9825G6KH.v tb/sdram_ctrl_tb.sv && vvp tb/sdram_ctrl_tb.vvp
 .PHONY: test
 
 run-prog: ## Assemble PROG=<file.s> (or use HEX=<file.hex>) and run on 4-core prog_tb
 	@if [ -n "$(PROG)" ]; then python3 scripts/asm.py "$(PROG)" -o tb/prog.hex; fi
-	iverilog -g2012 -I src -I tb -o tb/prog_tb.vvp src/datapath.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/control_transfer.sv src/lsu.sv src/scratchpad.sv tb/prog_tb.sv
+	iverilog -g2012 -I src -I tb -o tb/prog_tb.vvp src/datapath.sv src/collective.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv tb/prog_tb.sv
 	vvp tb/prog_tb.vvp +HEX=$(if $(HEX),$(HEX),tb/prog.hex) $(PLUSARGS)
 .PHONY: run-prog

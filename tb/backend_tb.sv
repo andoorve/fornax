@@ -232,6 +232,12 @@ module backend_tb;
       $display("FAIL BGEU taken (unsigned x6 >= x1): alu_zero=%b", alu_zero);
       errors = errors + 1;
     end
+    inst = {1'b0, 6'h0, 5'd1, 5'd1, 3'h2, 5'h0, `OP_BRANCH};  // reserved funct3
+    #1;
+    if (alu_zero !== 1'b1) begin
+      $display("FAIL invalid branch funct3 not taken: alu_zero=%b", alu_zero);
+      errors = errors + 1;
+    end
 
     if (errors == 0) $display("backend_tb: ALL PASS");
     else begin

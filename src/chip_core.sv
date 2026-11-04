@@ -117,7 +117,10 @@ module chip_core #(
 `endif
 
   // 1:2 clock-ratio handshake bridge (datapath @ 1x clk_cpu <-> sdram_ctrl @ 2x clk)
+  logic        dp_mem_burst4;
   logic        req_valid_2x;
+  logic        req_burst4_2x;
+  logic        req_done_2x;
   logic [27:0] req_addr_2x;
   logic [31:0] req_din_2x;
   logic [ 3:0] req_wmask_2x;
@@ -127,22 +130,29 @@ module chip_core #(
 
   always_ff @(posedge clk) begin
     if (!rst_n_sdram) begin
-      req_valid_2x <= 1'b0;
-      req_addr_2x  <= 28'd0;
-      req_din_2x   <= 32'd0;
-      req_wmask_2x <= 4'd0;
-      ready_hold   <= 1'b0;
-      dout_hold    <= 32'd0;
+      req_valid_2x  <= 1'b0;
+      req_burst4_2x <= 1'b0;
+      req_done_2x   <= 1'b0;
+      req_addr_2x   <= 28'd0;
+      req_din_2x    <= 32'd0;
+      req_wmask_2x  <= 4'd0;
+      ready_hold    <= 1'b0;
+      dout_hold     <= 32'd0;
     end else begin
-      req_valid_2x <= dp_mem_valid && !dp_ready_1x;
-      req_addr_2x  <= mem_addr;
-      req_din_2x   <= mem_din;
-      req_wmask_2x <= mem_wmask;
-      if (!req_valid_2x) begin
-        ready_hold <= 1'b0;
+      req_valid_2x  <= dp_mem_valid;
+      req_burst4_2x <= dp_mem_burst4;
+      req_addr_2x   <= mem_addr;
+      req_din_2x    <= mem_din;
+      req_wmask_2x  <= mem_wmask;
+      if (!dp_mem_valid || !req_valid_2x) begin
+        req_done_2x <= 1'b0;
+        ready_hold  <= 1'b0;
       end else if (ctrl_mem_ready) begin
-        ready_hold <= 1'b1;
-        dout_hold  <= ctrl_mem_dout;
+        req_done_2x <= 1'b1;
+        ready_hold  <= 1'b1;
+        dout_hold   <= ctrl_mem_dout;
+      end else if (clk_div_en) begin
+        ready_hold <= 1'b0;
       end
     end
   end
@@ -153,30 +163,31 @@ module chip_core #(
       dp_ready_1x <= 1'b0;
       dp_dout_1x  <= 32'd0;
     end else begin
-      dp_ready_1x <= ready_hold && !dp_ready_1x;
+      dp_ready_1x <= ready_hold;
       dp_dout_1x  <= dout_hold;
     end
   end
 
-  assign ctrl_mem_valid = req_valid_2x && !ready_hold;
+  assign ctrl_mem_valid = req_valid_2x && !req_done_2x;
   assign dp_mem_ready   = dp_ready_1x;
   assign dp_mem_dout    = dp_dout_1x;
 
   datapath u_datapath (
-      .clk        (clk_cpu),
-      .clk_2x     (clk),
-      .clk_div_en (clk_div_en),
-      .rst_n      (rst_n_datapath),
+      .clk         (clk_cpu),
+      .clk_2x      (clk),
+      .clk_div_en  (clk_div_en),
+      .rst_n       (rst_n_datapath),
 `ifdef USE_POWER_PINS
-      .VDD        (VDD),
-      .VSS        (VSS),
+      .VDD         (VDD),
+      .VSS         (VSS),
 `endif
-      .sdram_addr (mem_addr),
-      .sdram_din  (mem_din),
-      .sdram_wmask(mem_wmask),
-      .sdram_valid(dp_mem_valid),
-      .sdram_dout (dp_mem_dout),
-      .sdram_ready(dp_mem_ready)
+      .sdram_addr  (mem_addr),
+      .sdram_din   (mem_din),
+      .sdram_wmask (mem_wmask),
+      .sdram_valid (dp_mem_valid),
+      .sdram_burst4(dp_mem_burst4),
+      .sdram_dout  (dp_mem_dout),
+      .sdram_ready (dp_mem_ready)
   );
 
   sdram_ctrl u_sdram_ctrl (
@@ -186,6 +197,7 @@ module chip_core #(
       .din         (req_din_2x),
       .wmask       (req_wmask_2x),
       .valid       (ctrl_mem_valid),
+      .burst4      (req_burst4_2x),
       .dout        (ctrl_mem_dout),
       .ready       (ctrl_mem_ready),
       .init_done   (sdram_init_done),

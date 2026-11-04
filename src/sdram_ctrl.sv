@@ -49,6 +49,7 @@ module sdram_ctrl #(
     input  logic [31:0] din,
     input  logic [ 3:0] wmask,
     input  logic        valid,
+    input  logic        burst4,
     output logic [31:0] dout,
     output logic        ready,
     output logic        init_done,
@@ -216,6 +217,9 @@ module sdram_ctrl #(
   logic [31:0] dout_nxt;
   logic update_ready, update_ready_nxt;
   logic init_done_nxt;
+  logic [1:0] rd_beat_cnt, rd_beat_cnt_nxt;
+  logic [1:0] cmd_beat_cnt, cmd_beat_cnt_nxt;
+  logic cmd_phase, cmd_phase_nxt;
 
   logic [15:0] ref_timer, ref_timer_nxt;
   logic [3:0] ref_credit, ref_credit_nxt;
@@ -297,6 +301,9 @@ module sdram_ctrl #(
       oe              <= 1'b0;
       saddr           <= 13'h0;
       update_ready    <= 1'b0;
+      rd_beat_cnt     <= 2'd0;
+      cmd_beat_cnt    <= 2'd0;
+      cmd_phase       <= 1'b0;
       cke             <= 1'b0;
       cfg_rdata       <= 32'h0;
       cfg_done        <= 1'b0;
@@ -345,6 +352,9 @@ module sdram_ctrl #(
       oe              <= oe_nxt;
       saddr           <= saddr_nxt;
       update_ready    <= update_ready_nxt;
+      rd_beat_cnt     <= rd_beat_cnt_nxt;
+      cmd_beat_cnt    <= cmd_beat_cnt_nxt;
+      cmd_phase       <= cmd_phase_nxt;
       cke             <= cke_nxt;
 
       ref_timer       <= ref_timer_nxt;
@@ -398,6 +408,9 @@ module sdram_ctrl #(
     dq_nxt              = dq;
     oe_nxt              = 1'b0;
     update_ready_nxt    = update_ready;
+    rd_beat_cnt_nxt     = rd_beat_cnt;
+    cmd_beat_cnt_nxt    = cmd_beat_cnt;
+    cmd_phase_nxt       = cmd_phase;
 
     bank_open_valid_nxt = bank_open_valid;
     for (int i = 0; i < NUM_TOTAL_BANKS; i = i + 1) begin
@@ -637,14 +650,17 @@ module sdram_ctrl #(
       end
 
       READ_CMD: begin
-        command_nxt   = CMD_READ;
-        dqm_nxt       = 2'b00;
-        ba_nxt        = cur_bank_w;
-        cs_id_nxt     = cur_chip_w;
-        saddr_nxt     = pol_keep_open ? col_ko : col_ap;
-        wait_cnt_nxt  = 16'(cap_cas_lat) + 16'(cap_read_extra_cyc);
+        command_nxt = CMD_READ;
+        dqm_nxt = 2'b00;
+        ba_nxt = cur_bank_w;
+        cs_id_nxt = cur_chip_w;
+        saddr_nxt = burst4 ? {3'b000, addr[10:4], 3'b000} : (pol_keep_open ? col_ko : col_ap);
+        rd_beat_cnt_nxt = 2'd0;
+        cmd_beat_cnt_nxt = burst4 ? 2'd1 : 2'd0;
+        cmd_phase_nxt = 1'b0;
+        wait_cnt_nxt = 16'(cap_cas_lat) + 16'(cap_read_extra_cyc);
         ret_state_nxt = READ_L;
-        state_nxt     = WAIT_STATE;
+        state_nxt = WAIT_STATE;
       end
 
       READ_L: begin
@@ -654,12 +670,20 @@ module sdram_ctrl #(
       end
 
       READ_H: begin
-        dqm_nxt          = 2'b00;
-        dout_nxt[31:16]  = dq_rd;
-        wait_cnt_nxt     = pol_keep_open ? 16'd1 : tim_trp_cyc;
-        update_ready_nxt = 1'b1;
-        ret_state_nxt    = IDLE;
-        state_nxt        = WAIT_STATE;
+        dqm_nxt         = 2'b00;
+        dout_nxt[31:16] = dq_rd;
+        if (burst4 && (rd_beat_cnt != 2'd3)) begin
+          ready_nxt       = 1'b1;
+          rd_beat_cnt_nxt = rd_beat_cnt + 2'd1;
+          state_nxt       = READ_L;
+        end else begin
+          rd_beat_cnt_nxt  = 2'd0;
+          wait_cnt_nxt     = pol_keep_open ? 16'd1 : tim_trp_cyc;
+          ready_nxt        = burst4;
+          update_ready_nxt = !burst4;
+          ret_state_nxt    = IDLE;
+          state_nxt        = WAIT_STATE;
+        end
       end
 
       WRITE_L: begin
@@ -740,6 +764,22 @@ module sdram_ctrl #(
         state_nxt = IDLE;
       end
     endcase
+
+    if (cmd_beat_cnt != 2'd0) begin
+      if (!cmd_phase) begin
+        cmd_phase_nxt = 1'b1;
+      end else begin
+        command_nxt = CMD_READ;
+        dqm_nxt = 2'b00;
+        ba_nxt = cur_bank_w;
+        cs_id_nxt = cur_chip_w;
+        saddr_nxt = {
+          2'b00, (!pol_keep_open && (cmd_beat_cnt == 2'd3)), addr[10:4], cmd_beat_cnt, 1'b0
+        };
+        cmd_phase_nxt = 1'b0;
+        cmd_beat_cnt_nxt = cmd_beat_cnt + 2'd1;
+      end
+    end
   end
 
   logic _unused_ok;

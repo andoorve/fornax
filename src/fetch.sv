@@ -81,7 +81,6 @@ module fetch #(
 
   logic        can_accept;  // Present slot is empty or being consumed by decode
   logic        inst_latch_en;
-  logic        branch_latch;  // branch_taken and its target beat is being latched from the bus
   logic        rewind;
   logic [31:0] want;  // PC of the next word fetch needs to latch
   logic [31:0] want_next;
@@ -97,17 +96,13 @@ module fetch #(
 
   assign can_accept    = !(vld_r && stall);
   assign want          = vld_r ? (pc_r + 32'd4) : pc_r;
-  // The redirect guards the latch: on a branch cycle the pipe still offers
-  // the pre-redirect stream's next word (the fall-through), which the decoded
-  // branch abandons — taking it would label the wrong instruction. Exception:
-  // when the branch target IS the beat arriving now (target == want), that
-  // beat is the target itself — latch it and the redirect is zero-bubble.
-  assign inst_latch_en = imem_ready && can_accept && aligned_r &&
-                         (!branch_taken || branch_target == want);
-  assign branch_latch  = branch_taken && inst_latch_en;
-  assign want_next     = inst_latch_en ? (want + 32'd4) :
-                         branch_taken ? branch_target : want;
-  assign vld_next      = inst_latch_en || (!branch_taken && (vld_r && stall));
+  // branch_taken guards the latch: on the redirect cycle the pipe still
+  // offers the pre-redirect stream's next word (the fall-through), which the
+  // decoded branch abandons — taking it would label the wrong instruction.
+  assign inst_latch_en = imem_ready && can_accept && aligned_r && !branch_taken;
+  assign want_next     = branch_taken ? branch_target :
+                         inst_latch_en ? (want + 32'd4) : want;
+  assign vld_next      = !branch_taken && (inst_latch_en || (vld_r && stall));
 
   // Bus park: when the consumer stalls or the pipe is not delivering, park
   // the bus at `want` so the needed word is first in line at un-stall (no-op
@@ -138,13 +133,11 @@ module fetch #(
       if (inst_latch_en) begin
         inst_r <= imem_rdata;
       end
-      // Redirect: if the target beat was just latched off the bus, the bus
-      // simply keeps streaming (nobr advance). Otherwise re-point plainly;
-      // the target's word arrives one or two cycles later and the imem's
-      // cert gate suppresses the stale drain beat.
-      imem_addr_r <= branch_taken ? (branch_latch ? imem_addr_nobr :
-                                    branch_target) :
-                      imem_addr_nobr;
+      // Redirect: clear the slot and re-point the bus at the target plainly.
+      // The imem's cert gate suppresses the stale drain beat and alignment
+      // re-derives off the new target; the penalty is a uniform 2 cycles
+      // regardless of target distance.
+      imem_addr_r <= branch_taken ? branch_target : imem_addr_nobr;
       pc_r        <= branch_taken ? branch_target : pc_nobr;
       vld_r       <= vld_next;
       aligned_r   <= (imem_addr_r == want_next);

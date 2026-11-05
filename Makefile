@@ -147,6 +147,7 @@ format-check: ## Check formatting without modifying files
 	@for f in $(FORMAT_FILES); do verible-verilog-format --inplace=false - <"$$f" | diff -q "$$f" - >/dev/null || { echo "not formatted: $$f"; exit 1; }; done && echo "format-check: PASS"
 
 test: ## Run SystemVerilog unit testbenches
+	rm -f tb/*.vvp tb/*.vcd
 	iverilog -g2012 -I src -I tb -o tb/alu_tb.vvp src/alu.sv tb/alu_tb.sv && vvp tb/alu_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/register_file_tb.vvp src/register_file.sv tb/register_file_tb.sv && vvp tb/register_file_tb.vvp
 	iverilog -g2012 -I src -I tb -o tb/decode_tb.vvp src/decode.sv src/extend.sv tb/decode_tb.sv && vvp tb/decode_tb.vvp

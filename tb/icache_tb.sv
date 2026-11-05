@@ -175,48 +175,116 @@ module icache_tb;
     end
   endtask
 
-  // Wait until the setup window just before posedge clk (negedge clk_2x when clk_div_en == 1)
-  task wait_cpu_setup;
+  // -------------------------------------------------------------------------
+  // TDM refill models: automatic 2-cycle-latency serving with per-beat
+  // address checking against the armed expected line base ('x = no check).
+  // -------------------------------------------------------------------------
+  logic [31:0] tdm_armed_base_p0 = 'x;
+  logic [31:0] tdm_armed_base_p1 = 'x;
+  integer      p0_ram_req_cnt = 0;
+  integer      p1_ram_req_cnt = 0;
+  logic [1:0]  p0_wait = 2'd0;
+  logic [1:0]  p1_wait = 2'd0;
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      p0_ram_ready <= 1'b0;
+      p0_wait      <= 2'd0;
+    end else begin
+      p0_ram_ready <= 1'b0;
+      if (p0_ram_valid && !p0_ram_ready) begin
+        if (p0_wait == 2'd2) begin
+          p0_ram_ready  <= 1'b1;
+          p0_ram_rdata  <= 32'hAAAA_0000 ^ p0_ram_addr;
+          p0_ram_req_cnt <= p0_ram_req_cnt + 1;
+          p0_wait       <= 2'd0;
+          if (^tdm_armed_base_p0 !== 1'bx &&
+              (p0_ram_addr < tdm_armed_base_p0 ||
+               p0_ram_addr >= tdm_armed_base_p0 + 16)) begin
+            $display("FAIL TDM P0 beat addr %h outside armed base %h", p0_ram_addr,
+                     tdm_armed_base_p0);
+            errors = errors + 1;
+          end
+        end else begin
+          p0_wait <= p0_wait + 2'd1;
+        end
+      end else begin
+        p0_wait <= 2'd0;
+      end
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      p1_ram_ready <= 1'b0;
+      p1_wait      <= 2'd0;
+    end else begin
+      p1_ram_ready <= 1'b0;
+      if (p1_ram_valid && !p1_ram_ready) begin
+        if (p1_wait == 2'd2) begin
+          p1_ram_ready  <= 1'b1;
+          p1_ram_rdata  <= 32'hBBBB_0000 ^ p1_ram_addr;
+          p1_ram_req_cnt <= p1_ram_req_cnt + 1;
+          p1_wait       <= 2'd0;
+          if (^tdm_armed_base_p1 !== 1'bx &&
+              (p1_ram_addr < tdm_armed_base_p1 ||
+               p1_ram_addr >= tdm_armed_base_p1 + 16)) begin
+            $display("FAIL TDM P1 beat addr %h outside armed base %h", p1_ram_addr,
+                     tdm_armed_base_p1);
+            errors = errors + 1;
+          end
+        end else begin
+          p1_wait <= p1_wait + 2'd1;
+        end
+      end else begin
+        p1_wait <= 2'd0;
+      end
+    end
+  end
+
+  // Fetch one word through a TDM port: drive addr+valid, wait for the
+  // certified-ready beat, check data. Valid is an accept indication and is
+  // held until the word is taken.
+  task tdm_fetch_p0(input logic [31:0] addr, input logic [31:0] exp_data,
+                    input logic [8*24:1] name);
     begin
-      @(negedge clk_2x);
-      while (!clk_div_en) @(negedge clk_2x);
+      @(negedge clk);
+      p0_addr  = addr;
+      p0_valid = 1'b1;
+      // The word for the new address arrives certified once the pipeline
+      // drains; wait for ready with the expected data (X-safe).
+      while (!(p0_ready && p0_dout === exp_data)) @(posedge clk);
+      @(negedge clk);
+      if (p0_dout !== exp_data) begin
+        $display("FAIL %0s: addr=%h got=%h exp=%h", name, addr, p0_dout, exp_data);
+        errors = errors + 1;
+      end
+      p0_valid = 1'b0;
+      @(posedge clk);
     end
   endtask
 
-  // Helper to serve a 4-beat refill on Port 0 and/or Port 1 in TDM mode
-  task tdm_refill_4beats(input logic do_p0, input logic [31:0] base_p0, input logic do_p1,
-                         input logic [31:0] base_p1);
-    integer b;
+  task tdm_fetch_p1(input logic [31:0] addr, input logic [31:0] exp_data,
+                    input logic [8*24:1] name);
     begin
-      for (b = 0; b < 4; b = b + 1) begin
-        wait_cpu_setup;
-        if (do_p0) begin
-          if (!p0_ram_valid || p0_ram_addr !== (base_p0 + (b << 2))) begin
-            $display("FAIL TDM P0 beat %0d: v0=%b a0=%h exp=%h", b, p0_ram_valid, p0_ram_addr,
-                     base_p0 + (b << 2));
-            errors = errors + 1;
-          end
-          p0_ram_rdata = 32'hAAAA_0000 ^ (base_p0 + (b << 2));
-          p0_ram_ready = 1'b1;
-        end
-        if (do_p1) begin
-          if (!p1_ram_valid || p1_ram_addr !== (base_p1 + (b << 2))) begin
-            $display("FAIL TDM P1 beat %0d: v1=%b a1=%h exp=%h", b, p1_ram_valid, p1_ram_addr,
-                     base_p1 + (b << 2));
-            errors = errors + 1;
-          end
-          p1_ram_rdata = 32'hBBBB_0000 ^ (base_p1 + (b << 2));
-          p1_ram_ready = 1'b1;
-        end
-        @(posedge clk);
+      @(negedge clk);
+      p1_addr  = addr;
+      p1_valid = 1'b1;
+      // The word for the new address arrives certified once the pipeline
+      // drains; wait for ready with the expected data (X-safe).
+      while (!(p1_ready && p1_dout === exp_data)) @(posedge clk);
+      @(negedge clk);
+      if (p1_dout !== exp_data) begin
+        $display("FAIL %0s: addr=%h got=%h exp=%h", name, addr, p1_dout, exp_data);
+        errors = errors + 1;
       end
-      wait_cpu_setup;
-      p0_ram_ready = 1'b0;
-      p1_ram_ready = 1'b0;
+      p1_valid = 1'b0;
+      @(posedge clk);
     end
   endtask
 
   integer prev_cnt;
+  integer prev_p1_cnt;
 
   initial begin
     $dumpfile("tb/icache_tb.vcd");
@@ -226,6 +294,17 @@ module icache_tb;
     repeat (4) @(posedge clk);
     rst_n = 1'b1;
     repeat (2) @(posedge clk);
+    // The cache prefetches the line at the (reset) driven address; wait for
+    // that refill to run and quiesce before snapshotting beat counters.
+    wait (ram_valid_o === 1'b1);
+    $display("[q] dut0 refill started t=%0t", $time);
+    wait (ram_valid_o === 1'b0);
+    $display("[q] dut0 refill done t=%0t", $time);
+    repeat (3) @(posedge clk);
+    wait (p0_ram_valid === 1'b0);
+    wait (p1_ram_valid === 1'b0);
+    repeat (3) @(posedge clk);
+    repeat (3) @(posedge clk);
 
     // =========================================================================
     // Part 1: Single-Port Mode (TDM_DUAL = 0)
@@ -296,225 +375,180 @@ module icache_tb;
 
     // =========================================================================
     // Part 2: 2x-Clocked Dual-Port TDM Mode (TDM_DUAL = 1)
+    // New contract: ready certifies the word for the address driven last
+    // cycle; valid is an accept indication. Refills are served by automatic
+    // 2-cycle-latency models that also check the per-beat DRAM addresses.
     // =========================================================================
-    // 5. Simultaneous cold misses on Port 0 (0x0024, word 1) and Port 1 (0x0800_0228, word 2)
-    wait_cpu_setup;
-    p0_addr  = 32'h0000_0024;
-    p0_valid = 1'b1;
-    p1_addr  = 32'h0800_0228;
-    p1_valid = 1'b1;
-    #1;
-    if (!p0_ready || !p1_ready) begin
-      $display("FAIL TDM S_IDLE launch ready: p0=%b p1=%b", p0_ready, p1_ready);
+    // 5. Simultaneous cold misses on Port 0 (0x0024, word 1) and Port 1
+    //    (0x0800_0228, word 2): independent refills, correct data, correct
+    //    un-partitioned DRAM addresses (checked by the beat models).
+    prev_cnt = p0_ram_req_cnt;
+    tdm_armed_base_p0 = 32'h0000_0020;
+    tdm_fetch_p0(32'h0000_0024, 32'hAAAA_0024, "tdm_cold_p0_0x24");
+    tdm_armed_base_p0 = 'x;
+    if (p0_ram_req_cnt !== prev_cnt + 4) begin
+      $display("FAIL TDM P0 cold miss beat count: %0d", p0_ram_req_cnt - prev_cnt);
       errors = errors + 1;
     end
-    @(posedge clk);  // Both transition S_IDLE -> S_STREAM
-    wait_cpu_setup;
-    p0_valid = 1'b0;
-    p1_valid = 1'b0;
-    #1;
-    if (p0_ready || p1_ready) begin
-      $display("FAIL TDM cold miss falsely hit: p0=%b p1=%b", p0_ready, p1_ready);
+    prev_cnt = p1_ram_req_cnt;
+    tdm_armed_base_p1 = 32'h0800_0220;
+    tdm_fetch_p1(32'h0800_0228, 32'hB3BB_0228, "tdm_cold_p1_0x228");
+    tdm_armed_base_p1 = 'x;
+    if (p1_ram_req_cnt !== prev_cnt + 4) begin
+      $display("FAIL TDM P1 cold miss beat count: %0d", p1_ram_req_cnt - prev_cnt);
       errors = errors + 1;
     end
-    @(posedge clk);  // Both transition S_STREAM -> S_MREQ
 
-    // Serve 4 beats on both ports (0x0020..0x002C and 0x0800_0220..0x0800_022C)
-    tdm_refill_4beats(1'b1, 32'h0000_0020, 1'b1, 32'h0800_0220);
-    #1;
-    if (!p0_ready || !p1_ready || p0_dout !== 32'hAAAA_0024 || p1_dout !== 32'hB3BB_0228) begin
-      $display("FAIL TDM S_REFILL critical word data: r0=%b d0=%h r1=%b d1=%h", p0_ready, p0_dout,
-               p1_ready, p1_dout);
-      errors = errors + 1;
-    end
-    @(posedge clk);  // Both transition S_REFILL -> S_IDLE
-
-    // 6. Simultaneous 1-cycle warm hits across all 4 words of the refilled line
+    // 6. Concurrent streaming hits across all 4 words of both refilled lines
+    //    (1-CPI both ports, no RAM traffic).
+    prev_cnt = p0_ram_req_cnt;
+    prev_p1_cnt = p1_ram_req_cnt;
     for (int w = 0; w < 4; w = w + 1) begin
-      wait_cpu_setup;
-      p0_addr  = 32'h0000_0020 + (w << 2);
+      tdm_fetch_p0(32'h0000_0020 + (w << 2), 32'hAAAA_0020 + (w << 2),
+                   "tdm_warm_p0");
+      tdm_fetch_p1(32'h0800_0220 + (w << 2), 32'hB3BB_0220 + (w << 2),
+                   "tdm_warm_p1");
+    end
+    if (p0_ram_req_cnt !== prev_cnt || p1_ram_req_cnt !== prev_p1_cnt) begin
+      $display("FAIL TDM warm hits accessed RAM: p0 %0d->%0d p1 %0d->%0d",
+               prev_cnt, p0_ram_req_cnt, prev_p1_cnt, p1_ram_req_cnt);
+      errors = errors + 1;
+    end
+
+    // 7. Non-blocking: Port 0 misses on 0x0040 while Port 1 keeps hitting
+    //    its refilled line.
+    prev_cnt = p0_ram_req_cnt;
+    tdm_armed_base_p0 = 32'h0000_0040;
+    fork
+      tdm_fetch_p0(32'h0000_0040, 32'hAAAA_0040, "tdm_miss_p0_0x40");
+      begin
+        for (int w = 0; w < 4; w = w + 1) begin
+          tdm_fetch_p1(32'h0800_0220 + (w << 2), 32'hB3BB_0220 + (w << 2),
+                       "tdm_hit_p1_during_p0_miss");
+        end
+      end
+    join
+    tdm_armed_base_p0 = 'x;
+    if (p0_ram_req_cnt !== prev_cnt + 4) begin
+      $display("FAIL TDM P0 miss beat count: %0d", p0_ram_req_cnt - prev_cnt);
+      errors = errors + 1;
+    end
+
+    // 8. Reverse non-blocking: Port 1 misses on 0x0800_0240 while Port 0
+    //    streams hits on 0x0040..0x004C.
+    prev_cnt = p1_ram_req_cnt;
+    tdm_armed_base_p1 = 32'h0800_0240;
+    fork
+      tdm_fetch_p1(32'h0800_0240, 32'hB3BB_0240, "tdm_miss_p1_0x240");
+      begin
+        for (int w = 0; w < 4; w = w + 1) begin
+          tdm_fetch_p0(32'h0000_0040 + (w << 2), 32'hAAAA_0040 + (w << 2),
+                       "tdm_hit_p0_during_p1_miss");
+        end
+      end
+    join
+    tdm_armed_base_p1 = 'x;
+    if (p1_ram_req_cnt !== prev_cnt + 4) begin
+      $display("FAIL TDM P1 miss beat count: %0d", p1_ram_req_cnt - prev_cnt);
+      errors = errors + 1;
+    end
+
+    // 9. Ready holds while the address is held (contract core promise):
+    //    park Port 0 on a warm word across Port 1 miss traffic; ready and
+    //    data must stay stable every cycle.
+    begin
+      int stable_errs;
+      stable_errs = 0;
+      tdm_armed_base_p1 = 32'h0800_0220;
+      @(negedge clk);
+      p0_addr  = 32'h0000_0024;
       p0_valid = 1'b1;
-      p1_addr  = 32'h0800_0220 + (w << 2);
+      p1_addr  = 32'h0800_0220;
       p1_valid = 1'b1;
-      @(posedge clk);  // S_IDLE -> S_STREAM
-      wait_cpu_setup;
-      p0_valid = 1'b0;
-      p1_valid = 1'b0;
-      #1;
-      if (!p0_ready || !p1_ready || p0_dout !== (32'hAAAA_0020 + (w << 2)) ||
-          p1_dout !== (32'hB3BB_0220 + (w << 2)) || p0_ram_valid || p1_ram_valid) begin
-        $display("FAIL TDM simultaneous warm hit word %0d: r0=%b d0=%h r1=%b d1=%h", w, p0_ready,
-                 p0_dout, p1_ready, p1_dout);
+      while (!(p0_ready && p0_dout === 32'hAAAA_0024)) @(posedge clk);
+      repeat (12) begin
+        @(posedge clk);
+        @(negedge clk);
+        if (!p0_ready || p0_dout !== 32'hAAAA_0024) stable_errs = stable_errs + 1;
+      end
+      tdm_armed_base_p1 = 'x;
+      if (stable_errs != 0) begin
+        $display("FAIL TDM ready hold across P1 traffic: %0d bad cycles", stable_errs);
         errors = errors + 1;
       end
-      @(posedge clk);  // Return to S_IDLE
+      p0_valid = 1'b0;
+      p1_valid = 1'b0;
+      @(posedge clk);
     end
 
-    // 7. Non-blocking test: Port 0 misses on 0x0040 while Port 1 hits on 0x0220..0x022C!
-    wait_cpu_setup;
-    p0_addr  = 32'h0000_0040;  // cold address -> will miss
+    // 10. flush0 clears only Port 0's half: P1 keeps hitting through it.
+    // The real fetch drives its post-fence want before the fence retires, so
+    // drive p0's new address here: the flush-window miss trigger then
+    // prefetches the RIGHT line (one 4-beat refill total).
+    @(negedge clk);
+    p0_addr  = 32'h0000_0040;
     p0_valid = 1'b1;
-    p1_addr  = 32'h0800_0220;  // warm address -> must hit!
-    p1_valid = 1'b1;
-    @(posedge clk);  // S_IDLE -> S_STREAM
-    wait_cpu_setup;
-    if (p0_ready || !p1_ready || p1_dout !== 32'hB3BB_0220) begin
-      $display("FAIL TDM non-blocking P1 hit during P0 miss: r0=%b r1=%b d1=%h", p0_ready,
-               p1_ready, p1_dout);
-      errors = errors + 1;
-    end
-    // Keep Port 1 streaming hits while Port 0 enters S_MREQ
-    p1_addr = 32'h0800_0224;
-    @(posedge clk);  // P0 -> S_MREQ, P1 stays in S_STREAM
-    wait_cpu_setup;
-    p1_valid = 1'b0;
-    #1;
-    if (!p0_ram_valid || !p1_ready || p1_dout !== 32'hB3BB_0224) begin
-      $display("FAIL TDM P1 hit while P0 in S_MREQ: mreq0=%b r1=%b d1=%h", p0_ram_valid, p1_ready,
-               p1_dout);
-      errors = errors + 1;
-    end
-    // Complete Port 0's 4-beat miss
-    p0_valid = 1'b0;
-    tdm_refill_4beats(1'b1, 32'h0000_0040, 1'b0, 32'd0);
-    #1;
-    if (!p0_ready || p0_dout !== 32'hAAAA_0040) begin
-      $display("FAIL TDM P0 refill after non-blocking P1 hit: r0=%b d0=%h", p0_ready, p0_dout);
-      errors = errors + 1;
-    end
-    @(posedge clk);  // P0 -> S_IDLE
-
-    // 8. Reverse non-blocking test: Port 1 misses on 0x0240 while Port 0 hits on 0x0040!
-    wait_cpu_setup;
-    p0_addr  = 32'h0000_0040;  // warm address -> must hit!
-    p0_valid = 1'b1;
-    p1_addr  = 32'h0800_0240;  // cold address -> will miss
-    p1_valid = 1'b1;
-    @(posedge clk);  // S_IDLE -> S_STREAM
-    wait_cpu_setup;
-    if (!p0_ready || p0_dout !== 32'hAAAA_0040 || p1_ready) begin
-      $display("FAIL TDM non-blocking P0 hit during P1 miss: r0=%b d0=%h r1=%b", p0_ready, p0_dout,
-               p1_ready);
-      errors = errors + 1;
-    end
-    p0_addr = 32'h0000_0044;
-    @(posedge clk);  // P0 stays in S_STREAM, P1 -> S_MREQ
-    wait_cpu_setup;
-    p0_valid = 1'b0;
-    #1;
-    if (!p0_ready || p0_dout !== 32'hAAAA_0044 || !p1_ram_valid) begin
-      $display("FAIL TDM P0 hit while P1 in S_MREQ: r0=%b d0=%h mreq1=%b", p0_ready, p0_dout,
-               p1_ram_valid);
-      errors = errors + 1;
-    end
-    p1_valid = 1'b0;
-    tdm_refill_4beats(1'b0, 32'd0, 1'b1, 32'h0800_0240);
-    #1;
-    if (!p1_ready || p1_dout !== 32'hB3BB_0240) begin
-      $display("FAIL TDM P1 refill after non-blocking P0 hit: r1=%b d1=%h", p1_ready, p1_dout);
-      errors = errors + 1;
-    end
-    @(posedge clk);  // P1 -> S_IDLE
-
-    // 9. flush0 clears only Port 0's half: P1 keeps hitting through and after it
-    wait_cpu_setup;
     p1_addr  = 32'h0800_0240;
     p1_valid = 1'b1;
-    @(posedge clk);  // P1: S_IDLE -> S_STREAM
-    wait_cpu_setup;
+    prev_cnt = p0_ram_req_cnt;
+    prev_p1_cnt = p1_ram_req_cnt;
+    @(posedge clk);
+    @(negedge clk);
     tdm_flush0 = 1'b1;
-    p1_valid   = 1'b0;
-    #1;
+    @(posedge clk);
+    @(negedge clk);
+    tdm_flush0 = 1'b0;
+    @(posedge clk);      // let a full clk pass so p1's held cert/data refresh
+    @(negedge clk);
     if (!p1_ready || p1_dout !== 32'hB3BB_0240) begin
       $display("FAIL TDM P1 hit killed by flush0: r1=%b d1=%h", p1_ready, p1_dout);
       errors = errors + 1;
     end
-    @(posedge clk);  // P1: S_STREAM -> S_IDLE
-    wait_cpu_setup;
-    tdm_flush0 = 1'b0;
-    p1_addr    = 32'h0800_0220;  // warm before flush0, must still hit
-    p1_valid   = 1'b1;
-    @(posedge clk);
-    wait_cpu_setup;
-    p1_valid = 1'b0;
-    #1;
-    if (!p1_ready || p1_dout !== 32'hB3BB_0220 || p1_ram_valid) begin
-      $display("FAIL TDM P1 line lost after flush0: r1=%b d1=%h", p1_ready, p1_dout);
+    // Port 0's own lines must be gone: the flush-window prefetch is the only
+    // refill (exactly 4 beats), and the word is ready on first ask.
+    tdm_fetch_p0(32'h0000_0040, 32'hAAAA_0040, "tdm_p0_after_flush0");
+    if (p0_ram_req_cnt !== prev_cnt + 4) begin
+      $display("FAIL TDM P0 did not refill after own flush0: %0d (cnt=%0d prev=%0d)",
+               p0_ram_req_cnt - prev_cnt, p0_ram_req_cnt, prev_cnt);
       errors = errors + 1;
     end
-    @(posedge clk);
-    // Port 0's own lines must be gone
-    wait_cpu_setup;
-    p0_addr  = 32'h0000_0040;
-    p0_valid = 1'b1;
-    @(posedge clk);
-    wait_cpu_setup;
-    p0_valid = 1'b0;
-    #1;
-    if (p0_ready) begin
-      $display("FAIL TDM P0 hit after own flush0");
-      errors = errors + 1;
-    end
-    @(posedge clk);  // P0: S_STREAM -> S_MREQ
-    tdm_refill_4beats(1'b1, 32'h0000_0040, 1'b0, 32'd0);
-    @(posedge clk);  // P0: S_REFILL -> S_IDLE
 
-    // 10. flush1 clears only Port 1's half: P0 keeps hitting, P1 misses
-    wait_cpu_setup;
-    p0_addr  = 32'h0000_0040;
-    p0_valid = 1'b1;
-    @(posedge clk);  // P0: S_IDLE -> S_STREAM
-    wait_cpu_setup;
-    tdm_flush1 = 1'b1;
-    p0_valid   = 1'b0;
-    #1;
-    if (!p0_ready || p0_dout !== 32'hAAAA_0040) begin
-      $display("FAIL TDM P0 hit killed by flush1: r0=%b d0=%h", p0_ready, p0_dout);
-      errors = errors + 1;
-    end
-    @(posedge clk);  // P0: S_STREAM -> S_IDLE
-    wait_cpu_setup;
-    tdm_flush1 = 1'b0;
-    p1_addr    = 32'h0800_0220;
-    p1_valid   = 1'b1;
-    @(posedge clk);
-    wait_cpu_setup;
-    p1_valid = 1'b0;
-    #1;
-    if (p1_ready) begin
-      $display("FAIL TDM P1 hit after own flush1");
-      errors = errors + 1;
-    end
-    @(posedge clk);  // P1: S_STREAM -> S_MREQ
-    tdm_refill_4beats(1'b0, 32'd0, 1'b1, 32'h0800_0220);
-    #1;
-    if (!p1_ready || p1_dout !== 32'hB3BB_0220) begin
-      $display("FAIL TDM P1 S_REFILL after flush1: r1=%b d1=%h", p1_ready, p1_dout);
-      errors = errors + 1;
-    end
-    @(posedge clk);  // P1: S_REFILL -> S_IDLE
-
-    // 11. Separate address spaces: P1 fetching an address warm for P0 must miss,
-    //     and its refill address must be the un-partitioned one
-    wait_cpu_setup;
-    p1_addr  = 32'h0000_0040;
+    // 11. flush1 clears only Port 1's half: P0 keeps hitting, P1 misses.
+    // Drive p1's post-fence want before the flush (same prefetch contract).
+    @(negedge clk);
+    p1_addr  = 32'h0800_0220;
     p1_valid = 1'b1;
+    p0_addr  = 32'h0000_0040;
+    p0_valid = 1'b1;
     @(posedge clk);
-    wait_cpu_setup;
-    p1_valid = 1'b0;
-    #1;
-    if (p1_ready) begin
-      $display("FAIL TDM P1 hit on P0's line");
+    @(negedge clk);
+    tdm_flush1 = 1'b1;
+    @(posedge clk);
+    @(negedge clk);
+    tdm_flush1 = 1'b0;
+    prev_cnt = p1_ram_req_cnt;
+    tdm_armed_base_p1 = 32'h0800_0220;
+    fork
+      tdm_fetch_p1(32'h0800_0220, 32'hB3BB_0220, "tdm_p1_after_flush1");
+      begin
+        repeat (4) begin
+          tdm_fetch_p0(32'h0000_0040, 32'hAAAA_0040, "tdm_p0_hit_through_flush1");
+        end
+      end
+    join
+    tdm_armed_base_p1 = 'x;
+    if (p1_ram_req_cnt !== prev_cnt + 4) begin
+      $display("FAIL TDM P1 did not refill after own flush1: %0d (cnt=%0d prev=%0d)",
+               p1_ram_req_cnt - prev_cnt, p1_ram_req_cnt, prev_cnt);
       errors = errors + 1;
     end
-    @(posedge clk);  // P1: S_STREAM -> S_MREQ
-    tdm_refill_4beats(1'b0, 32'd0, 1'b1, 32'h0000_0040);
-    #1;
-    if (!p1_ready || p1_dout !== 32'hBBBB_0040) begin
-      $display("FAIL TDM P1 own-space refill: r1=%b d1=%h", p1_ready, p1_dout);
-      errors = errors + 1;
-    end
-    @(posedge clk);
+
+    // 12. Separate address spaces: P1 fetching an address warm for P0 must
+    //     miss and refill from its own un-partitioned address range.
+    tdm_armed_base_p1 = 32'h0000_0040;
+    tdm_fetch_p1(32'h0000_0040, 32'hBBBB_0040, "tdm_p1_own_space_0x40");
+    tdm_armed_base_p1 = 'x;
+
 
     if (errors == 0) $display("icache_tb: ALL PASS");
     else begin

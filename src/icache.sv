@@ -18,6 +18,25 @@
  * limitations under the License.
  */
 
+// Direct-mapped instruction cache, 32-bit imem port, line-refill from DRAM.
+//
+// Contract with the fetch unit (certified ready, skew-1):
+//   * cpu_ready_o=1 => cpu_dout_o is the word read from SRAM for cpu*_addr_i
+//     driven on the previous cycle, and it stays stable while that address is
+//     held. After the driven address changes, ready is low for >=1 cycle.
+//   * cpu_valid_i = consumer accept ("the core can take a word this cycle").
+//   * The SRAM read port is never enabled explicitly: reads happen every
+//     cycle, so certification is a property of the read pipeline, checked by
+//     comparing the row tag coming out against the tag of the address whose
+//     read is in flight (pend*_q). Per-word tags also disambiguate the two
+//     TDM ports sharing one 2x-clocked SRAM.
+//
+// Misses: certification fails on an invalid/mismatching line while fetch's
+// address lineage continues ({pend, pend+4}) -> capture the line, stream
+// WORDS_PER_LINE beats from DRAM into the SRAM rows, then serve. Fetch
+// rewinds its bus to `want` on the ready drop, so the first post-refill SRAM
+// read is exactly the word it is waiting for (+1 cycle vs a bypass beat).
+
 `default_nettype none
 
 module icache #(
@@ -80,8 +99,6 @@ module icache #(
   logic                  sram_we;
   logic [          31:0] sram_wdata;
 
-  logic [  TAG_BITS-1:0] tag;
-
   localparam integer HASH_WIDTH = (HASH_XOR_HI >= HASH_XOR_LO) ? (HASH_XOR_HI - HASH_XOR_LO + 1) : 0;
 
   logic _unused_sram_addr;
@@ -134,6 +151,7 @@ module icache #(
   logic [ADDR_WIDTH-1:0] cpu0_addr;
   assign cpu0_addr = (TDM_DUAL == 0) ? cpu_addr_i : part_addr(cpu_addr_i, 1'b0);
 
+  logic [TAG_BITS-1:0] tag;
   logic [IDX_BITS-1:0] idx;
   assign idx = {calc_idx(sram_addr[ADDR_WIDTH-1:OFFSET_BITS]), sram_addr[OFFSET_BITS-1:2]};
   assign tag = sram_addr[ADDR_WIDTH-1 : OFFSET_BITS+SET_BITS];
@@ -154,11 +172,8 @@ module icache #(
 
   logic [        31:0] cache_rdata;
   logic [TAG_BITS-1:0] cache_tag_out;
-  logic                cache_re;
   logic                cache_we;
   logic [        31:0] cache_wdata;
-  logic [        31:0] p0_rdata;
-  logic                p0_hit;
 
   cache_sram_I #(
       .NUM_LINES (SRAM_ROWS),
@@ -181,84 +196,89 @@ module icache #(
   );
 
   logic [     NUM_SETS-1:0] valid0;
-  logic [   ADDR_WIDTH-1:0] addr_q;
-  logic [             31:0] refill_data_q;
+  logic [   ADDR_WIDTH-1:0] addr_q;  // Refill target word (== fetch's want at miss trigger)
   logic [WORD_OFF_BITS-1:0] fill_cnt;
   logic                     p0_last_beat;
-  logic                     p0_valid_q;
 
-  logic [     SET_BITS-1:0] p0_req_idx;
   logic [     SET_BITS-1:0] p0_saved_idx;
-  logic [     TAG_BITS-1:0] p0_saved_tag;
-  assign p0_req_idx   = calc_idx(cpu0_addr[ADDR_WIDTH-1:OFFSET_BITS]);
   assign p0_saved_idx = calc_idx(addr_q[ADDR_WIDTH-1:OFFSET_BITS]);
-  assign p0_saved_tag = addr_q[ADDR_WIDTH-1 : OFFSET_BITS+SET_BITS];
   assign p0_last_beat = (fill_cnt == WORD_OFF_BITS'(WORDS_PER_LINE - 1));
 
-  localparam logic [1:0] S_IDLE = 2'd0, S_STREAM = 2'd1, S_MREQ = 2'd2, S_REFILL = 2'd3;
+  localparam logic S_STREAM = 1'b0, S_MREQ = 1'b1;
 
-  logic [1:0] state, next_state;
+  // -------------------------------------------------------------------------
+  // Port 0: skew-1 certification pipeline.
+  // pend0_q = the address whose SRAM word is on the bus this cycle (the read
+  // issued last cycle). ready certifies dout against it; a certification
+  // failure while fetch's address lineage continues ({pend, pend+4}) is a miss.
+  // -------------------------------------------------------------------------
+  logic [ADDR_WIDTH-1:0] pend0_q;
+  logic [ADDR_WIDTH-1:0] pend0_p4_q;
+  logic                  pend0_rd_q;     // That slot was a CPU read, not a fill write
+  logic                  pend0_valid_q;  // Its line was valid at read time
+  logic                  flush_q;
+
+  logic                  p0_cert;        // Completed inside the generate (TDM samples at 2x)
+  logic                  p0_cont;
+  logic                  p0_miss;
+
+
+  logic state, next_state;
+
+  assign p0_cont = (cpu0_addr == pend0_q) || (cpu0_addr == pend0_p4_q);
+  // The cache serves the line at the currently driven address; cpu_valid_i is
+  // an accept indication only and never gates refill (an address held without
+  // acceptance is still a request; refilling it early is a useful prefetch).
+  // Except during flush: the flush invalidates exactly the line a stale
+  // trigger would refill, so starting one there wastes a full DRAM burst and
+  // delays the consumer's real (post-redirect) request behind it.
+  assign p0_miss = (state == S_STREAM) && !flush && p0_cont && pend0_rd_q && !p0_cert;
+
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      state         <= S_IDLE;
+      state         <= S_STREAM;
       addr_q        <= '0;
-      refill_data_q <= 32'b0;
       fill_cnt      <= '0;
-      p0_valid_q    <= 1'b0;
+      pend0_q       <= '0;
+      pend0_p4_q    <= '0;
+      pend0_rd_q    <= 1'b0;
+      pend0_valid_q <= 1'b0;
+      flush_q       <= 1'b0;
     end else begin
       state <= next_state;
-      if (cache_re) addr_q <= cpu0_addr;
+      if (p0_miss) addr_q <= pend0_q;
       if (state != S_MREQ) begin
         fill_cnt <= '0;
       end else if (ram_ready_i) begin
         fill_cnt <= fill_cnt + 1'b1;
       end
-      if (state == S_MREQ && ram_ready_i && (fill_cnt == addr_q[OFFSET_BITS-1:2])) begin
-        refill_data_q <= ram_rdata_i;
-      end
-      if (flush) begin
-        p0_valid_q <= 1'b0;
-      end else if (cache_re) begin
-        p0_valid_q <= valid0[p0_req_idx];
-      end
+      pend0_q       <= cpu0_addr;
+      pend0_p4_q    <= cpu0_addr + 32'd4;
+      pend0_rd_q    <= (state != S_MREQ);
+      // Account for a fill completing this very cycle (valid0 writes at the
+      // same edge): without this, the first post-refill sample reads the old
+      // valid0 and spuriously re-triggers the miss.
+      pend0_valid_q <= valid0[calc_idx(cpu0_addr[ADDR_WIDTH-1:OFFSET_BITS])] ||
+                       (cache_we && p0_last_beat &&
+                        (p0_saved_idx == calc_idx(cpu0_addr[ADDR_WIDTH-1:OFFSET_BITS])));
+      flush_q       <= flush;
     end
   end
 
   always_comb begin
     next_state = state;
-    case (state)
-      S_IDLE: if (cpu_valid_i && !flush) next_state = S_STREAM;
-      S_STREAM:
-      if (flush) next_state = S_IDLE;
-      else if (p0_hit) next_state = cpu_valid_i ? S_STREAM : S_IDLE;
-      else next_state = S_MREQ;
-      S_MREQ: next_state = (ram_ready_i && p0_last_beat) ? S_REFILL : S_MREQ;
-      S_REFILL: next_state = (cpu_valid_i && !flush) ? S_STREAM : S_IDLE;
-      default: next_state = S_IDLE;
-    endcase
+    if (state == S_MREQ) begin
+      if (ram_ready_i && p0_last_beat) next_state = S_STREAM;
+    end else if (p0_miss) begin
+      next_state = S_MREQ;
+    end
   end
-
-  (* keep *)logic p0_stream_qual;
-  (* keep *)logic p0_base_ready;
-  (* keep *)logic p0_base_re;
-  (* keep *)logic p0_stream_re_qual;
-  (* keep *)logic p0_tag_match;
-
-  assign p0_stream_qual    = (state == S_STREAM) && !flush && p0_valid_q;
-  assign p0_base_ready = ((state == S_IDLE) && cpu_valid_i && !flush) || (state == S_REFILL);
-  assign p0_base_re = (((state == S_IDLE) || (state == S_REFILL)) && cpu_valid_i && !flush);
-  assign p0_stream_re_qual = p0_stream_qual && cpu_valid_i;
 
   logic [ADDR_WIDTH-1:0] p0_fill_addr;
   assign p0_fill_addr = {addr_q[ADDR_WIDTH-1:OFFSET_BITS], fill_cnt, 2'b00};
 
   always_comb begin
-    cpu_ready_o = p0_base_ready || (p0_stream_qual && p0_tag_match);
-    cpu_dout_o  = (state == S_REFILL) ? refill_data_q : p0_rdata;
-
     ram_valid_o = (state == S_MREQ);
-
-    cache_re    = p0_base_re || (p0_stream_re_qual && p0_tag_match);
     cache_we    = (state == S_MREQ) && ram_ready_i;
     cache_wdata = ram_rdata_i;
   end
@@ -266,7 +286,13 @@ module icache #(
   assign ram_addr_o = (TDM_DUAL == 0) ? p0_fill_addr : unpart_addr(p0_fill_addr);
 
   logic [ADDR_WIDTH-1:0] p0_sram_addr;
-  assign p0_sram_addr = (state == S_MREQ) ? p0_fill_addr : (cpu_valid_i ? cpu0_addr : addr_q);
+  assign p0_sram_addr = (state == S_MREQ) ? p0_fill_addr : cpu0_addr;
+
+  // Port-0 data: single-port serves straight from the SRAM output; TDM holds
+  // the word sampled in port 0's dout phase (the shared output carries port 1's
+  // word at the clk sampling edge).
+  logic [31:0] p0_dout_q;
+  assign cpu_dout_o = (TDM_DUAL == 0) ? cache_rdata : p0_dout_q;
 
   generate
     if (TDM_DUAL == 0) begin : g_single_port
@@ -282,9 +308,11 @@ module icache #(
       assign sram_addr    = p0_sram_addr;
       assign sram_we      = cache_we;
       assign sram_wdata   = cache_wdata;
-      assign p0_tag_match = (cache_tag_out == p0_saved_tag);
-      assign p0_hit       = p0_valid_q && p0_tag_match && !flush;
-      assign p0_rdata     = cache_rdata;
+
+      assign p0_cert      = pend0_rd_q && pend0_valid_q && !flush_q &&
+                            (cache_tag_out == pend0_q[ADDR_WIDTH-1 : OFFSET_BITS+SET_BITS]);
+
+      assign cpu_ready_o  = (state == S_STREAM) && p0_cert;
 
       assign cpu1_dout_o  = 32'b0;
       assign cpu1_ready_o = 1'b0;
@@ -292,60 +320,69 @@ module icache #(
       assign ram1_valid_o = 1'b0;
 
       logic _unused_tdm;
-      assign _unused_tdm = &{
-        1'b0,
-        clk_2x,
-        clk_div_en,
-        hold_clk_div_en,
-        rst_n_2x,
-        flush1_i,
-        cpu1_addr_i,
-        cpu1_valid_i,
-        ram1_rdata_i,
-        ram1_ready_i,
-        addr_q[1:0]
-      };
+      assign _unused_tdm = &{1'b0, cpu_valid_i, cpu1_valid_i, cpu1_addr_i, flush1_i,
+          clk_2x, clk_div_en, hold_clk_div_en, rst_n_2x,
+          ram1_rdata_i, ram1_ready_i};
     end else begin : g_tdm_dual
-      logic        p0_hit_hold;
-      logic [31:0] p0_rdata_hold;
+      // Port 0's word appears on the shared SRAM output during the half cycle
+      // after its slot (hold_clk_div_en == 0); hold the certification there.
+      logic p1_we_q;
+      logic p0_cert_c;
+
+
+      assign p0_cert_c = pend0_rd_q && pend0_valid_q && !flush_q &&
+                         (cache_tag_out == pend0_q[ADDR_WIDTH-1 : OFFSET_BITS+SET_BITS]);
 
       always_ff @(posedge clk_2x) begin
         if (!rst_n_2x) begin
-          p0_hit_hold   <= 1'b0;
-          p0_rdata_hold <= 32'b0;
-        end else if (!hold_clk_div_en) begin
-          p0_hit_hold   <= (cache_tag_out == p0_saved_tag);
-          p0_rdata_hold <= cache_rdata;
+          p0_cert   <= 1'b0;
+          p0_dout_q <= 32'b0;
+        // Skip sampling when port 0's own write (executed at the half-B edge)
+        // corrupts the shared output during this sampling half; the held value
+        // (previous slot's certified word) is the right one to keep.
+        end else if (!hold_clk_div_en && !cache_we) begin
+          p0_cert   <= p0_cert_c;
+          p0_dout_q <= cache_rdata;
         end
       end
 
-      assign p0_tag_match = p0_hit_hold;
-      assign p0_hit       = p0_valid_q && p0_hit_hold && !flush;
-      assign p0_rdata     = p0_rdata_hold;
-
+      // Port 1: full mirror of port 0, with complementary hold phase. Port 1's
+      // word appears on the shared output during hold_clk_div_en == 1 halves
+      // (the posedge clk edge samples the div=0 half, i.e. port 1's read
+      // result); hold cert + data there like port 0 does.
+      logic [   ADDR_WIDTH-1:0] cpu1_addr;
+      logic [   ADDR_WIDTH-1:0] pend1_q;
+      logic [   ADDR_WIDTH-1:0] pend1_p4_q;
+      logic                     pend1_rd_q;
+      logic                     pend1_valid_q;
+      logic                     flush1_q;
       logic [   ADDR_WIDTH-1:0] addr1_q;
-      logic [             31:0] refill1_data_q;
-      logic [             31:0] p1_wdata_q;
       logic [WORD_OFF_BITS-1:0] fill1_cnt;
       logic [WORD_OFF_BITS-1:0] p1_w_off_q;
+      logic [             31:0] p1_wdata_q;
       logic                     p1_last_beat;
-      logic [1:0] state1, next_state1;
-      logic                cache1_re;
-      logic                cache1_we;
-      logic                p1_we_q;
-      logic                p1_valid_q;
-      logic                p1_hit;
-      logic [        31:0] p1_rdata;
+      logic                     p1_cert;
+      logic                     p1_cont;
+      logic                     p1_miss;
+      logic                     state1, next_state1;
+      logic                     cache1_we;
 
-      logic [SET_BITS-1:0] p1_req_idx;
-      logic [SET_BITS-1:0] p1_saved_idx;
-      logic [TAG_BITS-1:0] p1_saved_tag;
-      logic [ADDR_WIDTH-1:0] cpu1_addr;
-      assign cpu1_addr    = part_addr(cpu1_addr_i, 1'b1);
-      assign p1_req_idx   = calc_idx(cpu1_addr[ADDR_WIDTH-1:OFFSET_BITS]);
-      assign p1_saved_idx = calc_idx(addr1_q[ADDR_WIDTH-1:OFFSET_BITS]);
-      assign p1_saved_tag = addr1_q[ADDR_WIDTH-1 : OFFSET_BITS+SET_BITS];
+      assign cpu1_addr = part_addr(cpu1_addr_i, 1'b1);
+
+      logic        p1_cert_c;
+      logic [31:0] p1_dout_q;
+
+      assign p1_cont  = (cpu1_addr == pend1_q) || (cpu1_addr == pend1_p4_q);
+      assign p1_cert_c = pend1_rd_q && pend1_valid_q && !flush1_q &&
+                         (cache_tag_out == pend1_q[ADDR_WIDTH-1 : OFFSET_BITS+SET_BITS]);
+      // Miss decision uses the coherent half-edge snapshot: pend1_* are
+      // registered at the half-edge that executed this op, and cert_c
+      // certifies that same op's result (on the bus during the div=1 half).
+      assign p1_miss  = (state1 == S_STREAM) && !flush1_i && p1_cont && pend1_rd_q && !p1_cert_c;
       assign p1_last_beat = (fill1_cnt == WORD_OFF_BITS'(WORDS_PER_LINE - 1));
+
+      logic [     SET_BITS-1:0] p1_saved_idx;
+      assign p1_saved_idx = calc_idx(addr1_q[ADDR_WIDTH-1:OFFSET_BITS]);
 
       logic _unused_addr_low;
       assign _unused_addr_low = &{1'b0, addr_q[1:0], addr1_q[1:0]};
@@ -362,34 +399,18 @@ module icache #(
         end
       end
 
-      logic p1_stream_qual;
-      logic p1_base_ready;
-      logic p1_base_re;
-      logic p1_stream_re_qual;
-      logic p1_tag_match;
-
-      assign p1_stream_qual = (state1 == S_STREAM) && !flush1_i && p1_valid_q;
-      assign p1_base_ready     = ((state1 == S_IDLE) && cpu1_valid_i && !flush1_i) || (state1 == S_REFILL);
-      assign p1_base_re        = (((state1 == S_IDLE) || (state1 == S_REFILL)) && cpu1_valid_i && !flush1_i);
-      assign p1_stream_re_qual = p1_stream_qual && cpu1_valid_i;
-      assign p1_tag_match = (cache_tag_out == p1_saved_tag);
-      assign p1_hit = p1_valid_q && p1_tag_match;
-      assign p1_rdata = cache_rdata;
-
       always_ff @(posedge clk) begin
         if (!rst_n) begin
-          state1         <= S_IDLE;
+          state1         <= S_STREAM;
           addr1_q        <= '0;
-          refill1_data_q <= 32'b0;
-          p1_wdata_q     <= 32'b0;
           fill1_cnt      <= '0;
           p1_w_off_q     <= '0;
+          p1_wdata_q     <= 32'b0;
           p1_we_q        <= 1'b0;
-          p1_valid_q     <= 1'b0;
         end else begin
-          state1  <= next_state1;
+          state1 <= next_state1;
           p1_we_q <= cache1_we;
-          if (cache1_re) addr1_q <= cpu1_addr;
+          if (p1_miss) addr1_q <= pend1_q;
           if (state1 != S_MREQ) begin
             fill1_cnt <= '0;
           end else if (ram1_ready_i) begin
@@ -398,55 +419,83 @@ module icache #(
           if (cache1_we) begin
             p1_wdata_q <= ram1_rdata_i;
             p1_w_off_q <= fill1_cnt;
-            if (fill1_cnt == addr1_q[OFFSET_BITS-1:2]) begin
-              refill1_data_q <= ram1_rdata_i;
-            end
           end
-          if (flush1_i) begin
-            p1_valid_q <= 1'b0;
-          end else if (cache1_re) begin
-            p1_valid_q <= valid0[p1_req_idx];
-          end
+        end
+      end
+
+      // Port 1's slot is the div=0 half of each 1x cycle; its SRAM op executes
+      // at the half-edge that ends that half. Registering the request metadata
+      // at that same edge keeps {pend1_q, rd, valid, flush} coherent with the
+      // op whose result sits on the bus during the following div=1 half — so
+      // cert_c, sampled at the next 1x posedge, pairs the row tag with the
+      // address actually read. (Registering these at the 1x posedge instead
+      // made cert_c compare the next line's row tag against the previous
+      // cycle's pend: X leaks at line crossings and hits mis-certify.)
+      always_ff @(posedge clk_2x) begin
+        if (!rst_n_2x) begin
+          pend1_q       <= '0;
+          pend1_p4_q    <= '0;
+          pend1_rd_q    <= 1'b0;
+          pend1_valid_q <= 1'b0;
+          flush1_q      <= 1'b0;
+        end else if (!hold_clk_div_en) begin
+          pend1_q       <= cpu1_addr;
+          pend1_p4_q    <= cpu1_addr + 32'd4;
+          // A write-replay slot occupies the SRAM port: no read that cycle.
+          pend1_rd_q    <= (state1 != S_MREQ) && !p1_we_q;
+          pend1_valid_q <= valid0[calc_idx(cpu1_addr[ADDR_WIDTH-1:OFFSET_BITS])] ||
+                           (cache1_we && p1_last_beat &&
+                            (p1_saved_idx == calc_idx(cpu1_addr[ADDR_WIDTH-1:OFFSET_BITS])));
+          flush1_q      <= flush1_i;
+        end
+      end
+
+      // Held port-1 word + cert: latched at the 1x posedge off the shared SRAM
+      // output, which carries port 1's word during the div=1 half. Skip when
+      // port 1's own write-replay corrupts that output.
+      always_ff @(posedge clk_2x) begin
+        if (!rst_n_2x) begin
+          p1_cert   <= 1'b0;
+          p1_dout_q <= 32'b0;
+        end else if (hold_clk_div_en && !p1_we_q) begin
+          p1_cert   <= p1_cert_c;
+          p1_dout_q <= cache_rdata;
         end
       end
 
       always_comb begin
         next_state1 = state1;
-        case (state1)
-          S_IDLE: if (cpu1_valid_i && !flush1_i) next_state1 = S_STREAM;
-          S_STREAM:
-          if (flush1_i) next_state1 = S_IDLE;
-          else if (p1_hit) next_state1 = cpu1_valid_i ? S_STREAM : S_IDLE;
-          else next_state1 = S_MREQ;
-          S_MREQ: next_state1 = (ram1_ready_i && p1_last_beat) ? S_REFILL : S_MREQ;
-          S_REFILL: next_state1 = (cpu1_valid_i && !flush1_i) ? S_STREAM : S_IDLE;
-          default: next_state1 = S_IDLE;
-        endcase
+        if (state1 == S_MREQ) begin
+          if (ram1_ready_i && p1_last_beat) next_state1 = S_STREAM;
+        end else if (p1_miss) begin
+          next_state1 = S_MREQ;
+        end
       end
 
       logic [ADDR_WIDTH-1:0] p1_fill_addr;
       logic [ADDR_WIDTH-1:0] p1_sram_addr;
       assign p1_fill_addr = {addr1_q[ADDR_WIDTH-1:OFFSET_BITS], fill1_cnt, 2'b00};
-      assign ram1_addr_o  = unpart_addr(p1_fill_addr);
-      assign p1_sram_addr = p1_we_q ? {addr1_q[ADDR_WIDTH-1:OFFSET_BITS], p1_w_off_q, 2'b00} : addr1_q;
+      assign p1_sram_addr = p1_we_q ? {addr1_q[ADDR_WIDTH-1:OFFSET_BITS], p1_w_off_q, 2'b00} : cpu1_addr;
 
       always_comb begin
-        cpu1_ready_o = p1_base_ready || (p1_stream_qual && p1_tag_match);
-        cpu1_dout_o  = (state1 == S_REFILL) ? refill1_data_q : p1_rdata;
-
-        ram1_valid_o = (state1 == S_MREQ);
-
-        cache1_re    = p1_base_re || (p1_stream_re_qual && p1_tag_match);
-        cache1_we    = (state1 == S_MREQ) && ram1_ready_i;
+        ram1_valid_o  = (state1 == S_MREQ);
+        cache1_we     = (state1 == S_MREQ) && ram1_ready_i;
+        cpu1_ready_o  = (state1 == S_STREAM) && p1_cert;
       end
+      assign cpu1_dout_o = p1_dout_q;
+      assign cpu_ready_o = (state == S_STREAM) && p0_cert;
+      assign ram1_addr_o = unpart_addr(p1_fill_addr);
 
       assign sram_clk   = clk_2x;
       assign sram_addr  = clk_div_en ? p0_sram_addr : p1_sram_addr;
       assign sram_we    = clk_div_en ? cache_we : p1_we_q;
       assign sram_wdata = clk_div_en ? cache_wdata : p1_wdata_q;
+
+      logic _unused_p1;
+      assign _unused_p1 = &{1'b0, cpu_valid_i, cpu1_valid_i};
     end
   endgenerate
 
 endmodule
-`default_nettype wire
 
+`default_nettype wire

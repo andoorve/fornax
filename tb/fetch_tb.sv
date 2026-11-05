@@ -10,7 +10,6 @@ module fetch_tb;
   logic [31:0] branch_target = 32'd0;
 
   logic [31:0] imem_addr;
-  logic        imem_valid;
   logic [31:0] imem_rdata = 32'd0;
   logic        imem_ready;      // final ready into the DUT
   logic        imem_rdy_en = 1'b1;  // tb-driven backpressure gate
@@ -51,7 +50,6 @@ module fetch_tb;
       .branch_taken (branch_taken),
       .branch_target(branch_target),
       .imem_addr    (imem_addr),
-      .imem_valid   (imem_valid),
       .imem_rdata   (imem_rdata),
       .imem_ready   (imem_ready),
       .inst_vld     (inst_vld),

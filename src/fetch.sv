@@ -37,7 +37,6 @@
 //   * imem_ready=1 => imem_rdata is the word for the address driven on the
 //     previous cycle, stable while that address is held; after the address
 //     changes, ready is low for >=1 cycle.
-//   * imem_valid = can_accept: fetch can take a word this cycle.
 //
 //   * stall: freeze the present slot; park the bus at `want` (rewind) so the
 //     needed word is first in line at un-stall.
@@ -61,7 +60,6 @@ module fetch #(
 
     // Instruction memory
     output logic [31:0] imem_addr,
-    output logic        imem_valid,
     input  logic [31:0] imem_rdata,
     input  logic        imem_ready,
 
@@ -89,12 +87,11 @@ module fetch #(
   (* keep *) logic [31:0] pc_nobr;
 
   assign imem_addr  = imem_addr_r;
-  assign imem_valid = can_accept;  // accept indication for the icache
   assign inst_vld   = vld_r;
   assign inst       = inst_r;
   assign pc         = pc_r;
 
-  assign can_accept    = !(vld_r && stall);
+  assign can_accept    = !vld_r || !stall;
   assign want          = vld_r ? (pc_r + 32'd4) : pc_r;
   // branch_taken guards the latch: on the redirect cycle the pipe still
   // offers the pre-redirect stream's next word (the fall-through), which the

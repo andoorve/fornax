@@ -24,7 +24,9 @@
 //   * cpu_ready_o=1 => cpu_dout_o is the word read from SRAM for cpu*_addr_i
 //     driven on the previous cycle, and it stays stable while that address is
 //     held. After the driven address changes, ready is low for >=1 cycle.
-//   * cpu_valid_i = consumer accept ("the core can take a word this cycle").
+//   * Every address driven on cpu*_addr_i is a read request (implicit reads;
+//     there is no request-valid signal). Flow control lives entirely on the
+//     consumer's bus behavior (hold/rewind).
 //   * The SRAM read port is never enabled explicitly: reads happen every
 //     cycle, so certification is a property of the read pipeline, checked by
 //     comparing the row tag coming out against the tag of the address whose
@@ -64,7 +66,6 @@ module icache #(
     // Port 0 (Even core in TDM mode, or sole core when TDM_DUAL=0)
     input  logic                  flush,
     input  logic [ADDR_WIDTH-1:0] cpu_addr_i,
-    input  logic                  cpu_valid_i,
     output logic [          31:0] cpu_dout_o,
     output logic                  cpu_ready_o,
 
@@ -76,7 +77,6 @@ module icache #(
     // Port 1 (Odd core in TDM mode; unused when TDM_DUAL=0)
     input  logic                  flush1_i,
     input  logic [ADDR_WIDTH-1:0] cpu1_addr_i,
-    input  logic                  cpu1_valid_i,
     output logic [          31:0] cpu1_dout_o,
     output logic                  cpu1_ready_o,
 
@@ -226,9 +226,9 @@ module icache #(
   logic state, next_state;
 
   assign p0_cont = (cpu0_addr == pend0_q) || (cpu0_addr == pend0_p4_q);
-  // The cache serves the line at the currently driven address; cpu_valid_i is
-  // an accept indication only and never gates refill (an address held without
-  // acceptance is still a request; refilling it early is a useful prefetch).
+  // The cache serves the line at the currently driven address; a miss is
+  // never triggered for a lineage the consumer has abandoned (an address held
+  // is always a request; refilling it early is a useful prefetch).
   // Except during flush: the flush invalidates exactly the line a stale
   // trigger would refill, so starting one there wastes a full DRAM burst and
   // delays the consumer's real (post-redirect) request behind it.
@@ -320,7 +320,7 @@ module icache #(
       assign ram1_valid_o = 1'b0;
 
       logic _unused_tdm;
-      assign _unused_tdm = &{1'b0, cpu_valid_i, cpu1_valid_i, cpu1_addr_i, flush1_i,
+      assign _unused_tdm = &{1'b0, cpu1_addr_i, flush1_i,
           clk_2x, clk_div_en, hold_clk_div_en, rst_n_2x,
           ram1_rdata_i, ram1_ready_i};
     end else begin : g_tdm_dual
@@ -491,8 +491,8 @@ module icache #(
       assign sram_we    = clk_div_en ? cache_we : p1_we_q;
       assign sram_wdata = clk_div_en ? cache_wdata : p1_wdata_q;
 
-      logic _unused_p1;
-      assign _unused_p1 = &{1'b0, cpu_valid_i, cpu1_valid_i};
+      // (cpu_valid_i removed: implicit reads, flow control is the consumer's
+      // bus behavior; no accept indication is consumed here.)
     end
   endgenerate
 

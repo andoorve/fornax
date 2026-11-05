@@ -26,7 +26,6 @@ module icache_tb;
   // -------------------------------------------------------------------------
   logic        flush = 1'b0;
   logic [31:0] cpu_addr_i = 32'd0;
-  logic        cpu_valid_i = 1'b0;
   logic [31:0] cpu_dout_o;
   logic        cpu_ready_o;
 
@@ -49,7 +48,6 @@ module icache_tb;
       .rst_n_2x       (rst_n),
       .flush          (flush),
       .cpu_addr_i     (cpu_addr_i),
-      .cpu_valid_i    (cpu_valid_i),
       .cpu_dout_o     (cpu_dout_o),
       .cpu_ready_o    (cpu_ready_o),
       .ram_addr_o     (ram_addr_o),
@@ -58,7 +56,6 @@ module icache_tb;
       .ram_ready_i    (ram_ready_i),
       .flush1_i       (1'b0),
       .cpu1_addr_i    (32'd0),
-      .cpu1_valid_i   (1'b0),
       .cpu1_dout_o    (),
       .cpu1_ready_o   (),
       .ram1_addr_o    (),
@@ -98,7 +95,6 @@ module icache_tb;
   logic        tdm_flush0 = 1'b0;
   logic        tdm_flush1 = 1'b0;
   logic [31:0] p0_addr = 32'd0;
-  logic        p0_valid = 1'b0;
   logic [31:0] p0_dout;
   logic        p0_ready;
   logic [31:0] p0_ram_addr;
@@ -107,7 +103,6 @@ module icache_tb;
   logic        p0_ram_ready = 1'b0;
 
   logic [31:0] p1_addr = 32'd0;
-  logic        p1_valid = 1'b0;
   logic [31:0] p1_dout;
   logic        p1_ready;
   logic [31:0] p1_ram_addr;
@@ -129,7 +124,6 @@ module icache_tb;
       .rst_n_2x       (rst_n),
       .flush          (tdm_flush0),
       .cpu_addr_i     (p0_addr),
-      .cpu_valid_i    (p0_valid),
       .cpu_dout_o     (p0_dout),
       .cpu_ready_o    (p0_ready),
       .ram_addr_o     (p0_ram_addr),
@@ -138,7 +132,6 @@ module icache_tb;
       .ram_ready_i    (p0_ram_ready),
       .flush1_i       (tdm_flush1),
       .cpu1_addr_i    (p1_addr),
-      .cpu1_valid_i   (p1_valid),
       .cpu1_dout_o    (p1_dout),
       .cpu1_ready_o   (p1_ready),
       .ram1_addr_o    (p1_ram_addr),
@@ -155,14 +148,12 @@ module icache_tb;
     begin
       @(negedge clk);
       cpu_addr_i  = addr;
-      cpu_valid_i = 1'b1;
       while (!cpu_ready_o) begin
         @(posedge clk);
         @(negedge clk);
       end
       @(posedge clk);  // latch cache_re
       @(negedge clk);
-      cpu_valid_i = 1'b0;  // return to IDLE after word arrives
       while (!cpu_ready_o) begin
         @(posedge clk);
         @(negedge clk);
@@ -250,7 +241,6 @@ module icache_tb;
     begin
       @(negedge clk);
       p0_addr  = addr;
-      p0_valid = 1'b1;
       // The word for the new address arrives certified once the pipeline
       // drains; wait for ready with the expected data (X-safe).
       while (!(p0_ready && p0_dout === exp_data)) @(posedge clk);
@@ -259,7 +249,6 @@ module icache_tb;
         $display("FAIL %0s: addr=%h got=%h exp=%h", name, addr, p0_dout, exp_data);
         errors = errors + 1;
       end
-      p0_valid = 1'b0;
       @(posedge clk);
     end
   endtask
@@ -269,7 +258,6 @@ module icache_tb;
     begin
       @(negedge clk);
       p1_addr  = addr;
-      p1_valid = 1'b1;
       // The word for the new address arrives certified once the pipeline
       // drains; wait for ready with the expected data (X-safe).
       while (!(p1_ready && p1_dout === exp_data)) @(posedge clk);
@@ -278,7 +266,6 @@ module icache_tb;
         $display("FAIL %0s: addr=%h got=%h exp=%h", name, addr, p1_dout, exp_data);
         errors = errors + 1;
       end
-      p1_valid = 1'b0;
       @(posedge clk);
     end
   endtask
@@ -462,9 +449,7 @@ module icache_tb;
       tdm_armed_base_p1 = 32'h0800_0220;
       @(negedge clk);
       p0_addr  = 32'h0000_0024;
-      p0_valid = 1'b1;
       p1_addr  = 32'h0800_0220;
-      p1_valid = 1'b1;
       while (!(p0_ready && p0_dout === 32'hAAAA_0024)) @(posedge clk);
       repeat (12) begin
         @(posedge clk);
@@ -476,8 +461,6 @@ module icache_tb;
         $display("FAIL TDM ready hold across P1 traffic: %0d bad cycles", stable_errs);
         errors = errors + 1;
       end
-      p0_valid = 1'b0;
-      p1_valid = 1'b0;
       @(posedge clk);
     end
 
@@ -487,9 +470,7 @@ module icache_tb;
     // prefetches the RIGHT line (one 4-beat refill total).
     @(negedge clk);
     p0_addr  = 32'h0000_0040;
-    p0_valid = 1'b1;
     p1_addr  = 32'h0800_0240;
-    p1_valid = 1'b1;
     prev_cnt = p0_ram_req_cnt;
     prev_p1_cnt = p1_ram_req_cnt;
     @(posedge clk);
@@ -517,9 +498,7 @@ module icache_tb;
     // Drive p1's post-fence want before the flush (same prefetch contract).
     @(negedge clk);
     p1_addr  = 32'h0800_0220;
-    p1_valid = 1'b1;
     p0_addr  = 32'h0000_0040;
-    p0_valid = 1'b1;
     @(posedge clk);
     @(negedge clk);
     tdm_flush1 = 1'b1;

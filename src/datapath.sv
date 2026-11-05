@@ -54,7 +54,6 @@ module datapath #(
   // Per-core signals
   // -------------------------------------------------------------------------
   logic [              31:0] imem_addr      [0:NUM_CORES-1];
-  logic                      imem_valid     [0:NUM_CORES-1];
   logic [              31:0] imem_rdata     [0:NUM_CORES-1];
   logic                      imem_ready     [0:NUM_CORES-1];
 
@@ -138,7 +137,6 @@ module datapath #(
           .branch_taken (branch_taken[c]),
           .branch_target(branch_target[c]),
           .imem_addr    (imem_addr[c]),
-          .imem_valid   (imem_valid[c]),
           .imem_rdata   (imem_rdata[c]),
           .imem_ready   (imem_ready[c]),
           .inst_vld     (inst_vld[c]),
@@ -358,7 +356,6 @@ module datapath #(
 `endif
           .flush          (icache_flush[C0]),
           .cpu_addr_i     (imem_addr[C0][CORE_MEM_W-1:0]),
-          .cpu_valid_i    (imem_valid[C0]),
           .cpu_dout_o     (imem_rdata[C0]),
           .cpu_ready_o    (imem_ready[C0]),
           .ram_addr_o     (ic_ram_addr[C0]),
@@ -367,7 +364,6 @@ module datapath #(
           .ram_ready_i    (ic_ram_ready[C0]),
           .flush1_i       (icache_flush[C1]),
           .cpu1_addr_i    (imem_addr[C1][CORE_MEM_W-1:0]),
-          .cpu1_valid_i   (imem_valid[C1]),
           .cpu1_dout_o    (imem_rdata[C1]),
           .cpu1_ready_o   (imem_ready[C1]),
           .ram1_addr_o    (ic_ram_addr[C1]),

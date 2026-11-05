@@ -139,14 +139,11 @@ module fetch #(
         inst_r <= imem_rdata;
       end
       // Redirect: if the target beat was just latched off the bus, the bus
-      // simply keeps streaming (nobr advance). Else if the target IS the
-      // in-flight read (bus leads want by one word), request target+4 — the
-      // target's word arrives without a refetch and the lead is kept.
-      // Otherwise re-point plainly; the target arrives one cycle later and
-      // the imem's cert gate suppresses the stale drain beat.
+      // simply keeps streaming (nobr advance). Otherwise re-point plainly;
+      // the target's word arrives one or two cycles later and the imem's
+      // cert gate suppresses the stale drain beat.
       imem_addr_r <= branch_taken ? (branch_latch ? imem_addr_nobr :
-                       (branch_target +
-                         ((branch_target == imem_addr_r) ? 32'd4 : 32'd0))) :
+                                    branch_target) :
                       imem_addr_nobr;
       pc_r        <= branch_taken ? branch_target : pc_nobr;
       vld_r       <= vld_next;

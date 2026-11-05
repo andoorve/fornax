@@ -331,9 +331,10 @@ module fetch_tb;
     end
 
     // 12. Branch skipping one instruction (B -> B+8). Regression: the
-    // in-flight beat is the SKIPPED word (B+4); alignment must reject it and
-    // take the target one cycle later. (The other case that killed the
-    // want_q variants.)
+    // target is NOT the beat arriving this cycle (it is the in-flight read),
+    // so the redirect re-points plainly; the target retires after one gap
+    // and the duplicated re-read beat is rejected at a second gap before
+    // 1-CPI resumes. (The other case that killed the want_q variants.)
     @(negedge clk);
     while (!inst_vld)
       @(negedge clk);
@@ -344,8 +345,9 @@ module fetch_tb;
       branch_target <= tgt;
       @(posedge clk);
       branch_taken <= 1'b0;
-      expect_retire(tgt);                    // in-flight B+4 beat rejected
-      expect_retire_next_cycle(tgt + 32'd4); // 1-CPI resume
+      expect_retire(tgt);                    // 1 gap: target arrives the cycle after the redirect
+      expect_retire(tgt + 32'd4);            // 1 more gap: dup re-read beat rejected
+      expect_retire_next_cycle(tgt + 32'd8); // 1-CPI resume
     end
 
     // 13. Branch skipping two instructions (B -> B+12). Regression: the

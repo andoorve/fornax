@@ -52,6 +52,9 @@ module prog_tb;
   //   - bank = sdram_addr[22:21] (Core 0..3)
   //   - word = sdram_addr[13:2]  (4096 words = 16 KB per core bank)
   logic [31:0] mem               [0:3][0:MEM_WORDS-1];
+  logic [31:0] mem_init          [0:3][0:MEM_WORDS-1];
+  logic [31:0] bank              [0:MEM_WORDS-1];
+  integer fd;
   logic [ 1:0] wait_cnt = 2'd0;
   logic [ 1:0] burst_beat = 2'd0;
   logic [ 1:0] req_bank;
@@ -95,6 +98,7 @@ module prog_tb;
     end
   end
 
+  // Unpacked mirror for the register table readback (see end-of-sim display)
   logic [31:0] core_regs[0:3][0:31];
   always_comb begin
     for (int r = 0; r < 32; r++) begin
@@ -107,6 +111,7 @@ module prog_tb;
 
   // Latch when each core reaches a self-branch halt (beq x0, x0, 0 or jal x0, 0)
   logic [3:0] core_halted;
+  integer halt_cycle[0:3];
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       core_halted <= 4'b0000;
@@ -121,8 +126,8 @@ module prog_tb;
   end
 
   logic [31:0] prog[0:MEM_WORDS-1];
-  string hex_file, vcd_file, core_hex;
-  integer b, i, r, cycles, max_cycles;
+  string hex_file, vcd_file, core_hex, mem_file;
+  integer b, i, r, cycles, max_cycles, found, sdram_first;
 
   task load_bank(input integer bank, input string filename);
     begin
@@ -136,6 +141,139 @@ module prog_tb;
     if ($value$plusargs("VCD=%s", vcd_file)) begin
       $dumpfile(vcd_file);
       $dumpvars(0, prog_tb);
+      // Icarus drops unpacked arrays from VCD; dump each register individually
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[1]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[2]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[3]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[4]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[5]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[6]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[7]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[8]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[9]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[10]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[11]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[12]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[13]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[14]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[15]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[16]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[17]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[18]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[19]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[20]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[21]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[22]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[23]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[24]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[25]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[26]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[27]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[28]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[29]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[30]);
+      $dumpvars(0, u_dut.gen_core[0].u_backend.u_regfile.registers[31]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[1]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[2]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[3]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[4]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[5]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[6]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[7]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[8]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[9]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[10]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[11]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[12]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[13]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[14]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[15]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[16]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[17]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[18]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[19]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[20]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[21]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[22]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[23]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[24]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[25]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[26]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[27]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[28]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[29]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[30]);
+      $dumpvars(0, u_dut.gen_core[1].u_backend.u_regfile.registers[31]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[1]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[2]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[3]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[4]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[5]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[6]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[7]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[8]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[9]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[10]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[11]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[12]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[13]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[14]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[15]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[16]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[17]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[18]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[19]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[20]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[21]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[22]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[23]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[24]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[25]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[26]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[27]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[28]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[29]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[30]);
+      $dumpvars(0, u_dut.gen_core[2].u_backend.u_regfile.registers[31]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[1]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[2]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[3]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[4]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[5]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[6]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[7]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[8]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[9]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[10]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[11]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[12]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[13]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[14]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[15]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[16]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[17]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[18]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[19]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[20]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[21]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[22]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[23]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[24]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[25]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[26]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[27]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[28]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[29]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[30]);
+      $dumpvars(0, u_dut.gen_core[3].u_backend.u_regfile.registers[31]);
+      $dumpvars(0, u_dut.u_collective.coll_data_q[0]);
+      $dumpvars(0, u_dut.u_collective.coll_src_q[0]);
+      $dumpvars(0, u_dut.u_collective.coll_data_q[1]);
+      $dumpvars(0, u_dut.u_collective.coll_src_q[1]);
+      $dumpvars(0, u_dut.u_collective.coll_data_q[2]);
+      $dumpvars(0, u_dut.u_collective.coll_src_q[2]);
+      $dumpvars(0, u_dut.u_collective.coll_data_q[3]);
+      $dumpvars(0, u_dut.u_collective.coll_src_q[3]);
     end
 
     if (!$value$plusargs("MAX_CYCLES=%d", max_cycles)) begin
@@ -167,20 +305,34 @@ module prog_tb;
     if ($value$plusargs("HEX2=%s", core_hex)) load_bank(2, core_hex);
     if ($value$plusargs("HEX3=%s", core_hex)) load_bank(3, core_hex);
 
+    // Snapshot initial memory so end-of-sim can report what the run changed
+    for (b = 0; b < 4; b = b + 1)
+      for (i = 0; i < MEM_WORDS; i = i + 1) mem_init[b][i] = mem[b][i];
+
     rst_n = 1'b0;
     repeat (4) @(posedge clk);
     rst_n  = 1'b1;
 
     cycles = 0;
+    sdram_first = 0;
+    for (int c = 0; c < 4; c++) halt_cycle[c] = 0;
     while (core_halted != 4'b1111 && cycles < max_cycles) begin
       @(posedge clk);
       cycles = cycles + 1;
+      // First completed SDRAM handshake = memory subsystem ready
+      if (sdram_first == 0 && sdram_valid && sdram_ready) sdram_first = cycles;
+      for (int c = 0; c < 4; c++)
+        if (core_halted[c] && halt_cycle[c] == 0) halt_cycle[c] = cycles;
     end
     repeat (4) @(posedge clk);
 
     if (core_halted != 4'b1111) begin
       $display("TIMEOUT after %0d cycles (halted mask = %b)", cycles, core_halted);
     end else begin
+      $display("First SDRAM handshake at cycle %0d", sdram_first);
+      for (int c = 0; c < 4; c++)
+        $display("Core %0d halted at cycle %0d (%0d after first SDRAM handshake)", c, halt_cycle[c],
+                 halt_cycle[c] - sdram_first);
       $display("HALTED all 4 cores in %0d cycles", cycles);
     end
 
@@ -197,6 +349,32 @@ module prog_tb;
       end
     end
     $display("------------------------------------------------------------");
+
+    // Memory state: SDRAM words that changed during the run
+    found = 0;
+    for (b = 0; b < 4; b = b + 1)
+      for (i = 0; i < MEM_WORDS; i = i + 1)
+        if (mem[b][i] !== mem_init[b][i]) begin
+          if (!found) begin
+            $display("SDRAM words changed during run:");
+            found = 1;
+          end
+          $display("bank %0d word 0x%03x (addr 0x%08x): 0x%08x -> 0x%08x", b, i, (b << 21) | (i << 2),
+                   mem_init[b][i], mem[b][i]);
+        end
+    if (!found) $display("SDRAM: no words changed during run");
+
+    // Optional full memory image: +MEMDUMP=<prefix> writes <prefix>.bank{0..3}.hex
+    // shortcut: annotated "addr data" lines, not $readmemh-compatible, re-read needs parse
+    if ($value$plusargs("MEMDUMP=%s", mem_file)) begin
+      for (b = 0; b < 4; b = b + 1) begin
+        fd = $fopen($sformatf("%s.bank%0d.hex", mem_file, b), "w");
+        for (i = 0; i < MEM_WORDS; i = i + 1)
+          $fdisplay(fd, "%08h %08h", (b << 21) | (i << 2), mem[b][i]);
+        $fclose(fd);
+      end
+      $display("Wrote full SDRAM banks to %s.bank{0..3}.hex", mem_file);
+    end
 
     if (core_halted != 4'b1111) $fatal(1);
     $finish;

@@ -198,9 +198,10 @@ def expand_pseudo(mnem, ops, lineno):
 
 
 def assemble(text):
-    """Assemble source string into dict {word_addr: u32_word}."""
+    """Assemble source string into (dict {word_addr: u32_word}, listing lines)."""
     items = []  # (pc, lineno, mnem, ops)
     labels = {}
+    label_at = {}  # pc -> first label defined there
     pc = 0
 
     for lineno, raw in enumerate(text.splitlines(), 1):
@@ -215,6 +216,7 @@ def assemble(text):
             if lbl in labels:
                 raise ValueError(f"line {lineno}: duplicate label '{lbl}'")
             labels[lbl] = pc
+            label_at.setdefault(pc, lbl)
             line = line.strip()
         if not line:
             continue
@@ -240,6 +242,7 @@ def assemble(text):
             pc += 4
 
     mem = {}
+    src_items = {}  # word_addr -> (mnem, ops) as written, for --lst
     for pc, lineno, mnem, ops in items:
         if mnem == ".word":
             val = parse_int(ops[0], labels, pc, lineno) & 0xFFFFFFFF
@@ -313,7 +316,16 @@ def assemble(text):
             raise ValueError(f"line {lineno}: unknown instruction '{mnem}'")
 
         mem[pc >> 2] = val
-    return mem
+        src_items[pc >> 2] = (mnem, ops)
+
+    listing = []
+    for pc in sorted(mem):
+        word = mem[pc]
+        src_mnem, src_ops = src_items[pc]
+        lbl = label_at.get(pc << 2, "")
+        prefix = f"{lbl}:\n" if lbl else ""
+        listing.append(f"{prefix}{pc << 2:08x}:  {word:08x}  {src_mnem} {', '.join(src_ops)}".rstrip())
+    return mem, listing
 
 
 def format_hex(mem, pad_nop=True):
@@ -349,7 +361,8 @@ def self_test():
         fence.i
         halt
     """
-    mem = assemble(src)
+    mem, listing = assemble(src)
+    assert any(m.strip().endswith("beq x0, x0, 0") for m in listing), "listing missing halt"
     expected = {
         0:   0x020000db,  # coll_core_id x1, x0, x0 (funct7=1, rd=1, op=0x5b)
         1:   0x00108113,  # addi x2, x1, 1
@@ -380,6 +393,8 @@ def main():
     ap = argparse.ArgumentParser(description="RV32I + Scratchpad + Collective Assembler")
     ap.add_argument("input", nargs="?", help="Input assembly file (.s)")
     ap.add_argument("-o", "--output", help="Output hex file (.hex), default stdout")
+    ap.add_argument("--lst", nargs="?", const="", metavar="FILE",
+                    help="Write listing (addr: word  source). Default: output path with .lst")
     ap.add_argument("--self-test", action="store_true", help="Run encoding self-test")
     args = ap.parse_args()
 
@@ -391,7 +406,7 @@ def main():
         ap.error("input file required (or use --self-test)")
 
     with open(args.input, "r", encoding="utf-8") as f:
-        mem = assemble(f.read())
+        mem, listing = assemble(f.read())
 
     out = format_hex(mem)
     if args.output:
@@ -399,6 +414,12 @@ def main():
             f.write(out)
     else:
         sys.stdout.write(out)
+
+    if args.lst is not None:
+        lst_path = args.lst or (re.sub(r"\.hex$", "", args.output or "") + ".lst")
+        with open(lst_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(listing) + "\n")
+        print(f"listing: {lst_path}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -7,3 +7,7 @@ final/
 img/
 *.lyrdb
 generated_defines.svh
+tb/*.vcd
+tb/*.vvp
+tb/*.hex
+tb/*.lst

@@ -6,7 +6,7 @@
 module chip_core #(
     parameter integer NUM_INPUT_PADS,
     parameter integer NUM_BIDIR_PADS,
-    parameter integer NUM_ANALOG_PADS
+    parameter integer SDRAM_CLK_FREQ = 50  // MHz; must be slowest SDRAM clock ever run (see sdram_ctrl comment)
 ) (
 `ifdef USE_POWER_PINS
     inout wire VDD,
@@ -27,9 +27,7 @@ module chip_core #(
     output logic [NUM_BIDIR_PADS-1:0] bidir_sl,   // Slew rate (0=fast, 1=slow)
     output logic [NUM_BIDIR_PADS-1:0] bidir_ie,   // Input enable
     output logic [NUM_BIDIR_PADS-1:0] bidir_pu,   // Pull-up
-    output logic [NUM_BIDIR_PADS-1:0] bidir_pd,   // Pull-down
-
-    inout wire [NUM_ANALOG_PADS-1:0] analog  // Analog
+    output logic [NUM_BIDIR_PADS-1:0] bidir_pd   // Pull-down
 );
 
   // Disable pull-up and enable pull-down on dedicated inputs
@@ -190,7 +188,9 @@ module chip_core #(
       .sdram_ready (dp_mem_ready)
   );
 
-  sdram_ctrl u_sdram_ctrl (
+  sdram_ctrl #(
+      .SDRAM_CLK_FREQ (SDRAM_CLK_FREQ)
+  ) u_sdram_ctrl (
       .clk         (clk),
       .rst_n       (rst_n_sdram),
       .addr        (req_addr_2x),

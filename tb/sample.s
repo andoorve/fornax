@@ -5,5 +5,6 @@ loop:   beqz x6, done
         add  x5, x5, x6
         addi x6, x6, -1
         j    loop
-done:   sw x5, 0x500(x0)
+done:   coll.add x7, x5
+        sw x7, 0x500(x0)
         halt              # spins on self-branch

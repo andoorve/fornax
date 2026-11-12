@@ -420,6 +420,12 @@ module datapath #(
     end
   endgenerate
 
+  // Packed observability alias (unpacked arrays don't reach the VCD)
+  logic [NUM_ARB_PORTS-1:0] port_valid_bus;
+  always_comb begin
+    for (int p = 0; p < NUM_ARB_PORTS; p++) port_valid_bus[p] = port_valid[p];
+  end
+
   logic                  arb_busy;
   (* keep *)logic [           2:0] arb_grant_q;
   logic [           1:0] arb_burst_cnt;
@@ -427,19 +433,36 @@ module datapath #(
   logic [           2:0] rr_ptr;
   logic                  any_req;
   logic [           2:0] pick_idx;
+  // Aging-aware RR with demand-over-prefetch priority: LSU ports (stores/loads)
+  // always outrank IMiss ports (speculative fills); oldest request wins within a
+  // class; RR pointer breaks exact ties. Measured on sample.s: skew 27 vs 58
+  // without the class term (long-waited fills would outrun fresh stores), and
+  // RR-only with 4-bit saturating ages = plain RR (all ages tie).
+  localparam integer ARB_AGE_W = 8;
+  (* keep *)logic [ARB_AGE_W-1:0] port_age      [0:NUM_ARB_PORTS-1];
+  logic [ARB_AGE_W-1:0]  pick_age;
+  logic                  pick_is_ic;
   (* keep *)logic [MEM_ADDR_W-1:0] sdram_addr_q;
   logic [DATA_WIDTH-1:0] sdram_din_q;
   logic [           3:0] sdram_wmask_q;
 
   always_comb begin
-    any_req  = 1'b0;
-    pick_idx = rr_ptr;
+    any_req   = 1'b0;
+    pick_idx  = rr_ptr;
+    pick_age  = '0;
+    pick_is_ic = 1'b1;
     for (int p = 0; p < NUM_ARB_PORTS; p++) begin
       logic [2:0] idx;
       idx = rr_ptr + p[2:0];
-      if (!any_req && port_valid[idx]) begin
-        any_req  = 1'b1;
-        pick_idx = idx;
+      if (port_valid[idx]) begin
+        if (!any_req
+            || (pick_is_ic && !idx[2])
+            || (!pick_is_ic == !idx[2] && port_age[idx] > pick_age)) begin
+          any_req   = 1'b1;
+          pick_idx  = idx;
+          pick_age  = port_age[idx];
+          pick_is_ic = idx[2];
+        end
       end
     end
   end
@@ -454,29 +477,42 @@ module datapath #(
       sdram_addr_q   <= {MEM_ADDR_W{1'b0}};
       sdram_din_q    <= 32'd0;
       sdram_wmask_q  <= 4'b0000;
-    end else if (!arb_busy) begin
-      if (any_req) begin
-        arb_busy       <= 1'b1;
-        arb_grant_q    <= pick_idx;
-        arb_burst_cnt  <= 2'd0;
-        sdram_burst4_q <= pick_idx[2];
-        sdram_addr_q   <= port_addr[pick_idx];
-        sdram_din_q    <= port_din[pick_idx];
-        sdram_wmask_q  <= port_wmask[pick_idx];
-      end
+      for (int p = 0; p < NUM_ARB_PORTS; p++) port_age[p] <= '0;
     end else begin
-      if (!port_valid[arb_grant_q]) begin
-        arb_busy       <= 1'b0;
-        sdram_burst4_q <= 1'b0;
-        rr_ptr         <= arb_grant_q + 3'd1;
-      end else if (sdram_ready) begin
-        if (sdram_burst4_q && (arb_burst_cnt != 2'd3)) begin
-          arb_burst_cnt     <= arb_burst_cnt + 2'd1;
-          sdram_addr_q[3:2] <= arb_burst_cnt + 2'd1;
+      for (int p = 0; p < NUM_ARB_PORTS; p++) begin
+        if (arb_busy && (arb_grant_q == 3'(p))) begin
+          port_age[p] <= '0;
+        end else if (port_valid[p]) begin
+          port_age[p] <= (&port_age[p]) ? port_age[p] : port_age[p] + 1'b1;
         end else begin
+          port_age[p] <= '0;
+        end
+      end
+      if (!arb_busy) begin
+        if (any_req) begin
+          arb_busy       <= 1'b1;
+          arb_grant_q    <= pick_idx;
+          arb_burst_cnt  <= 2'd0;
+          sdram_burst4_q <= pick_idx[2];
+          sdram_addr_q   <= port_addr[pick_idx];
+          sdram_din_q    <= port_din[pick_idx];
+          sdram_wmask_q  <= port_wmask[pick_idx];
+          port_age[pick_idx] <= '0;
+        end
+      end else begin
+        if (!port_valid[arb_grant_q]) begin
           arb_busy       <= 1'b0;
           sdram_burst4_q <= 1'b0;
           rr_ptr         <= arb_grant_q + 3'd1;
+        end else if (sdram_ready) begin
+          if (sdram_burst4_q && (arb_burst_cnt != 2'd3)) begin
+            arb_burst_cnt     <= arb_burst_cnt + 2'd1;
+            sdram_addr_q[3:2] <= arb_burst_cnt + 2'd1;
+          end else begin
+            arb_busy       <= 1'b0;
+            sdram_burst4_q <= 1'b0;
+            rr_ptr         <= arb_grant_q + 3'd1;
+          end
         end
       end
     end
@@ -504,6 +540,7 @@ module datapath #(
   logic _unused_ok;
   assign _unused_ok = &{
     1'b0,
+    port_valid_bus,
     imem_addr[0][31:26],
     imem_addr[1][31:26],
     imem_addr[2][31:26],

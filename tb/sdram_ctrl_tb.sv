@@ -265,7 +265,7 @@ module sdram_ctrl_tb;
     cfg_read_check(6'h03, 32'd4, "cfg tRFC == 4");
     cfg_read_check(6'h04, 32'd2, "cfg tWR == 2");
     cfg_read_check(6'h05, 32'd4, "cfg tDAL == 4");
-    cfg_read_check(6'h06, 32'd78, "cfg tREFI == 78");
+    cfg_read_check(6'h06, 32'd390, "cfg tREFI == 390"); // 7800ns @ 50MHz
     cfg_read_check(6'h07, 32'd2, "cfg CAS latency == 2");
     cfg_read_check(6'h08, 32'd1, "cfg keep_open == 1");
     cfg_read_check(6'h09, 32'd1, "cfg read_negedge == 1");

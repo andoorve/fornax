@@ -74,6 +74,23 @@ def parse_int(tok, labels, pc, lineno, relative=False):
     s = tok.strip()
     if s in labels:
         return labels[s] - pc if relative else labels[s]
+    m = re.match(r"^%(pcrel_hi|pcrel_lo)\((.+)\)$", s)
+    if m and not relative:
+        val = labels[m.group(2)] if m.group(2) in labels else int(m.group(2), 0)
+        if m.group(1) == "pcrel_hi":
+            # masked to the raw 20-bit U-field; U-type imm is sign-extended in hw
+            return ((val - pc + 0x800) >> 12) & 0xFFFFF
+        # %pcrel_lo must sit in the addi directly following the %pcrel_hi auipc
+        delta = val - (pc - 4)
+        lo = delta & 0xFFF
+        return lo - 0x1000 if lo >= 0x800 else lo
+    m = re.match(r"^%(hi|lo)\((.+)\)$", s)
+    if m and not relative:  # la-style %hi/%lo split; absolute only
+        val = labels[m.group(2)] if m.group(2) in labels else int(m.group(2), 0)
+        if m.group(1) == "hi":
+            return (val + 0x800) >> 12
+        lo = val & 0xFFF
+        return lo - 0x1000 if lo >= 0x800 else lo
     try:
         return int(s, 0)
     except ValueError:
@@ -158,12 +175,23 @@ def expand_pseudo(mnem, ops, lineno):
         return [("sltiu", [ops[0], ops[1], "1"])]
     if mnem == "snez":
         return [("sltu", [ops[0], "x0", ops[1]])]
+    if mnem == "sltz":
+        return [("slt", [ops[0], ops[1], "x0"])]
+    if mnem == "sgtz":
+        return [("slt", [ops[0], "x0", ops[1]])]
     if mnem == "j":
         return [("jal", ["x0", ops[0]])]
     if mnem == "jr":
         return [("jalr", ["x0", f"0({ops[0]})"])]
     if mnem == "ret":
         return [("jalr", ["x0", "0(ra)"])]
+    if mnem == "call":
+        return [("jal", ["ra", ops[0]])]
+    if mnem == "tail":
+        return [("jal", ["x0", ops[0]])]
+    if mnem == "la":
+        return [("auipc", [ops[0], f"%pcrel_hi({ops[1]})"]),
+                ("addi", [ops[0], ops[0], f"%pcrel_lo({ops[1]})"])]
     if mnem == "beqz":
         return [("beq", [ops[0], "x0", ops[1]])]
     if mnem == "bnez":
@@ -172,6 +200,10 @@ def expand_pseudo(mnem, ops, lineno):
         return [("blt", [ops[0], "x0", ops[1]])]
     if mnem == "bgez":
         return [("bge", [ops[0], "x0", ops[1]])]
+    if mnem == "blez":
+        return [("bge", ["x0", ops[0], ops[1]])]
+    if mnem == "bgtz":
+        return [("blt", ["x0", ops[0], ops[1]])]
     if mnem == "bgt":
         return [("blt", [ops[1], ops[0], ops[2]])]
     if mnem == "ble":
@@ -356,10 +388,22 @@ def self_test():
         sbs  x20, 33(x0)
         lhus x12, 32(x0)
         jalr x0, 512(x0)
+        la   x7, data
+        call fn
+        tail fn
         .org 0x200
         lw   x15, 264(x0)
         fence.i
         halt
+        .org 0x210
+data:   .word 0xdeadbeef
+fn:     ret
+        la   x9, data
+        sltz x10, x5
+        sgtz x11, x5
+        blez x5, skip
+        bgtz x5, skip
+skip:   nop
     """
     mem, listing = assemble(src)
     assert any(m.strip().endswith("beq x0, x0, 0") for m in listing), "listing missing halt"
@@ -379,9 +423,22 @@ def self_test():
         12:  0x020000ab | (20 << 20),  # sbs x20, 33(x0)
         13:  0x0200560b,  # lhus x12, 32(x0)
         14:  0x20000067,  # jalr x0, 512(x0)
+        15:  0x00000397,  # la x7, data -> auipc x7, %pcrel_hi(data)
+        16:  0x1d438393,  #             addi x7, x7, %pcrel_lo(data)
+        17:  0x1d0000ef,  # call fn -> jal ra, fn
+        18:  0x1cc0006f,  # tail fn -> jal x0, fn
         128: 0x10802783,  # lw x15, 264(x0)
         129: 0x0000100f,  # fence.i
         130: 0x00000063,  # halt (beq x0, x0, 0)
+        132: 0xdeadbeef,  # data: .word
+        133: 0x00008067,  # fn: ret (jalr x0, 0(ra))
+        134: 0x00000497,  # la x9, data -> auipc x9, %pcrel_hi(data)
+        135: 0xff848493,  #             addi x9, x9, %pcrel_lo(data) (backward, -8)
+        136: 0x0002a533,  # sltz x10, x5 (slt x10, x5, x0)
+        137: 0x005025b3,  # sgtz x11, x5 (slt x11, x0, x5)
+        138: 0x00505463,  # blez x5, skip (bge x0, x5, 8)
+        139: 0x00504263,  # bgtz x5, skip (blt x0, x5, 8)
+        140: 0x00000013,  # skip: nop
     }
     for k, exp in expected.items():
         got = mem.get(k)

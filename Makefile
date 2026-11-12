@@ -133,7 +133,7 @@ SRC_FILES := $(filter-out src/chip_top.sv,$(wildcard src/*.sv))
 lint: ## Lint SystemVerilog sources with Verilator (chip_core as top)
 	verilator --lint-only -Wall -Wno-PINCONNECTEMPTY \
 		--top-module chip_core -Isrc \
-		-GNUM_INPUT_PADS=4 -GNUM_BIDIR_PADS=46 -GNUM_ANALOG_PADS=4 \
+		-GNUM_INPUT_PADS=2 -GNUM_BIDIR_PADS=52 \
 		$(SRC_FILES)
 .PHONY: lint
 
@@ -166,3 +166,9 @@ run-prog: ## Assemble PROG=<file.s> (or use HEX=<file.hex>) and run on 4-core pr
 	iverilog -g2012 -I src -I tb -o tb/prog_tb.vvp src/datapath.sv src/collective.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv tb/prog_tb.sv
 	vvp tb/prog_tb.vvp +HEX=$(if $(HEX),$(HEX),tb/prog.hex) $(PLUSARGS)
 .PHONY: run-prog
+
+run-prog-sdram: ## Same as run-prog but through sdram_ctrl + W9825G6KH model
+	@if [ -n "$(PROG)" ]; then python3 scripts/asm.py "$(PROG)" -o tb/prog.hex; fi
+	iverilog -g2012 -DT5CL2 -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv tb/W9825G6KH.v tb/prog_sdram_tb.sv
+	vvp tb/prog_sdram_tb.vvp +HEX=$(if $(HEX),$(HEX),tb/prog.hex) $(PLUSARGS)
+.PHONY: run-prog-sdram

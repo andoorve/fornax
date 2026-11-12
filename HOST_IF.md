@@ -143,94 +143,13 @@ Boot sequence:
 | 0x04 | bad argument (e.g. `READ`/`WRITE` count 0, or `RUN` entry ≥ region end) |
 | 0x05 | `DATA` write FIFO overflow — host streamed faster than the SDRAM drained; one or more words were **lost**. The host cannot know which, so: `NOP`-abort, then re-issue the **entire** transfer (words already queued before the overflow are indistinguishable from the lost ones) |
 
-## 7. V2 plan: burst DMA + IRQ (not implemented)
+## 7. V2 deltas (not implemented in V1)
 
-### 7.0 What V2 does and does not buy
-
-The SPI wire stays 1 word per 40-bit frame in V2 — the DMA engine does **not**
-raise wire throughput (that is V3, §8). V2 buys:
-
-1. **SDRAM efficiency**: streams move over the controller's `burst4` path
-   (4-beat groups, row hits) instead of scattered single-word requests.
-2. **Overlap**: cores may `RUN` while a stream drains; the SDRAM arbiter
-   interleaves DMA and LSU traffic.
-3. **IRQ**: the host stops polling `STATUS`/done words.
-
-Boot-time math (4 banks × 16 KB, 50 MHz `clk`): V1 ≈ 82 ms @ 8 MHz SPI.
-V2 alone ≈ unchanged (wire-limited). V2 + V3 quad ≈ 20 ms. If boot latency
-is the driver, sequence V3 first; V2 second for overlap + IRQ.
-
-### 7.1 Protocol deltas (backwards compatible)
-
-New opcodes; V1 hosts never issue them and see no V1 behavior change.
-
-| Opcode | Name | `ARG0` | `ARG1` | Action |
-|---|---|---|---|---|
-| 0x07 | `SWRITE` | base word addr | count | accepted immediately if DMA idle; host streams `DATA` as in V1, engine drains the write FIFO over `burst4`; IRQ on drain-complete |
-| 0x08 | `SREAD` | base word addr | count | engine prefetches count words over `burst4` into a read FIFO; each `DATA` read pops it at full wire rate; IRQ on FIFO empty |
-| 0x09 | `IACK` | — | — | read-to-clear the IRQ source latch (also clears `ERR` like `ACK`) |
-
-Register deltas:
-
-| Addr | Name | R/W | Description |
-|---|---|---|---|
-| 0x18 | `IRQS` | R/W1C | bit0 stream complete, bit1 `ERR` set, bit2 done-word write (snoop) |
-| 0x1C | `WCNT` | R | words left in the active stream (drain progress, unlike `ARG0` which tracks host-side commit) |
-
-`STATUS` gains bit3 `WACT` (write stream draining), bit4 `RACT` (read stream
-active). `BUSY` (bit0) keeps meaning "mailbox-owned command in flight"; a
-draining `SWRITE` after its last `DATA` frame sets `WACT`, not `BUSY`, so the
-host can `RUN` immediately.
-
-### 7.2 IRQ
-
-`IRQ` on bidir pad 49 (already reserved in §1), level-high, OR of the
-`IRQS` latch bits; cleared by W1C through `IRQS` (or `IACK` for all).
-Done-word snoop: the DMA write path compares accepted writes against the
-done-word address of the target bank (`addr[22:21]` = bank, word offset
-0x1000) and value `0xDEAD_C0DE`; match latches `IRQS[2]`. This replaces the
-host's ~10 µs done-word poll loop.
-
-### 7.3 SDRAM arbitration
-
-Today the mailbox owns the whole port while `BUSY` (`mb_busy` mux in
-`chip_core`) — fine because cores are halted. With overlap that mux becomes
-a real arbiter:
-
-- LSU/icache requests win when `CORES_RUN` and a request is pending
-  (compute latency matters more than stream drain).
-- The DMA engine otherwise holds the port for exactly one `burst4` group
-  (4 beats: `valid` held, `addr[3:2]` stepped per `ready`, same handshake
-  the datapath arbiter uses in `datapath.sv`), then re-arbitrates — no
-  starvation either way.
-- `sdram_ctrl` needs no changes: burst4 is already a requester-side pattern.
-
-The V1 8-deep write FIFO grows to serve as the DMA buffer (target ≥ 32
-entries: 8 beats of wire-rate cushion above `burst4` drain rate). Overflow
-still fails loudly: `ERR=0x05`, whole-transfer re-issue (§6).
-
-### 7.4 Per-core run masks
-
-`RUN` `ARG1` becomes a 4-bit core-enable mask (0 = all cores, reserved bits
-must be 0 → `ERR=0x04` otherwise). Mailbox holds per-core `entry_pc[0:3]`
-(latched from `ARG0` + mask) and per-core reset bits; `datapath` takes
-`entry_pc[3:0]` + per-core reset instead of the single `entry_pc`, with the
-existing single-`entry_pc` behaviour as the all-cores special case. `STATUS`
-gains a 4-bit `CORES_RUN` field (bits [19:16]) replacing the single bit1
-(bit1 kept as its OR for V1 hosts).
-
-### 7.5 Implementation order and test plan
-
-1. **Max-rate stress TB first** (cheap, de-risks the FPGA V1): boot at ~8 MHz
-   SPI with forced refresh pressure; assert no `ERR=0x05`.
-2. **V3 quad DATA phase** (§8) — self-contained wire-speed win, spec already
-   written; mailbox TB gains a quad-mode BFM.
-3. **V2 DMA engine + arbiter + IRQ** — `mailbox_dma.sv` sibling of the
-   mailbox FSM sharing the FIFO; `prog_sdram_tb` gains a `+V2` mode: cores
-   running while a background `SWRITE` drains, IRQ-driven completion, no
-   `ERR=0x05` under LSU+DMA load.
-4. **Run masks** — `prog_sdram_tb` `+HEX0..3` boot with mask 0b0001, cores
-   1–3 verified still halted.
+- Burst DMA engine: `WRITE`/`READ` stream over the SDRAM `burst4` path;
+  mailbox arbiter yields the SDRAM port to LSU traffic once `CORES_RUN`.
+- `IRQ` on bidir pad 49: asserted on done-word write (mailbox snoops) and on
+  `ERR` set.
+- Per-core run masks and per-core status via `ARG1`.
 
 ## 8. V3: QSPI data phase (not implemented in V1/V2)
 

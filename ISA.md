@@ -1,7 +1,8 @@
-# ISA Reference — 4-core RV32I Cluster
+# ISA Reference — 4-core RV32I + Zfinx FP Cluster
 
-4-core RV32I compute cluster with per-core 1 KB scratchpads (SMEM), a 1-cycle
-Fast Collective Interconnect, and shared instruction caches. This document is
+4-core RV32I compute cluster with per-core 1 KB scratchpads (SMEM), Zfinx
+single-precision FP, a 1-cycle Fast Collective Interconnect (with FP
+reductions), and shared instruction caches. This document is
 the assembly reference: syntax, semantics, and encodings.
 
 Sources of truth: `src/core_defines.svh` (encodings), `src/decode.sv` /
@@ -55,12 +56,50 @@ Same syntax as base loads/stores; access the core's **private** 1 KB SMEM
 |---|---|---|
 | `lbs lhs lws` | `sbs shs sws` | like `lb/lh/lw`/`sb/sh/sw`, against SMEM |
 
+### Zfinx single-precision FP (opcode `0x53`)
+
+Standard F-extension encodings, but operands/results are **integer registers**
+`x0–x31` holding raw binary32 bit patterns (Zfinx — no separate FP regfile,
+no fcsr). Syntax: `fop.s rd, rs1, rs2` (fcvt: `fcvt.x.y rd, rs1`).
+
+Semantics (fixed, documented):
+- **Round-to-nearest-even only** (no `frm`, no rounding modes).
+- **Flush-to-zero**: subnormal inputs and results flush to ±0.
+- **Canonical NaN** `0x7FC00000` (positive) for all NaN results; no `fflags`.
+- `x0` = `+0.0` as an FP pattern; writes to `x0` discarded.
+- Illegal FP encodings decode as no-ops (no writeback).
+
+| funct7 | funct3 | Mnemonic | Semantics | Cycles |
+|---|---|---|---|---|
+| 0x00 | 000 | `fadd.s rd, rs1, rs2` | FP add | 2 |
+| 0x04 | 000 | `fsub.s rd, rs1, rs2` | FP subtract | 2 |
+| 0x08 | 000 | `fmul.s rd, rs1, rs2` | FP multiply | 3 |
+| 0x10 | 000 | `fsgnj.s rd, rs1, rs2` | `rd = {rs2[31], rs1[30:0]}` | 1 |
+| 0x10 | 001 | `fsgnjn.s rd, rs1, rs2` | `rd = {~rs2[31], rs1[30:0]}` | 1 |
+| 0x10 | 010 | `fsgnjx.s rd, rs1, rs2` | `rd = {rs1[31]^rs2[31], rs1[30:0]}` | 1 |
+| 0x14 | 000 | `fmin.s rd, rs1, rs2` | FP min; NaN operand → canonical NaN | 1 |
+| 0x14 | 001 | `fmax.s rd, rs1, rs2` | FP max; same NaN rule | 1 |
+| 0x50 | 000 | `fle.s rd, rs1, rs2` | `rd = rs1 <= rs2` (NaN → 0) | 1 |
+| 0x50 | 001 | `flt.s rd, rs1, rs2` | `rd = rs1 < rs2` (NaN → 0) | 1 |
+| 0x50 | 010 | `feq.s rd, rs1, rs2` | `rd = rs1 == rs2` (NaN → 0; +0 == −0) | 1 |
+| 0x60, rs2=0 | 000 | `fcvt.w.s rd, rs1` | float → int32, RNE, saturate, NaN → 0 | 2 |
+| 0x60, rs2=1 | 000 | `fcvt.wu.s rd, rs1` | float → uint32, RNE, saturate | 2 |
+| 0x68, rs2=0 | 000 | `fcvt.s.w rd, rs1` | int32 → float | 2 |
+| 0x68, rs2=1 | 000 | `fcvt.s.wu rd, rs1` | uint32 → float | 2 |
+
+`fdiv.s` / `fsqrt.s` / `fmadd` are not implemented (software softfloat if
+needed).
+
+FP collectives: FP compare order used by `coll.fmax/fmin` is the IEEE total
+order; `coll.fadd` is bit-exact **deterministic** regardless of core arrival
+order (fixed hardware reduction tree `(d0+d1)+(d2+d3)` then combine).
+
 ### Collective ops (custom-2, opcode `0x5B`, `coll.*`)
 
-R-type encoding: funct4/funct3 from table, `rs2[5:4]` = source-core selector
-(used by `shuffle`/`scatter_b`), `rd` = result. Operand forms: 0 ops
+R-type encoding: `coll_op = {funct7[1:0], funct3}`, `rs2[5:4]` = source-core
+selector (used by `shuffle`/`scatter_b`), `rd` = result. Operand forms: 0 ops
 (`barrier`), 1 op (`core_id`, `barrier rd`), 2 ops (`coll.add rd, rs1`),
-3 ops (`coll.shuffle rd, rs1, rs2`).
+3 ops (`coll.shuffle rd, rs1, rs2`). `funct7[1] = 1` selects the FP group.
 
 All collective ops except `core_id` block until cores in `eff_mask` arrive.
 
@@ -80,6 +119,14 @@ All collective ops except `core_id` block until cores in `eff_mask` arrive.
 | 0x1 | 0x3 | `coll.minu` | unsigned min | 0xFFFFFFFF |
 | 0x1 | 0x4 | `coll.allgather_b` | `rd[c] = {b3,b2,b1,b0}`, `b[k] = rs1[k][7:0]` if in mask else 0 | 0 |
 | 0x1 | 0x5 | `coll.scatter_b rd, rs1, rs2` | root `s = rs2[5:4]`; `rd[c] = {24'd0, rs1[s][c*8 +: 8]}` | 0 |
+| 0x2 | 0x0 | `coll.fadd rd, rs1` | FP sum over mask, RNE/FTZ, deterministic tree; NaN → canonical | 0 |
+| 0x2 | 0x2 | `coll.fmax rd, rs1` | FP max over mask (IEEE order); NaN → canonical | -inf |
+| 0x2 | 0x3 | `coll.fmin rd, rs1` | FP min over mask; NaN → canonical | +inf |
+
+FP collectives (`funct7[1] = 1`): non-participating cores contribute the
+identity (±0 for fadd, ∓inf for fmax/fmin). ~8 cycles (fadd) / 3 cycles
+(fmax/fmin) vs 2 cycles for integer ops. Do not mix integer and FP collectives
+in the same mask group within one barrier interval (the lead core's op wins).
 
 ## Pseudo-instructions
 

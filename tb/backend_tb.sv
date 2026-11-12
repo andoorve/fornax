@@ -9,7 +9,7 @@ module backend_tb;
   logic [31:0] inst = 32'h0000_0013;
   logic [31:0] pc = 32'd0;
   logic        reg_wen = 1'b0;
-  logic [ 1:0] wb_sel = `WB_SEL_ALU;
+  logic [2:0] wb_sel = `WB_SEL_ALU;
   logic [31:0] lsu_resp_data = 32'd0;
   logic [31:0] coll_rdata = 32'd0;
 
@@ -29,12 +29,16 @@ module backend_tb;
   logic [31:0] coll_data;
   logic [5:0] coll_meta;
   logic [31:0] branch_target, lsu_addr, lsu_wdata;
+  logic        inst_vld = 1'b0;
+  logic        is_fpu;
+  logic        fpu_busy, fpu_done;
 
   backend u_dut (
       .clk          (clk),
       .rst_n        (rst_n),
       .inst         (inst),
       .pc           (pc),
+      .inst_vld     (inst_vld),
       .reg_wen      (reg_wen),
       .wb_sel       (wb_sel),
       .lsu_resp_data(lsu_resp_data),
@@ -52,6 +56,9 @@ module backend_tb;
       .coll_op      (coll_op),
       .coll_data    (coll_data),
       .coll_meta    (coll_meta),
+      .is_fpu       (is_fpu),
+      .fpu_busy     (fpu_busy),
+      .fpu_done     (fpu_done),
       .alu_zero     (alu_zero),
       .branch_target(branch_target),
       .lsu_addr     (lsu_addr),
@@ -68,6 +75,51 @@ module backend_tb;
       end
     end
   endtask
+  // fpu_run: present an FP inst with inst_vld, expect done only after ncyc-1 edges
+  task automatic fpu_run(input logic [31:0] i, input integer ncyc,
+                           input logic [8*24:1] name);
+      begin
+        @(negedge clk);
+        inst = i;
+        inst_vld = 1'b1;
+        wb_sel = `WB_SEL_FPU;
+        reg_wen = 1'b1;
+        #1;
+        if (ncyc == 1) begin
+          if (fpu_done !== 1'b1) begin
+            $display("FAIL %0s: single-cycle op done not asserted", name);
+            errors = errors + 1;
+          end
+        end else begin
+          if (fpu_done !== 1'b0) begin
+            $display("FAIL %0s: fpu_done asserted too early", name);
+            errors = errors + 1;
+          end
+          repeat (ncyc - 1) @(posedge clk);
+          #1;
+          if (fpu_done !== 1'b1) begin
+            $display("FAIL %0s: fpu_done not asserted after %0d cycles", name, ncyc);
+            errors = errors + 1;
+          end
+        end
+        @(posedge clk);
+        #1;
+        inst_vld = 1'b0;
+      end
+    endtask
+
+  task automatic rdback(input logic [4:0] r, input logic [31:0] exp,
+                          input logic [8*24:1] name);
+      begin
+        @(negedge clk);
+        inst = {7'h00, 5'd0, r, `F3_OP_ADD, 5'd0, `OP_OP};
+        reg_wen = 1'b0;
+        #1;
+        check32(lsu_addr, exp, name);
+        @(posedge clk);
+      end
+    endtask
+
 
   initial begin
     $dumpfile("tb/backend_tb.vcd");
@@ -238,6 +290,59 @@ module backend_tb;
       $display("FAIL invalid branch funct3 not taken: alu_zero=%b", alu_zero);
       errors = errors + 1;
     end
+
+    // 10. Zfinx FP: preload patterns via LUI/ADDI, run single- and multi-cycle ops.
+    // Readback pattern: ADD x0, Rd, x0 puts Rd on lsu_addr.
+    reg_wen = 1'b1;
+    wb_sel  = `WB_SEL_ALU;
+    @(negedge clk);
+    inst = {20'h3FC00, 5'd8, `OP_LUI};   // x8 = 1.5f
+    @(posedge clk);
+    @(negedge clk);
+    inst = {20'h40000, 5'd9, `OP_LUI};   // x9 = 2.0f
+    @(posedge clk);
+    @(negedge clk);
+    inst = {20'h40700, 5'd11, `OP_LUI};  // x11 = 3.75f
+    @(posedge clk);
+    @(negedge clk);
+    inst = {12'd5, 5'd0, `F3_IMM_ADD, 5'd13, `OP_OPIMM};  // x13 = 5
+    @(posedge clk);
+    @(negedge clk);
+    inst = {20'h7FC00, 5'd18, `OP_LUI};  // x18 = NaN
+    @(posedge clk);
+
+    // Single-cycle ops (done in issue cycle)
+    fpu_run({7'h10, 5'd8, 5'd9, 3'h0, 5'd20, `OP_FP}, 1, "fsgnj");  // sign(x8)+ onto 2.0 -> 2.0
+    rdback(5'd20, 32'h40000000, "fsgnj result");
+    fpu_run({7'h14, 5'd9, 5'd8, 3'h0, 5'd21, `OP_FP}, 1, "fmin");  // min(1.5, 2.0) = 1.5
+    rdback(5'd21, 32'h3FC00000, "fmin result");
+    fpu_run({7'h14, 5'd9, 5'd8, 3'h1, 5'd22, `OP_FP}, 1, "fmax");  // max = 2.0
+    rdback(5'd22, 32'h40000000, "fmax result");
+    fpu_run({7'h50, 5'd9, 5'd8, 3'h2, 5'd23, `OP_FP}, 1, "feq");  // 1.5 == 2.0 -> 0
+    rdback(5'd23, 32'd0, "feq result");
+    fpu_run({7'h50, 5'd9, 5'd8, 3'h1, 5'd24, `OP_FP}, 1, "flt");  // 1.5 < 2.0 -> 1
+    rdback(5'd24, 32'd1, "flt result");
+    fpu_run({7'h50, 5'd9, 5'd9, 3'h0, 5'd25, `OP_FP}, 1, "fle");  // 2.0 <= 2.0 -> 1
+    rdback(5'd25, 32'd1, "fle result");
+    fpu_run({7'h14, 5'd9, 5'd18, 3'h0, 5'd19, `OP_FP}, 1, "fmin_nan");  // NaN -> canonical
+    rdback(5'd19, 32'h7FC00000, "fmin_nan result");
+
+    // Multi-cycle ops
+    fpu_run({7'h00, 5'd9, 5'd8, 3'h0, 5'd10, `OP_FP}, 2, "fadd_2cyc");  // 1.5+2.0 = 3.5
+    rdback(5'd10, 32'h40600000, "fadd result");
+    fpu_run({7'h08, 5'd9, 5'd8, 3'h0, 5'd26, `OP_FP}, 3, "fmul_3cyc");  // 1.5*2.0 = 3.0
+    rdback(5'd26, 32'h40400000, "fmul result");
+    fpu_run({7'h68, 5'd0, 5'd13, 3'h0, 5'd14, `OP_FP}, 2, "fcvt_s_w");  // 5 -> 5.0f
+    rdback(5'd14, 32'h40A00000, "fcvt.s.w result");
+    fpu_run({7'h60, 5'd0, 5'd11, 3'h0, 5'd15, `OP_FP}, 2, "fcvt_w_s");  // 3.75 -> 4
+    rdback(5'd15, 32'd4, "fcvt.w.s result");
+    fpu_run({7'h00, 5'd18, 5'd8, 3'h0, 5'd27, `OP_FP}, 2, "fadd_nan");  // NaN + 1.5 -> canonical
+    rdback(5'd27, 32'h7FC00000, "fadd_nan result");
+
+    // Back-to-back dependent multi-cycle FP (no-forwarding check)
+    fpu_run({7'h00, 5'd9, 5'd8, 3'h0, 5'd28, `OP_FP}, 2, "dep1");     // x28 = 3.5
+    fpu_run({7'h00, 5'd28, 5'd28, 3'h0, 5'd28, `OP_FP}, 2, "dep2");   // x28 = 7.0
+    rdback(5'd28, 32'h40E00000, "dependent fadd chain");
 
     if (errors == 0) $display("backend_tb: ALL PASS");
     else begin

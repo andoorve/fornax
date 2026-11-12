@@ -72,7 +72,7 @@ module collective_tb;
   endtask
 
   // Same op on all cores, mask in meta[3:0] (0 = all), shuffle/scatter source in meta[5:4]
-  task automatic set_all(input logic [3:0] op, input logic [3:0] mask);
+  task automatic set_all(input logic [`COLL_OP_WIDTH-1:0] op, input logic [3:0] mask);
     coll_op   = {4{op}};
     coll_meta = {{src[3], mask}, {src[2], mask}, {src[1], mask}, {src[0], mask}};
   endtask
@@ -225,6 +225,70 @@ module collective_tb;
     is_coll = 4'b1111;
     expect_idle(3, 4'b1111, "no_inst_vld");
     is_coll = '0;
+
+    // ---------------- FP collectives ----------------
+    // fmax: all four participating
+    set_data(32'h3FC00000, 32'h40000000, 32'hBF800000, 32'hFF800000);  // 1.5 2.0 -1.0 -inf
+    set_all(`COLL_FMAX, 4'b0000);
+    set_exp(32'h40000000, 32'h40000000, 32'h40000000, 32'h40000000);  // 2.0
+    run(4'b1111, "fmax_all");
+
+    // fmin: same data -> -inf wins
+    set_all(`COLL_FMIN, 4'b0000);
+    set_exp(32'hFF800000, 32'hFF800000, 32'hFF800000, 32'hFF800000);
+    run(4'b1111, "fmin_all");
+
+    // fmax with NaN participant -> canonical NaN
+    set_data(32'h3FC00000, 32'h7FC00000, 32'h40000000, 32'hBF800000);
+    set_all(`COLL_FMAX, 4'b0000);
+    set_exp(32'h7FC00000, 32'h7FC00000, 32'h7FC00000, 32'h7FC00000);
+    run(4'b1111, "fmax_nan");
+
+    // fmin partial mask: cores 0,1 only (3.0, -2.5) -> -2.5; non-members must not leak
+    set_data(32'h40400000, 32'hC0200000, 32'h7FC00000, 32'h3F800000);
+    set_all(`COLL_FMIN, 4'b0011);
+    exp[0] = 32'hC0200000;
+    exp[1] = 32'hC0200000;
+    run(4'b0011, "fmin_mask");
+
+    // fadd all four: 1.5 + 2.25 + (-0.5) + 10.0 = 13.25
+    set_data(32'h3FC00000, 32'h40100000, 32'hBF000000, 32'h41200000);
+    set_all(`COLL_FADD, 4'b0000);
+    set_exp(32'h41540000, 32'h41540000, 32'h41540000, 32'h41540000);
+    run(4'b1111, "fadd_all");
+
+    // fadd with NaN participant -> canonical NaN
+    set_data(32'h3FC00000, 32'hFFC00000, 32'h40000000, 32'h3F800000);
+    set_all(`COLL_FADD, 4'b0000);
+    set_exp(32'h7FC00000, 32'h7FC00000, 32'h7FC00000, 32'h7FC00000);
+    run(4'b1111, "fadd_nan");
+
+    // fadd partial mask: cores 0,1 only; cores 2,3 (+inf fill) must not leak
+    set_data(32'h3F800000, 32'h40000000, 32'h7F800000, 32'h7F800000);
+    set_all(`COLL_FADD, 4'b0011);
+    exp[0] = 32'h40400000;  // 3.0
+    exp[1] = 32'h40400000;
+    run(4'b0011, "fadd_mask");
+
+    // fadd determinism: same data, staggered arrival orders -> identical results
+    set_data(32'h3F800000, 32'h40400000, 32'hC0A00000, 32'h41C80000);  // 1 3 -1.25 25
+    set_all(`COLL_FADD, 4'b0000);
+    set_exp(32'h41C00000, 32'h41C00000, 32'h41C00000, 32'h41C00000);  // 1+3-5+25 = 24
+    run(4'b1111, "fadd_det_all_at_once");
+    @(negedge clk);
+    inst_vld = 4'b1000;  // core 3 arrives first
+    is_coll  = 4'b1000;
+    #1;
+    @(negedge clk);
+    inst_vld[1] = 1'b1;  // then core 1
+    is_coll[1]  = 1'b1;
+    #1;
+    run(4'b0101, "fadd_det_core3_first");
+    @(negedge clk);
+    inst_vld = 4'b0110;  // cores 1,2 first
+    is_coll  = 4'b0110;
+    #1;
+    run(4'b1001, "fadd_det_mid_pair_first");
 
     if (errors == 0) $display("collective_tb: ALL PASS");
     else begin

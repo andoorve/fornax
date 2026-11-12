@@ -10,6 +10,8 @@ module decode_tb;
   logic reg_wen, rs2_imm_sel, rs1_pc_sel;
   logic is_branch, is_jalr, is_jal, is_load, is_store, is_scratchpad, is_fence_i, is_coll;
   logic [`COLL_OP_WIDTH-1:0] coll_op;
+  logic is_fpu;
+  logic [`FP_OP_WIDTH-1:0] fpu_op;
 
   decode u_dut (
       .instr        (instr),
@@ -30,7 +32,9 @@ module decode_tb;
       .is_scratchpad(is_scratchpad),
       .is_fence_i   (is_fence_i),
       .is_coll      (is_coll),
-      .coll_op      (coll_op)
+      .coll_op      (coll_op),
+      .is_fpu       (is_fpu),
+      .fpu_op       (fpu_op)
   );
 
   integer errors = 0;
@@ -55,15 +59,39 @@ module decode_tb;
     end
   endtask
 
-  task check_coll(input logic [3:0] exp_op, input logic [8*20:1] name);
+  task check_coll(input logic [`COLL_OP_WIDTH-1:0] exp_op, input logic [8*20:1] name);
     begin
-      instr = {{6'd0, exp_op[3]}, 5'd2, 5'd1, exp_op[2:0], 5'd3, `OP_COLL};
+      instr = {{5'd0, exp_op[4:3]}, 5'd2, 5'd1, exp_op[2:0], 5'd3, `OP_COLL};
       #1;
       if (is_coll !== 1'b1 || coll_op !== exp_op || reg_wen !== 1'b1 ||
           reg_s1 !== 5'd1 || reg_s2 !== 5'd2 || reg_d !== 5'd3 ||
           is_branch || is_jal || is_jalr || is_load || is_store || is_scratchpad || is_fence_i) begin
         $display("FAIL %0s: is_coll=%b coll_op=%h/%h wen=%b", name, is_coll, coll_op, exp_op,
                  reg_wen);
+        errors = errors + 1;
+      end
+    end
+  endtask
+
+  task check_fp(input logic [6:0] f7, input logic [2:0] f3, input logic rs2_0,
+                input logic [8*20:1] name);
+    begin
+      instr = {f7, 4'd0, rs2_0, 5'd1, f3, 5'd3, `OP_FP};
+      #1;
+      if (is_fpu !== 1'b1 || fpu_op !== {f7, f3, rs2_0} || reg_wen !== 1'b1 ||
+          reg_s1 !== 5'd1 || reg_d !== 5'd3 || is_coll) begin
+        $display("FAIL %0s: is_fpu=%b fpu_op=%h wen=%b", name, is_fpu, fpu_op, reg_wen);
+        errors = errors + 1;
+      end
+    end
+  endtask
+
+  task check_fp_illegal(input logic [6:0] f7, input logic [2:0] f3, input logic [8*20:1] name);
+    begin
+      instr = {f7, 5'd0, 5'd1, f3, 5'd3, `OP_FP};
+      #1;
+      if (is_fpu !== 1'b0 || reg_wen !== 1'b0) begin
+        $display("FAIL %0s: is_fpu=%b wen=%b (expected no-op)", name, is_fpu, reg_wen);
         errors = errors + 1;
       end
     end
@@ -184,6 +212,29 @@ module decode_tb;
     check_coll(`COLL_MINU, "COLL_MINU");
     check_coll(`COLL_ALLGATHER_B, "COLL_ALLGATHER_B");
     check_coll(`COLL_SCATTER_B, "COLL_SCATTER_B");
+    check_coll(`COLL_FADD, "COLL_FADD");
+    check_coll(`COLL_FMAX, "COLL_FMAX");
+    check_coll(`COLL_FMIN, "COLL_FMIN");
+
+    // FP decode (OP_FP = 7'h53): all valid encodings + illegal no-ops
+    check_fp(`F7_FP_ADD, 3'h0, 1'b0, "FADD_S");
+    check_fp(`F7_FP_SUB, 3'h0, 1'b0, "FSUB_S");
+    check_fp(`F7_FP_MUL, 3'h0, 1'b0, "FMUL_S");
+    check_fp(`F7_FP_SGNJ, 3'h0, 1'b0, "FSGNJ_S");
+    check_fp(`F7_FP_SGNJ, 3'h1, 1'b0, "FSGNJN_S");
+    check_fp(`F7_FP_SGNJ, 3'h2, 1'b0, "FSGNJX_S");
+    check_fp(`F7_FP_MIN, 3'h0, 1'b0, "FMIN_S");
+    check_fp(`F7_FP_MIN, 3'h1, 1'b0, "FMAX_S");
+    check_fp(`F7_FP_CMP, 3'h0, 1'b0, "FLE_S");
+    check_fp(`F7_FP_CMP, 3'h1, 1'b0, "FLT_S");
+    check_fp(`F7_FP_CMP, 3'h2, 1'b0, "FEQ_S");
+    check_fp(`F7_FP_F2I, 3'h0, 1'b0, "FCVT_W_S");
+    check_fp(`F7_FP_F2I, 3'h0, 1'b1, "FCVT_WU_S");
+    check_fp(`F7_FP_I2F, 3'h0, 1'b0, "FCVT_S_W");
+    check_fp(`F7_FP_I2F, 3'h0, 1'b1, "FCVT_S_WU");
+    check_fp_illegal(7'h0C, 3'h0, "F DIV not implemented");   // FDIV funct7 -> no-op
+    check_fp_illegal(7'h14, 3'h2, "FMIN bad funct3");         // FMIN funct7, f3=2 -> no-op
+    check_fp_illegal(7'h68, 3'h1, "FCVT bad rm");             // FCVT rm != RNE -> no-op
 
     if (errors == 0) $display("decode_tb: ALL PASS");
     else begin

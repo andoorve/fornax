@@ -73,7 +73,7 @@ module datapath #(
   logic [               2:0] funct3         [0:NUM_CORES-1];
   logic                      reg_wen_dec    [0:NUM_CORES-1];
   logic                      reg_wen        [0:NUM_CORES-1];
-  logic [               1:0] wb_sel         [0:NUM_CORES-1];
+  logic [               2:0] wb_sel         [0:NUM_CORES-1];
   logic                      is_branch      [0:NUM_CORES-1];
   logic                      is_jal         [0:NUM_CORES-1];
   logic                      is_jalr        [0:NUM_CORES-1];
@@ -87,6 +87,9 @@ module datapath #(
   logic [NUM_CORES-1:0][               5:0] coll_meta;
   logic [NUM_CORES-1:0][              31:0] coll_rdata;
   logic [     NUM_CORES-1:0] coll_ready;
+  logic [     NUM_CORES-1:0] is_fpu;
+  logic [     NUM_CORES-1:0] fpu_busy;
+  logic [     NUM_CORES-1:0] fpu_done;
   logic                      alu_zero       [0:NUM_CORES-1];
 
   logic                      lsu_req_valid  [0:NUM_CORES-1];
@@ -148,6 +151,7 @@ module datapath #(
           .rst_n        (core_rst_n),
           .inst         (inst[c]),
           .pc           (pc[c]),
+          .inst_vld     (inst_vld[c]),
           .reg_wen      (reg_wen[c]),
           .wb_sel       (wb_sel[c]),
           .lsu_resp_data(lsu_resp_data[c]),
@@ -165,6 +169,9 @@ module datapath #(
           .coll_op      (coll_op[c]),
           .coll_data    (coll_data[c]),
           .coll_meta    (coll_meta[c]),
+          .is_fpu       (is_fpu[c]),
+          .fpu_busy     (fpu_busy[c]),
+          .fpu_done     (fpu_done[c]),
           .alu_zero     (alu_zero[c]),
           .branch_target(branch_target[c]),
           .lsu_addr     (lsu_addr[c]),
@@ -183,6 +190,9 @@ module datapath #(
           .is_fence_i    (is_fence_i[c]),
           .is_coll       (is_coll[c]),
           .coll_ready    (coll_ready[c]),
+          .is_fpu        (is_fpu[c]),
+          .fpu_busy      (fpu_busy[c]),
+          .fpu_done      (fpu_done[c]),
           .alu_zero      (alu_zero[c]),
           .lsu_req_ready (lsu_req_ready[c]),
           .lsu_resp_valid(lsu_resp_valid[c]),

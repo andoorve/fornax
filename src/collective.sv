@@ -46,6 +46,23 @@ module collective #(
   (* keep *)logic [              31:0] coll_cmp01_q;
   (* keep *)logic [              31:0] coll_cmp23_q;
 
+  // FP additions: NaN detection + coll.fadd sequential adder (one shared fpu instance,
+  // fixed reduction tree (d0+d1) + (d2+d3) then combine -> bit-exact deterministic)
+  localparam logic [2:0] FP_IDLE = 3'd0, FP_W01 = 3'd1, FP_W23 = 3'd2, FP_WFIN = 3'd3,
+                         FP_DONE = 3'd4;
+  logic [2:0]  fp_state_q;
+  logic [31:0] fp_r01_q, fp_r23_q, fp_final_q;
+  logic        fp_fpu_done;
+  logic [31:0] fp_fpu_res;
+  logic        fp_busy;
+  logic        fp_free;
+  logic        fp_start;
+  logic        nan_any_q;
+
+  assign fp_busy = (fp_state_q == FP_W01) || (fp_state_q == FP_W23) || (fp_state_q == FP_WFIN);
+  assign fp_free = (fp_state_q == FP_IDLE) || (fp_state_q == FP_DONE);
+  assign fp_start = fp_busy;
+
   // Per-core pre-flipped comparator operands (depend only on local coll_op[c] and coll_data[c],
   // NOT on rd2/coll_meta/coll_group_rdy) so pairwise 32-bit comparisons ge_01 and ge_23 run
   // in parallel with rd2 regfile read and barrier matching in Stage 1.
@@ -57,12 +74,19 @@ module collective #(
     for (c = 0; c < NUM_CORES; c++) begin : gen_coll_meta
       logic        c_signed_cmp;
       logic        c_min_cmp;
+      logic        c_fp;
       logic [31:0] c_flip_mask;
 
+      // FP max/min: key transform maps FP values to an unsigned-ascending order
+      // (negatives -> ~x, positives -> x | 0x80000000); FMIN inverts the key so the
+      // shared max-compare tree finds the minimum. NaN is handled by nan_any_q.
+      assign c_fp        = (coll_op[c] == `COLL_FMAX) || (coll_op[c] == `COLL_FMIN);
       assign c_signed_cmp = (coll_op[c] == `COLL_MAX) || (coll_op[c] == `COLL_MIN);
-      assign c_min_cmp = (coll_op[c] == `COLL_MIN) || (coll_op[c] == `COLL_MINU);
+      assign c_min_cmp   = (coll_op[c] == `COLL_MIN) || (coll_op[c] == `COLL_MINU);
       assign c_flip_mask = {c_signed_cmp ^ c_min_cmp, {31{c_min_cmp}}};
-      assign coll_cmp_in[c] = coll_data[c] ^ c_flip_mask;
+      assign coll_cmp_in[c] = c_fp ?
+          ((coll_op[c] == `COLL_FMIN) ? ~fp_key(coll_data[c]) : fp_key(coll_data[c])) :
+          (coll_data[c] ^ c_flip_mask);
 
       assign coll_eff_mask[c] = (coll_meta[c][3:0] == 4'b0000) ? 4'b1111 : coll_meta[c][3:0];
       assign coll_src_core[c] = coll_meta[c][5:4];
@@ -87,16 +111,16 @@ module collective #(
       end
     end
 
-    if (coll_group_rdy[0]) begin
+    if (coll_group_rdy[0] && fp_free) begin
       coll_lead_core   = 2'd0;
       coll_active_mask = coll_eff_mask[0];
-    end else if (coll_group_rdy[1]) begin
+    end else if (coll_group_rdy[1] && fp_free) begin
       coll_lead_core   = 2'd1;
       coll_active_mask = coll_eff_mask[1];
-    end else if (coll_group_rdy[2]) begin
+    end else if (coll_group_rdy[2] && fp_free) begin
       coll_lead_core   = 2'd2;
       coll_active_mask = coll_eff_mask[2];
-    end else if (coll_group_rdy[3]) begin
+    end else if (coll_group_rdy[3] && fp_free) begin
       coll_lead_core   = 2'd3;
       coll_active_mask = coll_eff_mask[3];
     end else begin
@@ -109,11 +133,60 @@ module collective #(
     for (int i = 0; i < NUM_CORES; i++) begin
       if (coll_op[i] == `COLL_CORE_ID) begin
         coll_ready[i] = 1'b1;
+      end else if (coll_op[i] == `COLL_FADD) begin
+        coll_ready[i] = coll_done_q[i] && (fp_state_q == FP_DONE);
       end else begin
         coll_ready[i] = coll_done_q[i];
       end
     end
   end
+
+  function automatic logic [31:0] fp_key(input logic [31:0] x);
+    fp_key = x[31] ? ~x : (x | 32'h80000000);
+  endfunction
+
+  function automatic logic [31:0] fp_unkey(input logic [31:0] k);
+    fp_unkey = k[31] ? {1'b0, k[30:0]} : ~k;
+  endfunction
+
+  // Shared single-precision adder for coll.fadd: 3 sequential fadds after group match
+  fpu u_coll_fpu (
+      .clk    (clk),
+      .rst_n  (rst_n),
+      .start  (fp_start),
+      .fpu_op (`FP_ADD),
+      .a      (fp_state_q == FP_W01 ? coll_data_q[0] :
+               fp_state_q == FP_W23 ? coll_data_q[2] : fp_r01_q),
+      .b      (fp_state_q == FP_W01 ? coll_data_q[1] :
+               fp_state_q == FP_W23 ? coll_data_q[3] : fp_r23_q),
+      .result (fp_fpu_res),
+      .done   (fp_fpu_done),
+      .busy   ()
+  );
+
+  // Non-participating cores contribute the op identity: FP max -> -inf, FP min -> +inf
+  function automatic logic [31:0] fp_fill(input logic [`COLL_OP_WIDTH-1:0] op);
+    case (op)
+      `COLL_FMAX: fp_fill = 32'hFF800000;  // -inf
+      `COLL_FMIN: fp_fill = 32'h7F800000;  // +inf
+      default:    fp_fill = 32'h00000000;  // +0 (fadd) / legacy integer identities
+    endcase
+  endfunction
+
+  logic [31:0] fill_val;
+  logic        in_and_op;
+  assign in_and_op = (coll_active_op == `COLL_AND);
+  assign fill_val  = in_and_op ? 32'hFFFFFFFF : fp_fill(coll_active_op);
+
+  logic        sel_c0, sel_c2;
+  assign sel_c0 = coll_active_mask[0] && (!coll_active_mask[1] || coll_ge_01);
+  assign sel_c2 = coll_active_mask[2] && (!coll_active_mask[3] || coll_ge_23);
+
+  logic nan_0, nan_1, nan_2, nan_3;
+  assign nan_0 = (&coll_data[0][30:23]) & |coll_data[0][22:0];
+  assign nan_1 = (&coll_data[1][30:23]) & |coll_data[1][22:0];
+  assign nan_2 = (&coll_data[2][30:23]) & |coll_data[2][22:0];
+  assign nan_3 = (&coll_data[3][30:23]) & |coll_data[3][22:0];
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -122,32 +195,53 @@ module collective #(
       coll_op_q    <= {`COLL_OP_WIDTH{1'b0}};
       coll_cmp01_q <= 32'd0;
       coll_cmp23_q <= 32'd0;
+      fp_state_q   <= FP_IDLE;
+      fp_r01_q     <= 32'd0;
+      fp_r23_q     <= 32'd0;
+      fp_final_q   <= 32'd0;
+      nan_any_q    <= 1'b0;
       for (int k = 0; k < NUM_CORES; k++) begin
         coll_data_q[k] <= 32'd0;
         coll_src_q[k]  <= 2'd0;
       end
-    end else if (|coll_group_rdy) begin
-      logic in_and_op;
-      logic sel_c0;
-      logic sel_c2;
-
-      in_and_op = (coll_active_op == `COLL_AND);
-      sel_c0    = coll_active_mask[0] && (!coll_active_mask[1] || coll_ge_01);
-      sel_c2    = coll_active_mask[2] && (!coll_active_mask[3] || coll_ge_23);
-
+    end else if (|coll_group_rdy && fp_free) begin
+      // Stage 1: group match -> latch operands and per-core pre-flipped compare values
       coll_done_q  <= coll_active_mask;
       coll_mask_q  <= coll_active_mask;
       coll_op_q    <= coll_active_op;
       coll_cmp01_q <= sel_c0 ? coll_cmp_in[0] : (coll_active_mask[1] ? coll_cmp_in[1] : 32'd0);
       coll_cmp23_q <= sel_c2 ? coll_cmp_in[2] : (coll_active_mask[3] ? coll_cmp_in[3] : 32'd0);
+      nan_any_q    <= (coll_active_mask[0] & nan_0) | (coll_active_mask[1] & nan_1) |
+                      (coll_active_mask[2] & nan_2) | (coll_active_mask[3] & nan_3);
       for (int k = 0; k < NUM_CORES; k++) begin
-        coll_data_q[k] <= coll_active_mask[k] ? coll_data[k] : {32{in_and_op}};
+        coll_data_q[k] <= coll_active_mask[k] ? coll_data[k] : fill_val;
         coll_src_q[k]  <= coll_src_core[k];
+      end
+      fp_state_q <= (coll_active_op == `COLL_FADD) ? FP_W01 : FP_IDLE;
+    end else if (fp_busy) begin
+      // coll.fadd sequence in progress: hold stage-1 state, run 3 sequential fadds
+      if (fp_fpu_done) begin
+        case (fp_state_q)
+          FP_W01:  begin
+            fp_r01_q   <= fp_fpu_res;
+            fp_state_q <= FP_W23;
+          end
+          FP_W23:  begin
+            fp_r23_q   <= fp_fpu_res;
+            fp_state_q <= FP_WFIN;
+          end
+          default: begin  // FP_WFIN
+            fp_final_q <= fp_fpu_res;
+            fp_state_q <= FP_DONE;
+          end
+        endcase
       end
     end else begin
       coll_done_q <= 4'b0000;
+      fp_state_q  <= FP_IDLE;
     end
   end
+
 
   always_comb begin
     logic        is_signed_cmp;
@@ -170,6 +264,10 @@ module collective #(
       `COLL_ADD:
       coll_shared_res = (coll_data_q[0] + coll_data_q[1]) + (coll_data_q[2] + coll_data_q[3]);
       `COLL_MAX, `COLL_MIN, `COLL_MAXU, `COLL_MINU: coll_shared_res = k_best ^ flip_mask;
+      `COLL_FMAX, `COLL_FMIN:
+      coll_shared_res = nan_any_q ? `FP_CANON_NAN :
+                        (coll_op_q == `COLL_FMIN) ? fp_unkey(~k_best) : fp_unkey(k_best);
+      `COLL_FADD: coll_shared_res = fp_final_q;
       `COLL_XOR:
       coll_shared_res = (coll_data_q[0] ^ coll_data_q[1]) ^ (coll_data_q[2] ^ coll_data_q[3]);
       `COLL_OR:

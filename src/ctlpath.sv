@@ -19,6 +19,9 @@ module ctlpath (
     input logic       is_fence_i,
     input logic       is_coll,
     input logic       coll_ready,
+    input logic       is_fpu,
+    input logic       fpu_busy,
+    input logic       fpu_done,
     input logic       alu_zero,
 
     // From LSU
@@ -33,7 +36,7 @@ module ctlpath (
 
     // To backend (writeback)
     output logic       reg_wen,
-    output logic [1:0] wb_sel,
+    output logic [2:0] wb_sel,
 
     // To LSU
     output logic lsu_req_valid
@@ -47,8 +50,9 @@ module ctlpath (
   // backend already resolves the branch condition per funct3; alu_zero = !condition
   assign take_branch = is_branch & ~alu_zero;
 
-  // Hold fetch while a valid load/store or collective is waiting for completion
-  assign stall = inst_vld & ((is_mem & ~lsu_resp_valid) | (is_coll & ~coll_ready));
+  // Hold fetch while a valid load/store, collective, or multi-cycle FP op is waiting
+  assign stall = inst_vld & ((is_mem & ~lsu_resp_valid) | (is_coll & ~coll_ready) |
+                             (is_fpu & fpu_busy));
 
   // Redirect fetch on taken branch, JAL, JALR, or FENCE.I
   assign branch_taken = inst_vld & (take_branch | is_jal | is_jalr | is_fence_i);
@@ -60,11 +64,14 @@ module ctlpath (
   assign lsu_req_valid = inst_vld & is_mem & ~lsu_resp_valid;
 
   // Commit architectural register write only when instruction retires
-  assign reg_wen       = inst_vld & reg_wen_dec & (is_mem ? lsu_resp_valid : (is_coll ? coll_ready : 1'b1));
+  assign reg_wen       = inst_vld & reg_wen_dec &
+                         (is_mem ? lsu_resp_valid :
+                          (is_coll ? coll_ready : (is_fpu ? fpu_done : 1'b1)));
 
   // Writeback source mux select
   always_comb begin
     if (is_coll) wb_sel = `WB_SEL_COLL;
+    else if (is_fpu) wb_sel = `WB_SEL_FPU;
     else if (is_load) wb_sel = `WB_SEL_MEM;
     else if (is_jal | is_jalr) wb_sel = `WB_SEL_PC4;
     else wb_sel = `WB_SEL_ALU;

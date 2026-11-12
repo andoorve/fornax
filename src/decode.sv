@@ -27,7 +27,9 @@ module decode (
     output logic is_scratchpad,
     output logic is_fence_i,
     output logic is_coll,
-    output logic [`COLL_OP_WIDTH-1:0] coll_op
+    output logic [`COLL_OP_WIDTH-1:0] coll_op,
+    output logic is_fpu,
+    output logic [`FP_OP_WIDTH-1:0] fpu_op
 );
 
   assign reg_s1 = instr[19:15];
@@ -66,6 +68,8 @@ module decode (
     is_fence_i    = 1'b0;
     is_coll       = 1'b0;
     coll_op       = `COLL_BARRIER;
+    is_fpu        = 1'b0;
+    fpu_op        = `FP_ADD;
 
     case (opcode)
       `OP_OP: begin
@@ -155,7 +159,22 @@ module decode (
       end
       `OP_COLL: begin
         is_coll = 1'b1;
-        coll_op = {funct7[0], funct3};
+        coll_op = {funct7[1:0], funct3};
+      end
+      `OP_FP: begin
+        // rs2[0] only carries the W/WU selector on fcvt; for other ops it is the
+        // register number's LSB and must read as 0
+        fpu_op = {funct7, funct3,
+                  ((funct7 == `F7_FP_F2I) || (funct7 == `F7_FP_I2F)) && instr[20]};
+        case (fpu_op)
+          `FP_ADD, `FP_SUB, `FP_MUL, `FP_SGNJ, `FP_SGNJN, `FP_SGNJX,
+          `FP_MIN, `FP_MAX, `FP_FLE, `FP_FLT, `FP_FEQ,
+          `FP_F2IW, `FP_F2IWU, `FP_I2FW, `FP_I2FWU: begin  // all have rs2[0] masked to 0
+            is_fpu  = 1'b1;
+            reg_wen = 1'b1;
+          end
+          default: reg_wen = 1'b0;  // illegal FP encoding -> no-op
+        endcase
       end
       default: begin
         reg_wen = 1'b1;

@@ -16,7 +16,10 @@ module backend (
 
     // From ctlpath
     input logic       reg_wen,
-    input logic [1:0] wb_sel,
+    input logic [2:0] wb_sel,
+
+    // Instruction valid (gates the FPU start handshake)
+    input logic       inst_vld,
 
     // From LSU
     input logic [31:0] lsu_resp_data,
@@ -38,6 +41,9 @@ module backend (
     output logic [`COLL_OP_WIDTH-1:0] coll_op,
     output logic [              31:0] coll_data,
     output logic [               5:0] coll_meta,
+    output logic                      is_fpu,
+    output logic                      fpu_busy,
+    output logic                      fpu_done,
     output logic                      alu_zero,
 
     // To fetch
@@ -55,6 +61,7 @@ module backend (
   logic [                4:0] reg_d;
   logic                       rs2_imm_sel;
   logic                       rs1_pc_sel;
+  logic [`FP_OP_WIDTH-1:0]    fpu_op;
 
   decode u_decode (
       .instr        (inst),
@@ -75,7 +82,9 @@ module backend (
       .is_scratchpad(is_scratchpad),
       .is_fence_i   (is_fence_i),
       .is_coll      (is_coll),
-      .coll_op      (coll_op)
+      .coll_op      (coll_op),
+      .is_fpu       (is_fpu),
+      .fpu_op       (fpu_op)
   );
 
   logic [31:0] rd1;
@@ -105,6 +114,20 @@ module backend (
       .b         (alu_b),
       .alucontrol(alu_ctrl),
       .result    (alu_result)
+  );
+
+  // Zfinx FP unit: operands are raw bit patterns from the integer regfile
+  logic [31:0] fpu_result;
+  fpu u_fpu (
+      .clk    (clk),
+      .rst_n  (rst_n),
+      .start  (inst_vld & is_fpu),
+      .fpu_op (fpu_op),
+      .a      (rd1),
+      .b      (rd2),
+      .result (fpu_result),
+      .done   (fpu_done),
+      .busy   (fpu_busy)
   );
 
   // Dedicated branch comparator directly on rd1 and rd2 (bypasses alu_a/alu_b muxes
@@ -158,6 +181,7 @@ module backend (
       `WB_SEL_MEM:  wb_data = lsu_resp_data;
       `WB_SEL_PC4:  wb_data = pc_plus_4;
       `WB_SEL_COLL: wb_data = coll_rdata;
+      `WB_SEL_FPU:  wb_data = fpu_result;
       default:      wb_data = alu_result;
     endcase
   end

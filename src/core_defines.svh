@@ -48,6 +48,7 @@
 `define OP_AUIPC         7'h17
 `define OP_FENCE         7'h0F
 `define OP_COLL          7'h5B    // Fast interconnect collectives (custom-2)
+`define OP_FP            7'h53    // Zfinx single-precision FP (operands in x0-x31)
 `define OP_SYSTEM        7'h73
 
 //-----------------------------------------------------------------------------
@@ -100,6 +101,16 @@
 `define F3_OP_SR         3'h5    // SRL / SRA (see F7)
 `define F3_OP_OR         3'h6
 `define F3_OP_AND        3'h7
+//
+// FP (OP_FP = 7'h53, Zfinx):
+`define F7_FP_ADD        7'h00    // FADD.S
+`define F7_FP_SUB        7'h04    // FSUB.S
+`define F7_FP_MUL        7'h08    // FMUL.S
+`define F7_FP_SGNJ       7'h10    // FSGNJ / FSGNJN / FSGNJX (funct3 selects)
+`define F7_FP_MIN        7'h14    // FMIN.S / FMAX.S (funct3 selects)
+`define F7_FP_CMP        7'h50    // FLE.S / FLT.S / FEQ.S (funct3 selects)
+`define F7_FP_F2I        7'h60    // FCVT.W.S / FCVT.WU.S (rs2[0] selects)
+`define F7_FP_I2F        7'h68    // FCVT.S.W / FCVT.S.WU (rs2[0] selects)
 //
 // SYSTEM:
 `define F3_SYS_ECALL     3'h0    // ECALL / EBREAK (see imm)
@@ -164,12 +175,35 @@
 `define ALU_CTRL_LUI              4'hB
 
 //-----------------------------------------------------------------------------
+// FP control: fpu_op = {funct7[5:0], funct3, rs2[0]} (rs2[0] picks W vs WU in fcvt;
+// funct7[5] needed to separate FMIN 0x14 from FCMP 0x50)
+//-----------------------------------------------------------------------------
+`define FP_OP_WIDTH          11
+`define FP_ADD               11'h000
+`define FP_SUB               11'h040
+`define FP_MUL               11'h080
+`define FP_SGNJ              11'h100
+`define FP_SGNJN             11'h102
+`define FP_SGNJX             11'h104
+`define FP_MIN               11'h140
+`define FP_MAX               11'h142
+`define FP_FLE               11'h500
+`define FP_FLT               11'h502
+`define FP_FEQ               11'h504
+`define FP_F2IW              11'h600
+`define FP_F2IWU             11'h601
+`define FP_I2FW              11'h680
+`define FP_I2FWU             11'h681
+`define FP_CANON_NAN         32'h7FC00000
+
+//-----------------------------------------------------------------------------
 // Writeback mux select (ctlpath.sv / backend.sv)
 //-----------------------------------------------------------------------------
-`define WB_SEL_ALU  2'd0
-`define WB_SEL_MEM  2'd1
-`define WB_SEL_PC4  2'd2
-`define WB_SEL_COLL 2'd3
+`define WB_SEL_ALU  3'd0
+`define WB_SEL_MEM  3'd1
+`define WB_SEL_PC4  3'd2
+`define WB_SEL_COLL 3'd3
+`define WB_SEL_FPU  3'd4
 
 //-----------------------------------------------------------------------------
 // Fast Interconnect Collective Operations (OP_COLL = 7'h5B, custom-2)
@@ -178,21 +212,25 @@
 //   rs2[3:0]= 4-bit participating core mask (4'b0000 => 4'b1111 all 4 cores)
 //   rs2[5:4]= 2-bit source/root core index (for SHUFFLE / SCATTER_B)
 //-----------------------------------------------------------------------------
-`define COLL_OP_WIDTH     4
-`define COLL_BARRIER      4'h0
-`define COLL_ADD          4'h1
-`define COLL_MAX          4'h2
-`define COLL_MIN          4'h3
-`define COLL_XOR          4'h4
-`define COLL_OR           4'h5
-`define COLL_AND          4'h6
-`define COLL_SHUFFLE      4'h7
-`define COLL_CORE_ID      4'h8
-`define COLL_BALLOT       4'h9
-`define COLL_MAXU         4'hA
-`define COLL_MINU         4'hB
-`define COLL_ALLGATHER_B  4'hC
-`define COLL_SCATTER_B    4'hD
+// coll_op = {funct7[1:0], funct3}; funct7[1] = 0 keeps all legacy ops unchanged
+`define COLL_OP_WIDTH     5
+`define COLL_BARRIER      5'h00
+`define COLL_ADD          5'h01
+`define COLL_MAX          5'h02
+`define COLL_MIN          5'h03
+`define COLL_XOR          5'h04
+`define COLL_OR           5'h05
+`define COLL_AND          5'h06
+`define COLL_SHUFFLE      5'h07
+`define COLL_CORE_ID      5'h08
+`define COLL_BALLOT       5'h09
+`define COLL_MAXU         5'h0A
+`define COLL_MINU         5'h0B
+`define COLL_ALLGATHER_B  5'h0C
+`define COLL_SCATTER_B    5'h0D
+`define COLL_FADD         5'h10  // FP sum over mask (funct7[1:0] = 2'b10)
+`define COLL_FMAX         5'h12  // FP max over mask
+`define COLL_FMIN         5'h13  // FP min over mask
 
 //-----------------------------------------------------------------------------
 // Instruction list (complete RV32I base ISA, 40 instructions)
@@ -217,4 +255,9 @@
 //   LUI, AUIPC
 // Synchronization / control (I-type)
 //   FENCE, ECALL, EBREAK
+// Zfinx FP (OP_FP)
+//   FADD.S, FSUB.S, FMUL.S, FSGNJ.S/N/X, FMIN.S, FMAX.S, FLE.S, FLT.S, FEQ.S,
+//   FCVT.W.S, FCVT.WU.S, FCVT.S.W, FCVT.S.WU
+// FP collectives (OP_COLL, funct7[1]=1)
+//   COLL.FADD, COLL.FMAX, COLL.FMIN
 `endif // CORE_DEFINES_SVH

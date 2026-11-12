@@ -60,6 +60,26 @@ COLL_OPS = {
     "xor":         0x4, "or":      0x5, "and":         0x6, "shuffle":   0x7,
     "core_id":     0x8, "ballot":  0x9, "maxu":        0xA, "minu":      0xB,
     "allgather_b": 0xC, "scatter_b": 0xD,
+    "fadd": 0x10, "fmax": 0x12, "fmin": 0x13,
+}
+
+# Zfinx FP: mnemonic -> (funct7, funct3, forced rs2 field)
+FPU_OPS = {
+    "fadd.s":   (0x00, 0x0, 0),
+    "fsub.s":   (0x04, 0x0, 0),
+    "fmul.s":   (0x08, 0x0, 0),
+    "fsgnj.s":  (0x10, 0x0, 0),
+    "fsgnjn.s": (0x10, 0x1, 0),
+    "fsgnjx.s": (0x10, 0x2, 0),
+    "fmin.s":   (0x14, 0x0, 0),
+    "fmax.s":   (0x14, 0x1, 0),
+    "fle.s":    (0x50, 0x0, 0),
+    "flt.s":    (0x50, 0x1, 0),
+    "feq.s":    (0x50, 0x2, 0),
+    "fcvt.w.s":  (0x60, 0x0, 0),
+    "fcvt.wu.s": (0x60, 0x0, 1),
+    "fcvt.s.w":  (0x68, 0x0, 0),
+    "fcvt.s.wu": (0x68, 0x0, 1),
 }
 
 
@@ -343,7 +363,20 @@ def assemble(text):
                 rd, rs1, rs2 = parse_reg(ops[0], lineno), parse_reg(ops[1], lineno), parse_reg(ops[2], lineno)
             else:
                 raise ValueError(f"line {lineno}: bad operand count for '{mnem}'")
-            val = enc_r((cop >> 3) & 1, rs2, rs1, cop & 0x7, rd, 0x5B)
+            val = enc_r((cop >> 3) & 0x3, rs2, rs1, cop & 0x7, rd, 0x5B)
+        elif mnem in FPU_OPS:
+            f7, f3, frs2 = FPU_OPS[mnem]
+            if mnem.startswith("fcvt."):
+                if len(ops) != 2:
+                    raise ValueError(f"line {lineno}: '{mnem}' needs rd, rs1")
+                rd, rs1 = parse_reg(ops[0], lineno), parse_reg(ops[1], lineno)
+                val = enc_r(f7, frs2, rs1, f3, rd, 0x53)
+            else:
+                if len(ops) != 3:
+                    raise ValueError(f"line {lineno}: '{mnem}' needs rd, rs1, rs2")
+                rd, rs1, rs2 = parse_reg(ops[0], lineno), parse_reg(ops[1], lineno), parse_reg(
+                    ops[2], lineno)
+                val = enc_r(f7, rs2, rs1, f3, rd, 0x53)
         else:
             raise ValueError(f"line {lineno}: unknown instruction '{mnem}'")
 
@@ -404,6 +437,12 @@ fn:     ret
         blez x5, skip
         bgtz x5, skip
 skip:   nop
+        fadd.s x5, x3, x4
+        fmul.s x5, x3, x4
+        fcvt.wu.s x5, x3
+        fcvt.s.w x5, x3
+        coll_fadd x6, x5, x0
+        coll.fmax x6, x5, x0
     """
     mem, listing = assemble(src)
     assert any(m.strip().endswith("beq x0, x0, 0") for m in listing), "listing missing halt"
@@ -439,6 +478,12 @@ skip:   nop
         138: 0x00505463,  # blez x5, skip (bge x0, x5, 8)
         139: 0x00504263,  # bgtz x5, skip (blt x0, x5, 8)
         140: 0x00000013,  # skip: nop
+        141: 0x004182d3,  # fadd.s x5, x3, x4
+        142: 0x104182d3,  # fmul.s x5, x3, x4
+        143: 0xc01182d3,  # fcvt.wu.s x5, x3
+        144: 0xd00182d3,  # fcvt.s.w x5, x3
+        145: 0x0402835b,  # coll_fadd x6, x5, x0 (funct7[1:0]=2, f3=0)
+        146: 0x0402a35b,  # coll.fmax x6, x5, x0 (f3=2)
     }
     for k, exp in expected.items():
         got = mem.get(k)
@@ -447,7 +492,7 @@ skip:   nop
 
 
 def main():
-    ap = argparse.ArgumentParser(description="RV32I + Scratchpad + Collective Assembler")
+    ap = argparse.ArgumentParser(description="RV32I + Scratchpad + Collective + Zfinx FP Assembler")
     ap.add_argument("input", nargs="?", help="Input assembly file (.s)")
     ap.add_argument("-o", "--output", help="Output hex file (.hex), default stdout")
     ap.add_argument("--lst", nargs="?", const="", metavar="FILE",

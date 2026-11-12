@@ -13,6 +13,9 @@ module ctlpath_tb;
   logic       is_fence_i = 1'b0;
   logic       is_coll = 1'b0;
   logic       coll_ready = 1'b0;
+  logic       is_fpu = 1'b0;
+  logic       fpu_busy = 1'b0;
+  logic       fpu_done = 1'b0;
   logic       alu_zero = 1'b0;
   logic       lsu_req_ready = 1'b1;
   logic       lsu_resp_valid = 1'b0;
@@ -22,7 +25,7 @@ module ctlpath_tb;
   logic       branch_taken;
   logic       icache_flush;
   logic       reg_wen;
-  logic [1:0] wb_sel;
+  logic [2:0] wb_sel;
   logic       lsu_req_valid;
 
   ctlpath u_dut (
@@ -37,6 +40,9 @@ module ctlpath_tb;
       .is_fence_i    (is_fence_i),
       .is_coll       (is_coll),
       .coll_ready    (coll_ready),
+      .is_fpu        (is_fpu),
+      .fpu_busy      (fpu_busy),
+      .fpu_done      (fpu_done),
       .alu_zero      (alu_zero),
       .lsu_req_ready (lsu_req_ready),
       .lsu_resp_valid(lsu_resp_valid),
@@ -52,7 +58,7 @@ module ctlpath_tb;
   integer errors = 0;
 
   task check_ctl(input logic exp_stall, input logic exp_br, input logic exp_wen,
-                 input logic [1:0] exp_wb, input logic exp_lsu_req, input logic [8*24:1] name);
+                 input logic [2:0] exp_wb, input logic exp_lsu_req, input logic [8*24:1] name);
     begin
       #1;
       if (stall !== exp_stall || branch_taken !== exp_br || reg_wen !== exp_wen ||
@@ -174,6 +180,26 @@ module ctlpath_tb;
     check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_COLL, 1'b0, "coll_no_wen");
     is_coll    = 0;
     coll_ready = 0;
+
+    // 9. FP: multi-cycle op stalls while busy, retires on done; single-cycle (done=1,
+    //    busy=0) behaves like the ALU path
+    is_fpu     = 1;
+    reg_wen_dec = 1;
+    fpu_busy   = 1;
+    fpu_done   = 0;
+    check_ctl(1'b1, 1'b0, 1'b0, `WB_SEL_FPU, 1'b0, "fpu_wait");
+    fpu_done   = 1;
+    fpu_busy   = 0;
+    check_ctl(1'b0, 1'b0, 1'b1, `WB_SEL_FPU, 1'b0, "fpu_done");
+    fpu_busy   = 1;
+    fpu_done   = 1;
+    check_ctl(1'b1, 1'b0, 1'b1, `WB_SEL_FPU, 1'b0, "fpu_done_while_busy");
+    inst_vld   = 0;
+    check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_FPU, 1'b0, "fpu_bubble");
+    inst_vld   = 1;
+    is_fpu     = 0;
+    fpu_busy   = 0;
+    fpu_done   = 0;
 
     if (errors == 0) $display("ctlpath_tb: ALL PASS");
     else begin

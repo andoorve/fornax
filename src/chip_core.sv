@@ -41,7 +41,6 @@ module chip_core #(
   logic        dp_mem_valid;
   logic [31:0] dp_mem_dout;
   logic        dp_mem_ready;
-  logic        ctrl_mem_valid;
   logic [31:0] ctrl_mem_dout;
   logic        ctrl_mem_ready;
   logic        ready_hold;
@@ -65,6 +64,34 @@ module chip_core #(
   logic [15:0] sdram_dq_out;
   logic        sdram_dq_oe;
 
+  // ------------------------------------------------------------------
+  // Host mailbox interface (HOST_IF.md V1): SPI pads + SDRAM port mux.
+  // Present only in slots with >= 2 input pads and >= 52 bidir pads
+  // (SLOT_1X0P5); other slots run legacy (cores free-run from reset).
+  // ------------------------------------------------------------------
+  localparam bit SPI_EN = (NUM_BIDIR_PADS >= 52) && (NUM_INPUT_PADS >= 2);
+
+  // Mailbox SDRAM request (2x clk domain, muxed with the datapath bridge)
+  wire        mb_sd_valid;
+  wire [27:0] mb_sd_addr;
+  wire [31:0] mb_sd_din;
+  wire [ 3:0] mb_sd_wmask;
+  wire        mb_sd_burst4;
+  wire        mb_busy;
+  wire        mb_core_rst_n;
+  wire [31:0] mb_entry_pc;
+  wire        mb_miso;
+  wire        mb_miso_oe;
+
+  // SDRAM request mux: the mailbox owns the port while a transfer is in
+  // flight (V1: cores are halted during host transfers, so datapath
+  // requests are idle then — no arbitration needed)
+  wire        mux_valid;
+  wire [27:0] mux_addr;
+  wire [31:0] mux_din;
+  wire [ 3:0] mux_wmask;
+  wire        mux_burst4;
+
   // Synchronize and buffer external reset to isolate rst_n_pad/Y from core fanout
   (* keep *)logic        rst_n_q1;
   (* keep *)logic        rst_n_datapath;
@@ -74,7 +101,10 @@ module chip_core #(
 
   always_ff @(posedge clk) begin
     rst_n_q1       <= rst_n;
-    rst_n_datapath <= rst_n_q1;
+    // Core-domain reset: RUN (mailbox) releases, HALT asserts. The mailbox
+    // itself is reset only by the external rst_n (rst_n_sdram), so HALT
+    // never kills the host's way back in.
+    rst_n_datapath <= rst_n_q1 & mb_core_rst_n;
     rst_n_sdram    <= rst_n_q1;
     if (!rst_n_datapath) begin
       clk_div_en <= 1'b1;
@@ -166,7 +196,6 @@ module chip_core #(
     end
   end
 
-  assign ctrl_mem_valid = req_valid_2x && !req_done_2x;
   assign dp_mem_ready   = dp_ready_1x;
   assign dp_mem_dout    = dp_dout_1x;
 
@@ -185,7 +214,8 @@ module chip_core #(
       .sdram_valid (dp_mem_valid),
       .sdram_burst4(dp_mem_burst4),
       .sdram_dout  (dp_mem_dout),
-      .sdram_ready (dp_mem_ready)
+      .sdram_ready (dp_mem_ready),
+      .entry_pc    (mb_entry_pc)
   );
 
   sdram_ctrl #(
@@ -193,11 +223,11 @@ module chip_core #(
   ) u_sdram_ctrl (
       .clk         (clk),
       .rst_n       (rst_n_sdram),
-      .addr        (req_addr_2x),
-      .din         (req_din_2x),
-      .wmask       (req_wmask_2x),
-      .valid       (ctrl_mem_valid),
-      .burst4      (req_burst4_2x),
+      .addr        (mux_addr),
+      .din         (mux_din),
+      .wmask       (mux_wmask),
+      .valid       (mux_valid),
+      .burst4      (mux_burst4),
       .dout        (ctrl_mem_dout),
       .ready       (ctrl_mem_ready),
       .init_done   (sdram_init_done),
@@ -221,6 +251,85 @@ module chip_core #(
       .sdram_dq_out(sdram_dq_out),
       .sdram_dq_oe (sdram_dq_oe)
   );
+
+  // ------------------------------------------------------------------
+  // Mailbox + SPI slave (present only when the pads exist)
+  // ------------------------------------------------------------------
+  generate
+    if (SPI_EN) begin : g_hostif
+      wire [31:0] mb_tx_data;
+      wire        mb_tx_load;
+      wire        mb_byte8;
+      wire        mb_frame_done;
+      wire        mb_rnw;
+      wire [ 6:0] mb_cmd_addr;
+      wire [31:0] mb_rx_data;
+
+      spi_slave u_spi_slave (
+          .clk         (clk),
+          .rst_n       (rst_n_sdram),
+          .sclk_i      (input_in[0]),
+          .mosi_i      (input_in[1]),
+          .cs_n_i      (bidir_in[50]),
+          .tx_data_i   (mb_tx_data),
+          .tx_load_i   (mb_tx_load),
+          .miso_o      (mb_miso),
+          .miso_oe_o   (mb_miso_oe),
+          .byte8_o     (mb_byte8),
+          .frame_done_o(mb_frame_done),
+          .cmd_rnw_o   (mb_rnw),
+          .cmd_addr_o  (mb_cmd_addr),
+          .rx_data_o   (mb_rx_data)
+      );
+
+      mailbox #(
+          .ID_VAL(32'h434C_5354)
+      ) u_mailbox (
+          .clk         (clk),
+          .rst_n       (rst_n_sdram),
+          .byte8_i     (mb_byte8),
+          .frame_done_i(mb_frame_done),
+          .cmd_rnw_i   (mb_rnw),
+          .cmd_addr_i  (mb_cmd_addr),
+          .rx_data_i   (mb_rx_data),
+          .tx_data_o   (mb_tx_data),
+          .tx_load_o   (mb_tx_load),
+          .sd_valid    (mb_sd_valid),
+          .sd_addr     (mb_sd_addr),
+          .sd_din      (mb_sd_din),
+          .sd_wmask    (mb_sd_wmask),
+          .sd_burst4   (mb_sd_burst4),
+          .sd_ready    (ctrl_mem_ready),
+          .sd_dout     (ctrl_mem_dout),
+          .mem_rdy_i   (sdram_init_done),
+          .core_rst_n  (mb_core_rst_n),
+          .entry_pc    (mb_entry_pc),
+          .busy        (mb_busy),
+          .err         ()
+      );
+
+      assign mux_valid   = mb_busy ? mb_sd_valid : (req_valid_2x && !req_done_2x);
+      assign mux_addr    = mb_busy ? mb_sd_addr  : req_addr_2x;
+      assign mux_din     = mb_busy ? mb_sd_din   : req_din_2x;
+      assign mux_wmask   = mb_busy ? mb_sd_wmask : req_wmask_2x;
+      assign mux_burst4  = mb_busy ? mb_sd_burst4 : req_burst4_2x;
+    end else begin : g_no_hostif
+      assign mux_valid     = req_valid_2x && !req_done_2x;
+      assign mux_addr      = req_addr_2x;
+      assign mux_din       = req_din_2x;
+      assign mux_wmask     = req_wmask_2x;
+      assign mux_burst4    = req_burst4_2x;
+      assign mb_core_rst_n = 1'b1;   // legacy: cores free-run from reset
+      assign mb_entry_pc   = 32'h0;
+      assign mb_miso       = 1'b0;
+      assign mb_miso_oe    = 1'b0;
+      assign mb_sd_valid   = 1'b0;
+      assign mb_sd_addr    = 28'h0;
+      assign mb_sd_din     = 32'h0;
+      assign mb_sd_wmask   = 4'h0;
+      assign mb_sd_burst4  = 1'b0;
+    end
+  endgenerate
 
   // Bidir pad mapping:
   //   [15:0]  : sdram_dq[15:0] (bidirectional)
@@ -252,13 +361,21 @@ module chip_core #(
     sdram_addr
   };
 
-  assign bidir_oe = {{(NUM_BIDIR_PADS - 16) {1'b1}}, {16{sdram_dq_oe}}};
+  always_comb begin
+    bidir_oe  = {{(NUM_BIDIR_PADS - 16) {1'b1}}, {16{sdram_dq_oe}}};
+    bidir_out = {{(NUM_BIDIR_PADS - 43) {1'b0}}, sdram_ctrl_pins, sdram_dq_out};
+    if (SPI_EN) begin
+      bidir_oe[51]  = mb_miso_oe;   // spi_miso: driven during read data phase
+      bidir_out[51] = mb_miso;
+      bidir_oe[50]  = 1'b0;         // spi_cs_n: input only
+      bidir_out[50] = 1'b0;
+    end
+  end
   assign bidir_cs = '0;
   assign bidir_sl = '0;
   assign bidir_ie = ~bidir_oe;
   assign bidir_pu = '0;
   assign bidir_pd = '0;
-  assign bidir_out = {{(NUM_BIDIR_PADS - 43) {1'b0}}, sdram_ctrl_pins, sdram_dq_out};
 
   logic _unused_ok;
   assign _unused_ok = &{1'b0, input_in, bidir_in[NUM_BIDIR_PADS-1:16], cfg_rdata, cfg_done};

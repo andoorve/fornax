@@ -3,8 +3,9 @@
 
 // Full-system program simulation: datapath -> chip_core-style 1:2 bridge ->
 // sdram_ctrl -> 4x W9825G6KH vendor models (chips 0-3; chips 4-7 unpopulated).
-// The program image is backdoor-loaded into chip 0's Bank arrays at time 0
-// (chips 1-3 are NOP-filled); loading costs no simulated time.
+// The program is booted through the SPI mailbox (HOST_IF.md §5): the host
+// BFM polls MEM_RDY, streams the image into each core bank with WRITE, then
+// issues RUN. Only the NOP tail beyond the streamed image is backdoor-filled.
 module prog_sdram_tb;
 
   localparam integer MEM_WORDS = 4096;  // 16 KB per core bank
@@ -29,6 +30,10 @@ module prog_sdram_tb;
 
   assign clk = clk_2x & clk_gate_en_lat;
 
+  // Forward declarations (used by the datapath instance below)
+  wire        dp_rst_n;     // core-domain reset, RUN/HALT controlled by mailbox
+  wire [31:0] mb_entry_pc;  // reset PC for all cores, from mailbox RUN
+
   // Datapath-side SDRAM request
   logic [27:0] sdram_addr;
   logic [31:0] sdram_din;
@@ -38,20 +43,19 @@ module prog_sdram_tb;
   logic [31:0] sdram_dout;
   logic        sdram_ready;
 
-  datapath #(
-      .RESET_VECTOR(32'h0000_0000)
-  ) u_dut (
+  datapath u_dut (
       .clk         (clk),
       .clk_2x      (clk_2x),
       .clk_div_en  (clk_div_en),
-      .rst_n       (rst_n),
+      .rst_n       (dp_rst_n),
       .sdram_addr  (sdram_addr),
       .sdram_din   (sdram_din),
       .sdram_wmask (sdram_wmask),
       .sdram_valid (sdram_valid),
       .sdram_burst4(sdram_burst4),
       .sdram_dout  (sdram_dout),
-      .sdram_ready (sdram_ready)
+      .sdram_ready (sdram_ready),
+      .entry_pc    (mb_entry_pc)
   );
 
   // 1:2 clock-ratio handshake bridge (datapath @ 1x clk <-> sdram_ctrl @ 2x
@@ -112,6 +116,89 @@ module prog_sdram_tb;
   assign sdram_ready = dp_ready_1x;
   assign sdram_dout  = dp_dout_1x;
 
+  // ------------------------------------------------------------------
+  // Host mailbox interface (HOST_IF.md V1): SPI boot path, same wiring
+  // as chip_core's g_hostif generate block
+  // ------------------------------------------------------------------
+  logic sclk = 1'b0;
+  logic mosi = 1'b0;
+  logic cs_n = 1'b1;
+  wire  miso;
+
+  wire        mb_sd_valid;
+  wire [27:0] mb_sd_addr;
+  wire [31:0] mb_sd_din;
+  wire [ 3:0] mb_sd_wmask;
+  wire        mb_sd_burst4;
+  wire        mb_busy;
+  wire        mb_core_rst_n;
+  wire [31:0] mb_tx_data;
+  wire        mb_tx_load;
+  wire        mb_byte8;
+  wire        mb_frame_done;
+  wire        mb_rnw;
+  wire [ 6:0] mb_cmd_addr;
+  wire [31:0] mb_rx_data;
+
+  spi_slave u_spi (
+      .clk         (clk_2x),
+      .rst_n       (rst_n),
+      .sclk_i      (sclk),
+      .mosi_i      (mosi),
+      .cs_n_i      (cs_n),
+      .tx_data_i   (mb_tx_data),
+      .tx_load_i   (mb_tx_load),
+      .miso_o      (miso),
+      .miso_oe_o   (),
+      .byte8_o     (mb_byte8),
+      .frame_done_o(mb_frame_done),
+      .cmd_rnw_o   (mb_rnw),
+      .cmd_addr_o  (mb_cmd_addr),
+      .rx_data_o   (mb_rx_data)
+  );
+
+  mailbox #(
+      .ID_VAL(32'h434C_5354)
+  ) u_mailbox (
+      .clk         (clk_2x),
+      .rst_n       (rst_n),
+      .byte8_i     (mb_byte8),
+      .frame_done_i(mb_frame_done),
+      .cmd_rnw_i   (mb_rnw),
+      .cmd_addr_i  (mb_cmd_addr),
+      .rx_data_i   (mb_rx_data),
+      .tx_data_o   (mb_tx_data),
+      .tx_load_o   (mb_tx_load),
+      .sd_valid    (mb_sd_valid),
+      .sd_addr     (mb_sd_addr),
+      .sd_din      (mb_sd_din),
+      .sd_wmask    (mb_sd_wmask),
+      .sd_burst4   (mb_sd_burst4),
+      .sd_ready    (ctrl_mem_ready),
+      .sd_dout     (ctrl_mem_dout),
+      .mem_rdy_i   (sdram_init_done),
+      .core_rst_n  (mb_core_rst_n),
+      .entry_pc    (mb_entry_pc),
+      .busy        (mb_busy),
+      .err         ()
+  );
+
+  // SDRAM request mux: the mailbox owns the port while busy (cores are
+  // halted during host transfers, so the datapath is idle then)
+  wire        mux_valid;
+  wire [27:0] mux_addr;
+  wire [31:0] mux_din;
+  wire [ 3:0] mux_wmask;
+  wire        mux_burst4;
+  assign mux_valid  = mb_busy ? mb_sd_valid : (req_valid_2x && !req_done_2x);
+  assign mux_addr   = mb_busy ? mb_sd_addr  : req_addr_2x;
+  assign mux_din    = mb_busy ? mb_sd_din   : req_din_2x;
+  assign mux_wmask  = mb_busy ? mb_sd_wmask : req_wmask_2x;
+  assign mux_burst4 = mb_busy ? mb_sd_burst4 : req_burst4_2x;
+
+  // Core-domain reset: RUN releases, HALT asserts (mailbox-controlled)
+  assign dp_rst_n = rst_n & mb_core_rst_n;
+
   // SDRAM physical pins
   logic        sdram_clk;
   logic        sdram_cke;
@@ -143,11 +230,11 @@ module prog_sdram_tb;
   ) u_sdram_ctrl (
       .clk         (clk_2x),
       .rst_n       (rst_n),
-      .addr        (req_addr_2x),
-      .din         (req_din_2x),
-      .wmask       (req_wmask_2x),
-      .valid       (req_valid_2x && !req_done_2x),
-      .burst4      (req_burst4_2x),
+      .addr        (mux_addr),
+      .din         (mux_din),
+      .wmask       (mux_wmask),
+      .valid       (mux_valid),
+      .burst4      (mux_burst4),
       .dout        (ctrl_mem_dout),
       .ready       (ctrl_mem_ready),
       .init_done   (sdram_init_done),
@@ -227,7 +314,10 @@ module prog_sdram_tb;
   // Loader / dump state
   logic [31:0] prog[0:MEM_WORDS-1];
   string hex_file, vcd_file, core_hex, mem_file;
+  string core_hex_names[0:3];
+  logic [31:0] rval32;
   integer b, i, r, cycles, max_cycles, found, sdram_first, chip_warn;
+  integer polls, prog_last;
   // Snapshot of the low 8192 halfwords (4096 words) of every bank of every
   // populated chip, for the end-of-sim "words changed" report
   logic [15:0] mem_init[0:3][0:3][0:2*MEM_WORDS-1];
@@ -296,14 +386,69 @@ module prog_sdram_tb;
   // Backdoor-load a bank: word i of the flat image lives at model address
   // {row = i>>8, col = (i%256)*2} = index 2*i in the Bank array (low halfword
   // first, matching the little-endian controller DQ packing).
-  task load_bank(input integer chip, input integer bank, input string filename);
+  // Stage a hex image into prog[], NOP-filling the tail; returns the index
+  // of the last non-NOP word (only that prefix gets streamed over SPI)
+  task stage_prog(input string filename, output integer last);
     begin
       for (i = 0; i < MEM_WORDS; i = i + 1) prog[i] = 32'h0000_0013;
       $readmemh(filename, prog);
-      for (i = 0; i < MEM_WORDS; i = i + 1) begin
-        wr_half(chip, bank, 2*i,   prog[i][15:0]);
-        wr_half(chip, bank, 2*i+1, prog[i][31:16]);
+      last = MEM_WORDS - 1;
+      while (last > 0 && prog[last] == 32'h0000_0013) last = last - 1;
+    end
+  endtask
+
+  // ---- SPI host BFM (mailbox boot). Timing per HOST_IF.md §2: the sclk
+  // low phase spans >= 3 chip clocks of the 50 MHz clk_2x domain (60 ns),
+  // so the chip's 2-FF sync + edge detect + tx load all land in time. ----
+  localparam logic [6:0] REG_ID     = 7'h00;
+  localparam logic [6:0] REG_STATUS = 7'h04;
+  localparam logic [6:0] REG_CMD    = 7'h08;
+  localparam logic [6:0] REG_ARG0   = 7'h0C;
+  localparam logic [6:0] REG_ARG1   = 7'h10;
+  localparam logic [6:0] REG_DATA   = 7'h14;
+
+  task automatic spi_frame(input logic rnw, input logic [6:0] addr,
+                           input logic [31:0] wdata, output logic [31:0] rdata);
+    logic [39:0] bits;
+    int k;
+    begin
+      bits  = {rnw, addr, wdata};
+      rdata = 32'h0;
+      @(negedge clk_2x);
+      cs_n = 1'b0;
+      #80;           // cs setup: chip detects cs fall within <= 3 clk
+      for (k = 39; k >= 0; k--) begin
+        mosi = bits[k];
+        #40;
+        sclk = 1'b1;   // rising edge: chip samples mosi / host samples miso
+        #2;
+        if (k < 32) rdata = {rdata[30:0], miso};
+        #60;
+        sclk = 1'b0;   // falling edge: chip shifts miso
+        #80;
       end
+      cs_n = 1'b1;
+      mosi = 1'b0;
+      #100;          // >= 4 chip clocks between frames
+    end
+  endtask
+
+  task automatic wr_reg(input logic [6:0] addr, input logic [31:0] val);
+    logic [31:0] dummy;
+    spi_frame(1'b0, addr, val, dummy);
+  endtask
+
+  task automatic rd_reg(input logic [6:0] addr, output logic [31:0] val);
+    spi_frame(1'b1, addr, 32'h0, val);
+  endtask
+
+  // Stream prog[0..n-1] to SDRAM word address base via a WRITE transfer (§4)
+  task automatic spi_write_words(input logic [27:0] base, input integer n);
+    begin
+      wr_reg(REG_ARG0, {4'h0, base});
+      wr_reg(REG_ARG1, n);
+      wr_reg(REG_CMD,  32'h02);   // WRITE
+      for (int w = 0; w < n; w = w + 1) wr_reg(REG_DATA, prog[w]);
     end
   endtask
 
@@ -327,25 +472,64 @@ module prog_sdram_tb;
       max_cycles = 50000;  // 200us SDRAM init alone is 5000 CPU cycles
     end
 
-    if ($value$plusargs("HEX=%s", hex_file)) begin
-      $display("Loading program '%0s' into chip 0 core banks (backdoor); chips 1-3 NOP-filled",
-               hex_file);
-      for (b = 0; b < 4; b = b + 1) load_bank(0, b, hex_file);
-      for (int c = 1; c < 4; c = c + 1)
-        for (b = 0; b < 4; b = b + 1) fill_bank_nop(c, b);
-    end else begin
+    // Per-core image names: +HEX for all cores, +HEX0..3 MPMD overrides.
+    // Core banks live in chip 0, bank c (byte addr c<<21, SDRAM word c<<19).
+    if (!$value$plusargs("HEX=%s", hex_file)) begin
       $display("ERROR: No program specified. Pass +HEX=<path.hex>");
       $fatal(1);
     end
+    for (int c = 0; c < 4; c = c + 1) core_hex_names[c] = hex_file;
+    if ($value$plusargs("HEX0=%s", core_hex)) core_hex_names[0] = core_hex;
+    if ($value$plusargs("HEX1=%s", core_hex)) core_hex_names[1] = core_hex;
+    if ($value$plusargs("HEX2=%s", core_hex)) core_hex_names[2] = core_hex;
+    if ($value$plusargs("HEX3=%s", core_hex)) core_hex_names[3] = core_hex;
 
-    // Optional per-core MPMD overrides (+HEX0=..., +HEX1=..., +HEX2=..., +HEX3=...),
-    // core banks live in chip 0
-    if ($value$plusargs("HEX0=%s", core_hex)) load_bank(0, 0, core_hex);
-    if ($value$plusargs("HEX1=%s", core_hex)) load_bank(0, 1, core_hex);
-    if ($value$plusargs("HEX2=%s", core_hex)) load_bank(0, 2, core_hex);
-    if ($value$plusargs("HEX3=%s", core_hex)) load_bank(0, 3, core_hex);
+    // NOP-fill every populated bank backdoor (zero sim time): the SPI boot
+    // below only streams the non-NOP prefix of each image
+    for (b = 0; b < 4; b = b + 1) fill_bank_nop(0, b);
+    for (int c = 1; c < 4; c = c + 1)
+      for (b = 0; b < 4; b = b + 1) fill_bank_nop(c, b);
 
-    // Snapshot initial memory state for the end-of-sim diff
+    $display("SPI boot (HOST_IF.md §5); images: %0s %0s %0s %0s",
+             core_hex_names[0], core_hex_names[1], core_hex_names[2], core_hex_names[3]);
+
+    chip_warn = 0;
+    rst_n = 1'b0;
+    repeat (4) @(posedge clk);
+    rst_n  = 1'b1;
+    repeat (4) @(posedge clk);
+
+    // ---- SPI boot per HOST_IF.md §5 ----
+    rd_reg(REG_ID, rval32);
+    if (rval32 !== 32'h434C_5354) begin
+      $display("ERROR: ID read %08h, expected 434c5354", rval32);
+      $fatal(1);
+    end
+
+    // Poll MEM_RDY before the first WRITE: SDRAM init stalls the controller
+    // ~200 us and pre-init writes overflow the 8-word FIFO (ERR=0x05)
+    polls = 0;
+    do begin
+      rd_reg(REG_STATUS, rval32);
+      polls = polls + 1;
+    end while (!rval32[2] && polls < 100000);
+    if (!rval32[2]) begin
+      $display("ERROR: MEM_RDY never set (STATUS=%08h)", rval32);
+      $fatal(1);
+    end
+    $display("MEM_RDY after %0d status polls; streaming program via SPI WRITE", polls);
+
+    for (int c = 0; c < 4; c = c + 1) begin
+      stage_prog(core_hex_names[c], prog_last);
+      spi_write_words(c << 19, prog_last + 1);   // core c bank = word c<<19
+    end
+    rd_reg(REG_STATUS, rval32);
+    if (rval32[15:8] != 8'h0 || rval32[0] != 1'b0) begin
+      $display("ERROR: mailbox not idle/clean after WRITE stream: STATUS=%08h", rval32);
+      $fatal(1);
+    end
+
+    // Snapshot post-boot, pre-run memory state for the end-of-sim diff
     for (int c = 0; c < 4; c = c + 1)
       for (b = 0; b < 4; b = b + 1)
         for (i = 0; i < 2 * MEM_WORDS; i = i + 1) begin
@@ -354,10 +538,10 @@ module prog_sdram_tb;
           mem_init[c][b][i] = hw;
         end
 
-    chip_warn = 0;
-    rst_n = 1'b0;
-    repeat (4) @(posedge clk);
-    rst_n  = 1'b1;
+    // RUN entry word 0 (byte PC 0): each core fetches its own bank (the
+    // datapath injects the bank bits from the core id)
+    wr_reg(REG_ARG0, 32'h0);
+    wr_reg(REG_CMD,  32'h04);   // RUN
 
     cycles = 0;
     sdram_first = 0;

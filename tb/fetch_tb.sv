@@ -42,7 +42,6 @@ module fetch_tb;
   assign imem_ready = m_rdy & imem_rdy_en;
 
   fetch #(
-      .RESET_VECTOR(32'h0000_0000)
   ) u_dut (
       .clk          (clk),
       .rst_n        (rst_n),
@@ -54,7 +53,8 @@ module fetch_tb;
       .imem_ready   (imem_ready),
       .inst_vld     (inst_vld),
       .inst         (inst),
-      .pc           (pc)
+      .pc           (pc),
+      .entry_pc     (32'h0000_0000)
   );
 
   integer errors = 0;

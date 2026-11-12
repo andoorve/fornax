@@ -33,7 +33,6 @@ module prog_tb;
   logic        sdram_ready = 1'b0;
 
   datapath #(
-      .RESET_VECTOR(32'h0000_0000)
   ) u_dut (
       .clk         (clk),
       .clk_2x      (clk_2x),

@@ -1,0 +1,308 @@
+// SPDX-FileCopyrightText: © 2025 Project Template Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Mailbox: host interface FSM per HOST_IF.md (V1, word-at-a-time).
+//
+// Clocked in the sdram_ctrl (2x) domain. NOT reset by HALT — the mailbox
+// stays alive across RUN/HALT so the host can always regain control; only
+// the external rst_n resets it.
+//
+// Frame handling (from spi_slave):
+//   byte8_i     : command byte decoded; for reads (RnW=1) the mailbox
+//                 combinationally drives tx_data_o/tx_load_o so the SPI
+//                 slave can shift the register value out during the data
+//                 phase.
+//   frame_done_i: full frame received; for writes the 32-bit data field in
+//                 rx_data_i is committed now.
+//
+// SDRAM port: same valid/ready handshake as the datapath bridge output.
+// V1 muxing (chip_core): the mailbox owns the port while a transfer is in
+// flight; cores are expected to be halted (HOST_IF.md boot sequence), so
+// there is no arbitration in V1.
+`default_nettype none
+
+module mailbox #(
+    parameter logic [31:0] ID_VAL = 32'h434C_5354  // "CLST"
+) (
+    input  wire        clk,
+    input  wire        rst_n,
+
+    // SPI slave interface
+    input  wire        byte8_i,
+    input  wire        frame_done_i,
+    input  wire        cmd_rnw_i,
+    input  wire [ 6:0] cmd_addr_i,
+    input  wire [31:0] rx_data_i,
+    output logic [31:0] tx_data_o,
+    output wire        tx_load_o,
+
+    // SDRAM request port (muxed with the datapath bridge in chip_core)
+    output reg         sd_valid,
+    output reg  [27:0] sd_addr,
+    output reg  [31:0] sd_din,
+    output reg  [ 3:0] sd_wmask,
+    output wire        sd_burst4,   // V1: never burst
+    input  wire        sd_ready,
+    input  wire [31:0] sd_dout,
+    input  wire        mem_rdy_i,   // SDRAM init complete (STATUS.MEM_RDY)
+
+    // Core-domain control
+    output wire        core_rst_n,  // 1 = cores released (RUN), 0 = held (HALT)
+    output wire [31:0] entry_pc,    // byte PC = RUN ARG0 (word addr) << 2
+
+    // Observability (testbench/debug)
+    output wire        busy,
+    output wire [ 7:0] err
+);
+
+  // ------------------------------------------------------------------
+  // Constants
+  // ------------------------------------------------------------------
+  localparam logic [6:0] REG_ID     = 7'h00;
+  localparam logic [6:0] REG_STATUS = 7'h04;
+  localparam logic [6:0] REG_CMD    = 7'h08;
+  localparam logic [6:0] REG_ARG0   = 7'h0C;
+  localparam logic [6:0] REG_ARG1   = 7'h10;
+  localparam logic [6:0] REG_DATA   = 7'h14;
+
+  localparam logic [7:0] CMD_NOP   = 8'h01;
+  localparam logic [7:0] CMD_WRITE = 8'h02;
+  localparam logic [7:0] CMD_READ  = 8'h03;
+  localparam logic [7:0] CMD_RUN   = 8'h04;
+  localparam logic [7:0] CMD_HALT  = 8'h05;
+  localparam logic [7:0] CMD_ACK   = 8'h06;
+
+  localparam logic [7:0] ERR_ILLEGAL  = 8'h01;  // illegal opcode (§6)
+  localparam logic [7:0] ERR_CMD_BUSY = 8'h02;  // CMD while busy (§6)
+  localparam logic [7:0] ERR_DIR      = 8'h03;  // DATA wrong direction/state (§6)
+  localparam logic [7:0] ERR_ARG      = 8'h04;  // bad argument (§6)
+  localparam logic [7:0] ERR_NO_XFER  = 8'h10;  // DATA with no transfer (§4.1)
+  localparam logic [7:0] ERR_FIFO     = 8'h05;  // write FIFO overflow (§6)
+
+  // Program region end (word addr): RUN entry must be below this (§6)
+  localparam logic [27:0] PROG_END = 28'h000_1000;
+
+  // ------------------------------------------------------------------
+  // State
+  // ------------------------------------------------------------------
+  // State
+  localparam logic [1:0] S_IDLE       = 2'd0;  // no transfer in flight
+  localparam logic [1:0] S_W_WAIT     = 2'd1;  // WRITE: waiting for DATA write frames
+  localparam logic [1:0] S_R_PRIME    = 2'd2;  // READ: prefetch read in flight
+  localparam logic [1:0] S_R_WAITDATA = 2'd3;  // READ: word ready for DATA read frame
+
+  logic [1:0]  state;
+  logic [31:0] count;      // words left in the transfer
+  logic [27:0] arg0;
+  logic [31:0] arg1;
+  logic [31:0] readback;   // prefetched word for DATA reads
+
+  // DATA-write FIFO: the host streams one word per SPI frame, but SDRAM
+  // service (init wait, forced refresh bursts) can stall longer than a
+  // frame — words queue here between frame commit and SDRAM acceptance.
+  // A word committed while the port is busy would otherwise be overwritten.
+  localparam int FIFO_DEPTH = 8;
+  logic [59:0] fifo_q [0:FIFO_DEPTH-1];   // {word addr, data}
+  logic [ 3:0] fifo_cnt;
+  logic [ 2:0] fifo_wp, fifo_rp;
+  wire         fifo_full = (fifo_cnt == 4'd8);
+
+  // ARG0 is a word address (HOST_IF.md §5); the SDRAM controller port is
+  // byte-addressed (chip=addr[27:25], bank=addr[22:21], col=addr[10:2])
+  wire [27:0] arg0_byte = {arg0[25:0], 2'b00};
+  logic [7:0]  err_q;
+  logic        core_rst_n_q;
+  logic [25:0] entry_w;
+
+  // busy while a transfer is in flight or SDRAM traffic is outstanding
+  wire busy_c = (state != S_IDLE) || sd_valid || (fifo_cnt != 4'd0);
+  assign busy = busy_c;
+  assign err  = err_q;
+  assign core_rst_n = core_rst_n_q;
+  assign entry_pc   = {4'b0000, entry_w, 2'b00};
+  assign sd_burst4  = 1'b0;
+
+
+  // ------------------------------------------------------------------
+  // Read data path: drive the SPI tx bus at the command-byte boundary
+  // ------------------------------------------------------------------
+  always_comb begin
+    unique case (cmd_addr_i)
+      REG_ID:     tx_data_o = ID_VAL;
+      REG_STATUS: tx_data_o = {16'h0, err_q, 5'b00000, mem_rdy_i, core_rst_n_q, busy_c};
+      REG_ARG0:   tx_data_o = {4'b0000, arg0};
+      REG_ARG1:   tx_data_o = arg1;
+      // §4.1: DATA reads outside a served-transfer window return 0
+      REG_DATA:   tx_data_o = (state == S_R_WAITDATA) ? readback : 32'h0;
+      default:    tx_data_o = 32'h0;
+    endcase
+  end
+
+  assign tx_load_o = byte8_i && cmd_rnw_i;
+
+  // ------------------------------------------------------------------
+  // Command/frame FSM
+  // ------------------------------------------------------------------
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      state        <= S_IDLE;
+      count        <= 32'h0;
+      arg0         <= 28'h0;
+      arg1         <= 32'h0;
+      readback     <= 32'h0;
+      fifo_cnt     <= 4'h0;
+      fifo_wp      <= 3'h0;
+      fifo_rp      <= 3'h0;
+      err_q        <= 8'h0;
+      core_rst_n_q <= 1'b0;   // cores held until the host issues RUN
+      entry_w      <= 26'h0;
+      sd_valid     <= 1'b0;
+      sd_addr      <= 28'h0;
+      sd_din       <= 32'h0;
+      sd_wmask     <= 4'h0;
+    end else begin
+      // --------------------------------------------------------------
+      // SDRAM handshake return
+      // --------------------------------------------------------------
+      if (sd_valid && sd_ready) begin
+        sd_valid <= 1'b0;
+        if (state == S_R_PRIME) begin
+          readback <= sd_dout;
+          state    <= S_R_WAITDATA;
+        end
+      end
+
+      // Pop the next queued WRITE word when the SDRAM port is free
+      if (fifo_cnt != 4'd0 && !sd_valid) begin
+        sd_valid <= 1'b1;
+        sd_addr  <= fifo_q[fifo_rp][59:32];   // already byte address
+        sd_din   <= fifo_q[fifo_rp][31:0];
+        sd_wmask <= 4'hF;
+        fifo_rp  <= fifo_rp + 3'd1;
+        fifo_cnt <= fifo_cnt - 4'd1;
+      end
+
+      // --------------------------------------------------------------
+      // Command byte boundary (read frames / dispatch bookkeeping)
+      // --------------------------------------------------------------
+      if (byte8_i && cmd_rnw_i && cmd_addr_i == REG_DATA) begin
+        if (state == S_R_WAITDATA) begin
+          // tx already loaded with readback — nothing else to do here
+        end else if (state == S_R_PRIME) begin
+          // shortcut: host streamed a DATA read before the prefetch
+          // returned; tx carries stale data. Err so the host re-issues.
+          err_q <= ERR_DIR;
+        end else if (state == S_W_WAIT) begin
+          err_q <= ERR_DIR;   // DATA read during a WRITE
+        end else begin
+          err_q <= ERR_NO_XFER;
+        end
+      end
+
+      // --------------------------------------------------------------
+      // Full frame boundary
+      // --------------------------------------------------------------
+      if (frame_done_i) begin
+        if (!cmd_rnw_i) begin
+          unique case (cmd_addr_i)
+            REG_CMD: begin
+              if (busy_c && rx_data_i[7:0] == CMD_NOP) begin
+                // §4 abort recovery: NOP while BUSY discards the in-flight
+                // transfer (an incomplete word frame stored nothing anyway)
+                // and flags ERR_CMD_BUSY; sd_valid stays up until the SDRAM
+                // handshake returns so an outstanding request is not dropped.
+                state    <= S_IDLE;
+                fifo_cnt <= 4'h0;   // discard queued words of the aborted transfer
+                err_q    <= ERR_CMD_BUSY;
+              end else if (busy_c) begin
+                err_q <= ERR_CMD_BUSY;
+              end else begin
+                unique case (rx_data_i[7:0])
+                  CMD_NOP, CMD_ACK: err_q <= 8'h00;
+                  CMD_HALT:         core_rst_n_q <= 1'b0;
+                  CMD_RUN: begin
+                    if (arg0 >= PROG_END) begin
+                      err_q <= ERR_ARG;
+                    end else begin
+                      entry_w      <= arg0[25:0];
+                      core_rst_n_q <= 1'b1;
+                    end
+                  end
+                  CMD_WRITE: begin
+                    if (arg1 == 32'h0) begin
+                      err_q <= ERR_ARG;
+                    end else begin
+                      state <= S_W_WAIT;
+                      count <= arg1;
+                    end
+                  end
+                  CMD_READ: begin
+                    if (arg1 == 32'h0) begin
+                      err_q <= ERR_ARG;
+                    end else begin
+                      state    <= S_R_PRIME;
+                      count    <= arg1;
+                      sd_valid <= 1'b1;
+                      sd_addr  <= arg0_byte;
+                      sd_wmask <= 4'h0;
+                      sd_din   <= 32'h0;
+                    end
+                  end
+                  default: err_q <= ERR_ILLEGAL;
+                endcase
+              end
+            end
+
+            REG_ARG0: arg0 <= rx_data_i[27:0];
+            REG_ARG1: arg1 <= rx_data_i;
+
+            REG_DATA: begin
+              if (state == S_W_WAIT) begin
+                if (fifo_full) begin
+                  // host outpaced the SDRAM drain: word lost, host must
+                  // NOP-abort and re-issue the remaining transfer (§6)
+                  err_q <= ERR_FIFO;
+                end else begin
+                  fifo_q[fifo_wp] <= {arg0_byte, rx_data_i};
+                  fifo_wp  <= fifo_wp + 3'd1;
+                  fifo_cnt <= fifo_cnt + 4'd1;
+                end
+                arg0  <= arg0 + 28'd1;
+                count <= count - 32'd1;
+                if (count == 32'd1) state <= S_IDLE;
+              end else if (state == S_R_PRIME || state == S_R_WAITDATA) begin
+                err_q <= ERR_DIR;   // DATA write during a READ
+              end else begin
+                err_q <= ERR_NO_XFER;
+              end
+            end
+
+            default: ; // writes to read-only registers are ignored
+          endcase
+        end else begin
+          // Read frame completion: advance the READ window
+          if (cmd_addr_i == REG_DATA) begin
+            if (state == S_R_WAITDATA) begin
+              arg0  <= arg0 + 28'd1;
+              count <= count - 32'd1;
+              if (count > 32'd1) begin
+                state    <= S_R_PRIME;
+                sd_valid <= 1'b1;
+                sd_addr  <= {arg0[25:0], 2'b00} + 28'd4;
+                sd_wmask <= 4'h0;
+                sd_din   <= 32'h0;
+              end else begin
+                state <= S_IDLE;
+              end
+            end
+            // S_R_PRIME: protocol violation (DATA frame before the
+            // prefetch landed); err already set at byte8, no advance.
+          end
+        end
+      end
+    end
+  end
+
+endmodule
+
+`default_nettype wire

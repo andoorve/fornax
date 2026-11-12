@@ -93,6 +93,7 @@ module icache #(
   localparam integer SET_BITS = $clog2(NUM_SETS);
   localparam integer IDX_BITS = $clog2(SRAM_ROWS);
   localparam integer TAG_BITS = ADDR_WIDTH - OFFSET_BITS - SET_BITS;
+  localparam logic [ADDR_WIDTH-1:0] WORD_STEP = 'd4;
 
   logic [ADDR_WIDTH-1:0] sram_addr;
   logic                  sram_clk;
@@ -253,7 +254,7 @@ module icache #(
         fill_cnt <= fill_cnt + 1'b1;
       end
       pend0_q       <= cpu0_addr;
-      pend0_p4_q    <= cpu0_addr + 32'd4;
+      pend0_p4_q    <= cpu0_addr + WORD_STEP;
       pend0_rd_q    <= (state != S_MREQ);
       // Account for a fill completing this very cycle (valid0 writes at the
       // same edge): without this, the first post-refill sample reads the old
@@ -385,7 +386,7 @@ module icache #(
       assign p1_saved_idx = calc_idx(addr1_q[ADDR_WIDTH-1:OFFSET_BITS]);
 
       logic _unused_addr_low;
-      assign _unused_addr_low = &{1'b0, addr_q[1:0], addr1_q[1:0]};
+      assign _unused_addr_low = &{1'b0, addr_q[OFFSET_BITS-1:0], addr1_q[OFFSET_BITS-1:0]};
 
       // Each flush clears only its own port's half (set-index MSB = port id); clears win over sets.
       always_ff @(posedge clk) begin
@@ -440,7 +441,7 @@ module icache #(
           flush1_q      <= 1'b0;
         end else if (!hold_clk_div_en) begin
           pend1_q       <= cpu1_addr;
-          pend1_p4_q    <= cpu1_addr + 32'd4;
+          pend1_p4_q    <= cpu1_addr + WORD_STEP;
           // A write-replay slot occupies the SRAM port: no read that cycle.
           pend1_rd_q    <= (state1 != S_MREQ) && !p1_we_q;
           pend1_valid_q <= valid0[calc_idx(cpu1_addr[ADDR_WIDTH-1:OFFSET_BITS])] ||

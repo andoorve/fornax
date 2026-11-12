@@ -37,6 +37,12 @@ used by SDRAM, leaving bits 51–43).
   synchronizes them with 2-FF synchronizers and samples logic on `clk`. The
   host must hold each frame's `spi_cs_n` high for at least 4 chip-clock cycles
   between frames.
+- Because of the synchronizer latency, the **low phase of `spi_sclk` must
+  span at least 3 chip-clock cycles** (the chip shifts `miso` on the
+  detected falling edge, up to 3 clocks after the real edge; the first data
+  bit after the command byte needs the same gap while the mailbox decodes
+  and loads the read value). At `clk` = 50 MHz this caps a 50%-duty SPI
+  clock at ~8 MHz.
 - Reads of `STATUS` (reg 0) are always safe, including while busy.
 
 ## 3. Register map
@@ -46,7 +52,7 @@ All registers are 32-bit. Addresses are 7-bit register indices.
 | Addr | Name | R/W | Reset | Description |
 |---|---|---|---|---|
 | 0x00 | `ID` | R | `0x434C5354` | `"CLST"`. Presence/health check. |
-| 0x04 | `STATUS` | R | 0 | bit0 `BUSY` (command in flight), bit1 `CORES_RUN`, bits[15:8] `ERR` code (§6) |
+| 0x04 | `STATUS` | R | 0 | bit0 `BUSY` (command in flight), bit1 `CORES_RUN`, bit2 `MEM_RDY` (SDRAM init complete — poll before the first `WRITE`/`READ` after reset), bits[15:8] `ERR` code (§6) |
 | 0x08 | `CMD` | W | — | write executes a command (§4). Write while `BUSY` is an error. |
 | 0x0C | `ARG0` | W | 0 | command argument 0 |
 | 0x10 | `ARG1` | W | 0 | command argument 1 |
@@ -116,13 +122,15 @@ Boot sequence:
 ```
 1. reset chip (rst_n)
 2. READ  ID  → expect 0x434C5354
-3. CMD=HALT                        (ensure cores in reset)
-4. CMD=WRITE, ARG0=PROG, ARG1=len  ; stream program words via DATA
-5. CMD=WRITE, ARG0=DATA_BASE, ...  ; stream initial data
-6. CMD=WRITE, ARG0=0x1000, ARG1=1  ; DATA = 0  (clear done word)
-7. CMD=RUN,   ARG0=entry
-8. poll: CMD=READ, ARG0=0x1000, ARG1=1; DATA == 0xDEAD_C0DE → done
-9. CMD=HALT ; READ results via CMD=READ from data region
+3. poll STATUS until `MEM_RDY` (bit2) — SDRAM init takes ~200 µs; writes
+   issued earlier queue in an 8-word FIFO and overflow (`ERR=0x05`)
+4. CMD=HALT                        (ensure cores in reset)
+5. CMD=WRITE, ARG0=PROG, ARG1=len  ; stream program words via DATA
+6. CMD=WRITE, ARG0=DATA_BASE, ...  ; stream initial data
+7. CMD=WRITE, ARG0=0x1000, ARG1=1  ; DATA = 0  (clear done word)
+8. CMD=RUN,   ARG0=entry
+9. poll: CMD=READ, ARG0=0x1000, ARG1=1; DATA == 0xDEAD_C0DE → done
+10. CMD=HALT ; READ results via CMD=READ from data region
 ```
 
 ## 6. Error codes (`STATUS.ERR`, sticky until `ACK`/`NOP`)
@@ -133,6 +141,7 @@ Boot sequence:
 | 0x02 | `CMD` written while `BUSY` |
 | 0x03 | `DATA` accessed with no transfer in flight |
 | 0x04 | bad argument (e.g. `READ`/`WRITE` count 0, or `RUN` entry ≥ region end) |
+| 0x05 | `DATA` write FIFO overflow — host streamed faster than the SDRAM drained; one or more words were **lost**. The host cannot know which, so: `NOP`-abort, then re-issue the **entire** transfer (words already queued before the overflow are indistinguishable from the lost ones) |
 
 ## 7. V2 deltas (not implemented in V1)
 

@@ -22,7 +22,6 @@
 `endif
 
 module datapath #(
-    parameter logic   [31:0] RESET_VECTOR = 32'h0000_0000,
     parameter integer        NUM_CORES    = 4,
     parameter integer        ADDR_WIDTH   = 32,
     parameter integer        DATA_WIDTH   = 32,
@@ -35,6 +34,7 @@ module datapath #(
     input logic clk_2x,
     input logic clk_div_en,
     input logic rst_n,
+    input wire [31:0] entry_pc,  // reset PC for all cores, from mailbox RUN
 `ifdef USE_POWER_PINS
     inout wire  VDD,
     inout wire  VSS,
@@ -128,9 +128,7 @@ module datapath #(
         core_rst_n <= rst_n;
       end
 
-      fetch #(
-          .RESET_VECTOR(RESET_VECTOR)
-      ) u_fetch (
+      fetch u_fetch (
           .clk          (clk),
           .rst_n        (core_rst_n),
           .stall        (stall[c]),
@@ -141,7 +139,8 @@ module datapath #(
           .imem_ready   (imem_ready[c]),
           .inst_vld     (inst_vld[c]),
           .inst         (inst[c]),
-          .pc           (pc[c])
+          .pc           (pc[c]),
+          .entry_pc     (entry_pc)
       );
 
       backend u_backend (

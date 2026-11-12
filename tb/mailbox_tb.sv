@@ -1,0 +1,322 @@
+// SPDX-FileCopyrightText: © 2025 Project Template Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Mailbox V1 unit testbench (HOST_IF.md): SPI host BFM drives the full boot
+// sequence against mailbox + spi_slave, with a behavioral SDRAM responder.
+// Covers: ID/STATUS reads, HALT/RUN core control, WRITE/READ transfers with
+// ARG0 auto-increment and readback, the §6 error codes, and mid-frame abort.
+`timescale 1ns/1ps
+
+module mailbox_tb;
+
+  localparam logic [31:0] ID_VAL = 32'h434C_5354;
+
+  logic clk = 1'b0;
+  logic rst_n = 1'b0;
+  always #10 clk = ~clk;  // 50 MHz chip clock
+
+  // ---- SPI host BFM signals ----
+  logic sclk = 1'b0;
+  logic mosi = 1'b0;
+  logic cs_n = 1'b1;
+  wire  miso;
+
+  // ---- SDRAM port (behavioral responder) ----
+  wire        sd_valid;
+  wire [27:0] sd_addr;
+  wire [31:0] sd_din;
+  wire [ 3:0] sd_wmask;
+  wire        sd_burst4;
+  reg  [31:0] mem [0:16*1024];
+
+  // 1-cycle-accepted slave: ready pulses while valid; read data is
+  // combinational from the model array. The mailbox emits byte addresses
+  // (word addr << 2, HOST_IF.md §5); index the model by word.
+  wire [31:0] sd_dout = mem[sd_addr[27:2]];
+  wire        sd_ready = sd_valid;
+
+  always @(posedge clk) begin
+    if (rst_n && sd_valid && sd_ready && sd_wmask != 4'h0) begin
+      mem[sd_addr[27:2]] <= sd_din;
+    end
+  end
+
+  // ---- DUTs ----
+  wire        mb_byte8, mb_frame_done, mb_rnw, mb_tx_load;
+  wire [ 6:0] mb_cmd_addr;
+  wire [31:0] mb_rx_data, mb_tx_data;
+  wire        core_rst_n, mb_busy;
+  wire [ 7:0] mb_err;
+  wire [31:0] entry_pc;
+
+  spi_slave u_spi (
+      .clk         (clk),
+      .rst_n       (rst_n),
+      .sclk_i      (sclk),
+      .mosi_i      (mosi),
+      .cs_n_i      (cs_n),
+      .tx_data_i   (mb_tx_data),
+      .tx_load_i   (mb_tx_load),
+      .miso_o      (miso),
+      .miso_oe_o   (),
+      .byte8_o     (mb_byte8),
+      .frame_done_o(mb_frame_done),
+      .cmd_rnw_o   (mb_rnw),
+      .cmd_addr_o  (mb_cmd_addr),
+      .rx_data_o   (mb_rx_data)
+  );
+
+  mailbox #(
+      .ID_VAL(ID_VAL)
+  ) u_mailbox (
+      .clk         (clk),
+      .rst_n       (rst_n),
+      .byte8_i     (mb_byte8),
+      .frame_done_i(mb_frame_done),
+      .cmd_rnw_i   (mb_rnw),
+      .cmd_addr_i  (mb_cmd_addr),
+      .rx_data_i   (mb_rx_data),
+      .tx_data_o   (mb_tx_data),
+      .tx_load_o   (mb_tx_load),
+      .sd_valid    (sd_valid),
+      .sd_addr     (sd_addr),
+      .sd_din      (sd_din),
+      .sd_wmask    (sd_wmask),
+      .sd_burst4   (sd_burst4),
+      .sd_ready    (sd_ready),
+      .sd_dout     (sd_dout),
+      .mem_rdy_i   (1'b1),
+      .core_rst_n  (core_rst_n),
+      .entry_pc    (entry_pc),
+      .busy        (mb_busy),
+      .err         (mb_err)
+  );
+
+  // ------------------------------------------------------------------
+  // SPI host BFM
+  // ------------------------------------------------------------------
+  localparam logic [6:0] REG_ID     = 7'h00;
+  localparam logic [6:0] REG_STATUS = 7'h04;
+  localparam logic [6:0] REG_CMD    = 7'h08;
+  localparam logic [6:0] REG_ARG0   = 7'h0C;
+  localparam logic [6:0] REG_ARG1   = 7'h10;
+  localparam logic [6:0] REG_DATA   = 7'h14;
+
+  integer errors = 0;
+
+  // One 40-bit frame. Returns the data field shifted in from miso.
+  // Timing contract (HOST_IF.md §2): the sclk low phase must span >= 3
+  // chip clocks (60 ns at 50 MHz) — the chip needs up to that long to
+  // react to a falling edge (2-FF sync + edge detect + shift) before the
+  // next rising edge, and to load tx for the first data bit after the
+  // command byte. Here: mosi setup 40, high 62, low 120 ns.
+  task automatic spi_frame(
+      input  logic        rnw,
+      input  logic [ 6:0] addr,
+      input  logic [31:0] wdata,
+      output logic [31:0] rdata
+  );
+    logic [39:0] bits;
+    int i;
+    begin
+      bits = {rnw, addr, wdata};
+      @(negedge clk);
+      cs_n = 1'b0;
+      #80;           // cs setup: chip detects cs fall within <= 3 clk
+      for (i = 39; i >= 0; i--) begin
+        mosi = bits[i];
+        #40;
+        sclk = 1'b1;   // rising edge: chip samples mosi / host samples miso
+        #2;
+        if (i < 32) rdata = {rdata[30:0], miso};
+        #60;
+        sclk = 1'b0;   // falling edge: chip shifts miso
+        #80;
+      end
+      cs_n = 1'b1;
+      mosi = 1'b0;
+      #100;          // >= 4 chip clocks between frames
+    end
+  endtask
+
+  task automatic wr_reg(input logic [6:0] addr, input logic [31:0] val);
+    logic [31:0] dummy;
+    spi_frame(1'b0, addr, val, dummy);
+  endtask
+
+  task automatic rd_reg(input logic [6:0] addr, output logic [31:0] val);
+    spi_frame(1'b1, addr, 32'h0, val);
+  endtask
+
+  task automatic check(input logic cond, input string what);
+    if (!cond) begin
+      $display("FAIL: %s (t=%0t)", what, $time);
+      errors = errors + 1;
+    end else begin
+      $display("PASS: %s", what);
+    end
+  endtask
+
+  // ------------------------------------------------------------------
+  // Test sequence
+  // ------------------------------------------------------------------
+  logic [31:0] rval;
+  logic [31:0] w0, w1, w2;
+
+  initial begin
+    $dumpfile("tb/mailbox_tb.vcd");
+    $dumpvars(0, mailbox_tb);
+    $display("--- Running mailbox_tb ---");
+
+    repeat (4) @(negedge clk);
+    rst_n = 1'b1;
+    repeat (4) @(negedge clk);
+
+    // 1. Reset state: cores halted
+    check(core_rst_n == 1'b0, "cores halted after reset");
+    check(mb_busy == 1'b0, "idle after reset");
+
+    // 2. READ ID
+    rd_reg(REG_ID, rval);
+    check(rval == ID_VAL, $sformatf("ID == CLST (got %h)", rval));
+
+    // 3. READ STATUS: no errors, not busy; MEM_RDY tied high here
+    rd_reg(REG_STATUS, rval);
+    check(rval == 32'h0000_0004, $sformatf("STATUS idle (got %h)", rval));
+
+    // 4. HALT (already halted; command accepted, no error)
+    wr_reg(REG_CMD, 32'h05);
+    rd_reg(REG_STATUS, rval);
+    check(rval == 32'h0000_0004, "HALT ok, no error");
+
+    // 5. WRITE 3 words at 0x40
+    w0 = 32'hDEAD_0001; w1 = 32'hDEAD_0002; w2 = 32'hDEAD_0003;
+    wr_reg(REG_ARG0, 32'h40);
+    wr_reg(REG_ARG1, 32'd3);
+    wr_reg(REG_CMD,  32'h02);          // WRITE
+    rd_reg(REG_STATUS, rval);
+    check(rval[0] == 1'b1, "BUSY set during WRITE");
+    wr_reg(REG_DATA, w0);
+    wr_reg(REG_DATA, w1);
+    wr_reg(REG_DATA, w2);
+    check(mb_busy == 1'b0, "WRITE completed (busy clear)");
+    check(mem[32'h40] == w0 && mem[32'h41] == w1 && mem[32'h42] == w2,
+          "SDRAM holds written words");
+    rd_reg(REG_ARG0, rval);
+    check(rval == 32'h43, $sformatf("ARG0 auto-incremented (got %h)", rval));
+    rd_reg(REG_STATUS, rval);
+    check(rval == 32'h0000_0004, "STATUS clean after WRITE");
+
+    // 6. READ the 3 words back
+    wr_reg(REG_ARG0, 32'h40);
+    wr_reg(REG_ARG1, 32'd3);
+    wr_reg(REG_CMD,  32'h03);          // READ
+    rd_reg(REG_DATA, rval); check(rval == w0, "READ word 0");
+    rd_reg(REG_DATA, rval); check(rval == w1, "READ word 1");
+    rd_reg(REG_DATA, rval); check(rval == w2, "READ word 2");
+    check(mb_busy == 1'b0, "READ completed");
+    rd_reg(REG_ARG0, rval);
+    check(rval == 32'h43, "ARG0 incremented after READ");
+
+    // 7. ERR_NO_XFER: DATA read with no transfer in flight
+    rd_reg(REG_DATA, rval);
+    check(rval == 32'h0, "DATA read outside transfer returns 0");
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h10, $sformatf("ERR=0x10 for stray DATA read (got %h)", rval));
+    wr_reg(REG_CMD, 32'h01);           // NOP clears ERR
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h00, "NOP clears ERR");
+
+    // 8. ERR_ILLEGAL: bad opcode
+    wr_reg(REG_CMD, 32'h99);
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h01, "ERR=0x01 illegal opcode");
+    wr_reg(REG_CMD, 32'h06);           // ACK
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h00, "ACK clears ERR");
+
+    // 9. ERR_ARG: WRITE with count 0
+    wr_reg(REG_ARG1, 32'd0);
+    wr_reg(REG_CMD,  32'h02);
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h04, "ERR=0x04 WRITE count 0");
+    wr_reg(REG_CMD, 32'h01);
+
+    // 10. ERR_ARG: RUN entry at/above program region end
+    wr_reg(REG_ARG0, 32'h1000);
+    wr_reg(REG_CMD,  32'h04);
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h04, "ERR=0x04 RUN entry >= region end");
+    wr_reg(REG_CMD, 32'h01);
+
+    // 11. ERR_CMD_BUSY: CMD write mid-transfer
+    wr_reg(REG_ARG0, 32'h50);
+    wr_reg(REG_ARG1, 32'd2);
+    wr_reg(REG_CMD,  32'h02);
+    wr_reg(REG_DATA, 32'hAAAA_0001);   // 1 of 2 words
+    wr_reg(REG_CMD,  32'h02);          // second WRITE while busy -> ERR_CMD_BUSY
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h02, "ERR=0x02 CMD while BUSY");
+    wr_reg(REG_DATA, 32'hAAAA_0002);   // finish the transfer
+    check(mem[32'h50] == 32'hAAAA_0001 && mem[32'h51] == 32'hAAAA_0002,
+          "words stored despite mid-transfer CMD error");
+    wr_reg(REG_CMD, 32'h01);
+
+    // 12. Mid-frame abort: partial word frame stores nothing
+    wr_reg(REG_ARG0, 32'h60);
+    wr_reg(REG_ARG1, 32'd2);
+    wr_reg(REG_CMD,  32'h02);
+    begin
+      // send half a DATA frame then raise cs_n
+      @(negedge clk); cs_n = 1'b0;
+      #80;
+      for (int i = 39; i >= 20; i--) begin
+        mosi = i[0];  // dummy bits
+        #40; sclk = 1'b1; #60; sclk = 1'b0; #80;
+      end
+      cs_n = 1'b1; mosi = 1'b0;
+      #100;
+    end
+    check(mb_busy == 1'b1, "abort leaves BUSY set");
+    check(mem[32'h60] === 32'hx || mem[32'h60] == 32'h0,
+          "aborted word frame stored nothing");
+    // §4 abort recovery: NOP while BUSY discards the transfer so a fresh
+    // WRITE can be issued
+    wr_reg(REG_CMD, 32'h01);
+    wr_reg(REG_ARG0, 32'h60);
+    wr_reg(REG_ARG1, 32'd1);
+    wr_reg(REG_CMD,  32'h02);
+    wr_reg(REG_DATA, 32'hBBBB_0001);
+    check(mb_busy == 1'b0, "re-issued WRITE completes");
+    check(mem[32'h60] == 32'hBBBB_0001, "re-issued WRITE stores word");
+
+    // 13. ERR_DIR: DATA write during a READ transfer
+    mem[32'h70] = 32'hFEED_BEEF;
+    wr_reg(REG_ARG0, 32'h70);
+    wr_reg(REG_ARG1, 32'd1);
+    wr_reg(REG_CMD,  32'h03);
+    wr_reg(REG_DATA, 32'h0);           // write to DATA during READ
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h03, "ERR=0x03 DATA write during READ");
+    rd_reg(REG_DATA, rval);
+    check(rval === 32'hFEED_BEEF, "READ still serves prefetched word");
+    wr_reg(REG_CMD, 32'h01);
+
+    // 14. RUN / HALT core control
+    wr_reg(REG_ARG0, 32'h40);          // entry word addr
+    wr_reg(REG_CMD,  32'h04);          // RUN
+    check(core_rst_n == 1'b1, "RUN releases core reset");
+    check(entry_pc == 32'h0000_0100, $sformatf("entry_pc = ARG0<<2 (got %h)", entry_pc));
+    rd_reg(REG_STATUS, rval);
+    check(rval[1] == 1'b1 && rval[0] == 1'b0, "STATUS: CORES_RUN, not BUSY");
+    wr_reg(REG_CMD,  32'h05);          // HALT
+    check(core_rst_n == 1'b0, "HALT re-asserts core reset");
+    rd_reg(REG_STATUS, rval);
+    check(rval[1] == 1'b0, "STATUS: CORES_RUN clear after HALT");
+
+    if (errors == 0) $display("mailbox_tb: ALL PASS");
+    else $display("mailbox_tb: FAILURES = %0d", errors);
+    $finish;
+  end
+
+endmodule

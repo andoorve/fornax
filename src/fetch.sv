@@ -47,9 +47,7 @@
 
 `default_nettype none
 
-module fetch #(
-    parameter logic [31:0] RESET_VECTOR = 32'h0000_0000
-) (
+module fetch (
     input logic clk,
     input logic rst_n, // Sync active-low reset
 
@@ -66,7 +64,8 @@ module fetch #(
     // To decode
     output logic        inst_vld,
     output logic [31:0] inst,
-    output logic [31:0] pc         // pc of the presented word
+    output logic [31:0] pc,        // pc of the presented word
+    input  wire  [31:0] entry_pc   // reset PC, latched from mailbox RUN
 );
   // --- stream registers ---
   logic [31:0] imem_addr_r;  // Address driven on the imem bus
@@ -122,10 +121,10 @@ module fetch #(
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       inst_r      <= 32'h0000_0013;
-      imem_addr_r <= RESET_VECTOR;
-      pc_r        <= RESET_VECTOR;
+      imem_addr_r <= entry_pc;
+      pc_r        <= entry_pc;
       vld_r       <= 1'b0;
-      aligned_r   <= 1'b1;  // bus parks at want (= RESET_VECTOR) from cycle 0
+      aligned_r   <= 1'b1;  // bus parks at want (= entry_pc) from cycle 0
     end else begin
       if (inst_latch_en) begin
         inst_r <= imem_rdata;

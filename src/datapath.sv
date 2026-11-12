@@ -435,6 +435,7 @@ module datapath #(
     for (int p = 0; p < NUM_ARB_PORTS; p++) port_valid_bus[p] = port_valid[p];
   end
 
+
   logic                  arb_busy;
   (* keep *)logic [           2:0] arb_grant_q;
   logic [           1:0] arb_burst_cnt;
@@ -442,35 +443,42 @@ module datapath #(
   logic [           2:0] rr_ptr;
   logic                  any_req;
   logic [           2:0] pick_idx;
-  // Aging-aware RR with demand-over-prefetch priority: LSU ports (stores/loads)
-  // always outrank IMiss ports (speculative fills); oldest request wins within a
-  // class; RR pointer breaks exact ties. Measured on sample.s: skew 27 vs 58
-  // without the class term (long-waited fills would outrun fresh stores), and
-  // RR-only with 4-bit saturating ages = plain RR (all ages tie).
-  localparam integer ARB_AGE_W = 8;
-  (* keep *)logic [ARB_AGE_W-1:0] port_age      [0:NUM_ARB_PORTS-1];
-  logic [ARB_AGE_W-1:0]  pick_age;
-  logic                  pick_is_ic;
+  // RR with demand-over-prefetch priority plus a starvation escape: LSU ports
+  // (stores/loads) outrank IMiss ports (speculative fills); RR pointer breaks
+  // ties within a rank. A port waiting >= ESC_THRESH cycles escapes its rank
+  // and beats everything but higher-ranked escapees, so IMiss can never be
+  // starved by continuous LSU traffic.
+  localparam integer ESC_W = 8;
+  localparam logic [ESC_W-1:0] ESC_THRESH = 8'd64;
+  (* keep *)logic [ESC_W-1:0] esc_wait      [0:NUM_ARB_PORTS-1];
+  logic [1:0] pick_rank;
+  logic [1:0] esc_rank;
+
+  // Packed observability alias (unpacked arrays don't reach the VCD)
+  logic [NUM_ARB_PORTS*ESC_W-1:0] esc_wait_bus;
+  always_comb begin
+    for (int p = 0; p < NUM_ARB_PORTS; p++)
+      esc_wait_bus[p*ESC_W +: ESC_W] = esc_wait[p];
+  end
   (* keep *)logic [MEM_ADDR_W-1:0] sdram_addr_q;
   logic [DATA_WIDTH-1:0] sdram_din_q;
   logic [           3:0] sdram_wmask_q;
 
+  // Rank = {escaped, !is_ic}; strictly-greater compare only, so equal ranks
+  // keep RR scan order (first valid port from rr_ptr wins).
   always_comb begin
     any_req   = 1'b0;
     pick_idx  = rr_ptr;
-    pick_age  = '0;
-    pick_is_ic = 1'b1;
+    pick_rank = '0;
     for (int p = 0; p < NUM_ARB_PORTS; p++) begin
       logic [2:0] idx;
       idx = rr_ptr + p[2:0];
       if (port_valid[idx]) begin
-        if (!any_req
-            || (pick_is_ic && !idx[2])
-            || (!pick_is_ic == !idx[2] && port_age[idx] > pick_age)) begin
+        esc_rank = {esc_wait[idx] >= ESC_THRESH, ~idx[2]};
+        if (!any_req || esc_rank > pick_rank) begin
           any_req   = 1'b1;
           pick_idx  = idx;
-          pick_age  = port_age[idx];
-          pick_is_ic = idx[2];
+          pick_rank = esc_rank;
         end
       end
     end
@@ -486,15 +494,13 @@ module datapath #(
       sdram_addr_q   <= {MEM_ADDR_W{1'b0}};
       sdram_din_q    <= 32'd0;
       sdram_wmask_q  <= 4'b0000;
-      for (int p = 0; p < NUM_ARB_PORTS; p++) port_age[p] <= '0;
+      for (int p = 0; p < NUM_ARB_PORTS; p++) esc_wait[p] <= '0;
     end else begin
       for (int p = 0; p < NUM_ARB_PORTS; p++) begin
-        if (arb_busy && (arb_grant_q == 3'(p))) begin
-          port_age[p] <= '0;
-        end else if (port_valid[p]) begin
-          port_age[p] <= (&port_age[p]) ? port_age[p] : port_age[p] + 1'b1;
-        end else begin
-          port_age[p] <= '0;
+        if ((arb_busy && (arb_grant_q == 3'(p))) || !port_valid[p]) begin
+          esc_wait[p] <= '0;
+        end else if (!(&esc_wait[p])) begin
+          esc_wait[p] <= esc_wait[p] + 1'b1;
         end
       end
       if (!arb_busy) begin
@@ -506,7 +512,7 @@ module datapath #(
           sdram_addr_q   <= port_addr[pick_idx];
           sdram_din_q    <= port_din[pick_idx];
           sdram_wmask_q  <= port_wmask[pick_idx];
-          port_age[pick_idx] <= '0;
+          esc_wait[pick_idx] <= '0;
         end
       end else begin
         if (!port_valid[arb_grant_q]) begin

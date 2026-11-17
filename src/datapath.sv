@@ -406,10 +406,11 @@ module datapath #(
   // -------------------------------------------------------------------------
   localparam integer NUM_ARB_PORTS = 8;
 
-  logic                  port_valid      [0:NUM_ARB_PORTS-1];
-  logic [MEM_ADDR_W-1:0] port_addr       [0:NUM_ARB_PORTS-1];
-  logic [DATA_WIDTH-1:0] port_din        [0:NUM_ARB_PORTS-1];
-  logic [           3:0] port_wmask      [0:NUM_ARB_PORTS-1];
+  // wire (not logic) so testbenches can force-drive the arbiter ports directly
+  wire                   port_valid      [0:NUM_ARB_PORTS-1];
+  wire [MEM_ADDR_W-1:0]  port_addr       [0:NUM_ARB_PORTS-1];
+  wire [DATA_WIDTH-1:0]  port_din        [0:NUM_ARB_PORTS-1];
+  wire [           3:0]  port_wmask      [0:NUM_ARB_PORTS-1];
 
   generate
     for (c = 0; c < NUM_CORES; c++) begin : gen_arb_ports

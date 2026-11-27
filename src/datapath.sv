@@ -47,7 +47,21 @@ module datapath #(
     output logic                  sdram_valid,
     output logic                  sdram_burst4,
     input  logic [DATA_WIDTH-1:0] sdram_dout,
-    input  logic                  sdram_ready
+    input  logic                  sdram_ready,
+
+    // NET ring MMIO window (NET_RING.md §6): ordinary LW/SW at
+    // 0xF000_0000 + offset 0x00..0x18, decoded here and routed to the
+    // ring NI through a dedicated port (never through the SDRAM
+    // controller). The decode ORs the issuing core's ID into the port,
+    // which is what makes the per-core NET_TX_DATA/NET_RX_DATA aliases
+    // work. One request in flight; round-robin between cores.
+    output logic                  net_req_valid,
+    output logic [           1:0] net_req_core,
+    output logic                  net_req_we,
+    output logic [           2:0] net_req_addr,   // word offset 0..6
+    output logic [DATA_WIDTH-1:0] net_req_wdata,
+    input  logic                  net_resp,       // 1-clk_cpu pulse
+    input  logic [DATA_WIDTH-1:0] net_rdata
 );
 
   // -------------------------------------------------------------------------
@@ -107,6 +121,10 @@ module datapath #(
   logic [               3:0] lsu_sdram_wmask[0:NUM_CORES-1];
   logic [    DATA_WIDTH-1:0] lsu_sdram_dout [0:NUM_CORES-1];
   logic                      lsu_sdram_ready[0:NUM_CORES-1];
+
+  // NET-window decode: non-scratchpad LSU traffic with addr[31:28]==0xF
+  // goes to the ring NI instead of the SDRAM arbiter (fixed latency).
+  logic                      is_net         [0:NUM_CORES-1];
 
   logic [     SP_ADDR_W-1:0] sp_addr        [0:NUM_CORES-1];
   logic                      sp_we          [0:NUM_CORES-1];
@@ -416,8 +434,8 @@ module datapath #(
     for (c = 0; c < NUM_CORES; c++) begin : gen_arb_ports
       localparam logic [1:0] CORE_BANK = c[1:0];
 
-      // Port c: LSU[c]
-      assign port_valid[c] = lsu_sdram_valid[c];
+      // Port c: LSU[c] (NET-window requests never reach the arbiter)
+      assign port_valid[c] = lsu_sdram_valid[c] && !is_net[c];
       assign port_addr[c] = {lsu_sdram_addr[c][25:21], CORE_BANK, lsu_sdram_addr[c][20:0]};
       assign port_din[c] = lsu_sdram_din[c];
       assign port_wmask[c] = lsu_sdram_wmask[c];
@@ -540,13 +558,49 @@ module datapath #(
   assign sdram_din    = sdram_din_q;
   assign sdram_wmask  = sdram_wmask_q;
 
+  // NET window arbiter: grant one core at a time; the request is held
+  // until the fixed-latency NI response pulse.
+  logic       net_busy;
+  logic [1:0] net_g;
+
+  always_ff @(posedge clk) begin
+    if (!rst_n_1x) begin
+      net_busy <= 1'b0;
+      net_g    <= 2'd0;
+    end else if (!net_busy) begin
+      for (int ci = 0; ci < NUM_CORES; ci++) begin
+        if (!net_busy && is_net[ci]) begin
+          net_busy <= 1'b1;
+          net_g    <= ci[1:0];
+        end
+      end
+    end else if (net_resp) begin
+      net_busy <= 1'b0;
+    end
+  end
+
+  always_comb begin
+    for (int ci = 0; ci < NUM_CORES; ci++) begin
+      is_net[ci] = lsu_sdram_valid[ci] && (lsu_addr[ci][31:28] == 4'hF);
+    end
+  end
+
+  assign net_req_valid = net_busy;
+  assign net_req_core  = net_g;
+  assign net_req_we    = |lsu_sdram_wmask[net_g];
+  assign net_req_addr  = lsu_sdram_addr[net_g][4:2];
+  assign net_req_wdata = lsu_sdram_din[net_g];
+
   generate
     for (c = 0; c < NUM_CORES; c++) begin : gen_arb_resp
       localparam logic [2:0] LSU_PORT = c[2:0];
       localparam logic [2:0] IC_PORT = 3'd4 + c[2:0];
 
-      assign lsu_sdram_dout[c]  = sdram_dout;
-      assign lsu_sdram_ready[c] = arb_busy && (arb_grant_q == LSU_PORT) && sdram_ready;
+      // A NET-window request is answered by the NI port, never by the
+      // SDRAM arbiter (which excludes it above).
+      assign lsu_sdram_dout[c]  = (net_busy && (net_g == c[1:0]) && net_resp) ? net_rdata : sdram_dout;
+      assign lsu_sdram_ready[c] = (net_busy && (net_g == c[1:0]) && net_resp) ||
+                                  (arb_busy && (arb_grant_q == LSU_PORT) && sdram_ready);
 
       assign ic_ram_rdata[c]    = sdram_dout;
       assign ic_ram_ready[c]    = arb_busy && (arb_grant_q == IC_PORT) && sdram_ready;

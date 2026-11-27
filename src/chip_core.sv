@@ -49,6 +49,13 @@ module chip_core #(
   logic [31:0] cfg_rdata;
   logic        cfg_done;
 
+  // NET ring core-port request (datapath -> NI), 1x clk_cpu domain
+  logic        dp_net_req_valid;
+  logic [1:0]  dp_net_req_core;
+  logic        dp_net_req_we;
+  logic [2:0]  dp_net_req_addr;
+  logic [31:0] dp_net_req_wdata;
+
   // External SDRAM pin signals
   logic        sdram_clk;
   logic        sdram_cke;
@@ -91,6 +98,16 @@ module chip_core #(
   wire [31:0] mux_din;
   wire [ 3:0] mux_wmask;
   wire        mux_burst4;
+
+  // NET ring (NET_RING.md): pads 43-48 (TX 48/47:46, RX 45/44:43), pad 49
+  // spare input with pull-up. Present only in the 52-bidir-pad slot (same
+  // condition as the SPI mailbox, SPI_EN).
+  logic [1:0] net_tx_data_w;
+  logic       net_tx_strb_w;
+  logic       nr_core_ready;
+  logic [31:0] nr_core_rdata;
+  logic       net_ready_1x;
+  logic [31:0] net_rdata_1x;
 
   // Synchronize and buffer external reset to isolate rst_n_pad/Y from core fanout
   (* keep *)logic        rst_n_q1;
@@ -215,7 +232,14 @@ module chip_core #(
       .sdram_burst4(dp_mem_burst4),
       .sdram_dout  (dp_mem_dout),
       .sdram_ready (dp_mem_ready),
-      .entry_pc    (mb_entry_pc)
+      .entry_pc    (mb_entry_pc),
+      .net_req_valid (dp_net_req_valid),
+      .net_req_core  (dp_net_req_core),
+      .net_req_we    (dp_net_req_we),
+      .net_req_addr  (dp_net_req_addr),
+      .net_req_wdata (dp_net_req_wdata),
+      .net_resp      (net_ready_1x),
+      .net_rdata     (net_rdata_1x)
   );
 
   sdram_ctrl #(
@@ -282,6 +306,12 @@ module chip_core #(
           .rx_data_o   (mb_rx_data)
       );
 
+      logic       mb_net_we;
+      logic       mb_net_sel;
+      logic [31:0] mb_net_wdata;
+      logic [31:0] net_cfg_rdata;
+      logic [31:0] net_ctrl_rdata;
+
       mailbox #(
           .ID_VAL(32'h434C_5354)
       ) u_mailbox (
@@ -302,10 +332,85 @@ module chip_core #(
           .sd_ready    (ctrl_mem_ready),
           .sd_dout     (ctrl_mem_dout),
           .mem_rdy_i   (sdram_init_done),
+          .net_we      (mb_net_we),
+          .net_sel     (mb_net_sel),
+          .net_wdata   (mb_net_wdata),
+          .net_cfg_rdata(net_cfg_rdata),
+          .net_ctrl_rdata(net_ctrl_rdata),
           .core_rst_n  (mb_core_rst_n),
           .entry_pc    (mb_entry_pc),
           .busy        (mb_busy),
           .err         ()
+      );
+
+      // ----------------------------------------------------------------
+      // NET core-port bridge (1x clk_cpu <-> 2x clk), same pattern as
+      // the SDRAM request bridge above.
+      // ----------------------------------------------------------------
+      logic        net_req_valid_2x;
+      logic        net_req_done_2x;
+      logic [1:0]  net_req_core_2x;
+      logic        net_req_we_2x;
+      logic [2:0]  net_req_addr_2x;
+      logic [31:0] net_req_wdata_2x;
+      logic        net_ready_hold;
+      logic [31:0] net_rdata_hold;
+
+      always_ff @(posedge clk) begin
+        if (!rst_n_sdram) begin
+          net_req_valid_2x <= 1'b0;
+          net_req_done_2x  <= 1'b0;
+          net_req_core_2x  <= 2'd0;
+          net_req_we_2x    <= 1'b0;
+          net_req_addr_2x  <= 3'd0;
+          net_req_wdata_2x <= 32'd0;
+          net_ready_hold   <= 1'b0;
+          net_rdata_hold   <= 32'd0;
+        end else begin
+          net_req_valid_2x <= dp_net_req_valid;
+          net_req_core_2x  <= dp_net_req_core;
+          net_req_we_2x    <= dp_net_req_we;
+          net_req_addr_2x  <= dp_net_req_addr;
+          net_req_wdata_2x <= dp_net_req_wdata;
+          if (!dp_net_req_valid || !net_req_valid_2x) begin
+            net_req_done_2x <= 1'b0;
+            net_ready_hold  <= 1'b0;
+          end else if (nr_core_ready) begin
+            net_req_done_2x <= 1'b1;
+            net_ready_hold  <= 1'b1;
+            net_rdata_hold  <= nr_core_rdata;
+          end else if (clk_div_en) begin
+            net_ready_hold <= 1'b0;
+          end
+        end
+      end
+
+      always_ff @(posedge clk_cpu) begin
+        net_ready_1x <= net_ready_hold;
+        net_rdata_1x <= net_rdata_hold;
+      end
+
+      net_ring #(
+          .MAX_PAYLOAD_WORDS(30)
+      ) u_net_ring (
+          .clk         (clk),
+          .rst_n       (rst_n_sdram),
+          .net_rx_data (bidir_in[44:43]),
+          .net_rx_strb (bidir_in[45]),
+          .net_tx_data (net_tx_data_w),
+          .net_tx_strb (net_tx_strb_w),
+          .core_req    (net_req_valid_2x && !net_req_done_2x),
+          .core_id     (net_req_core_2x),
+          .core_we     (net_req_we_2x),
+          .core_addr   (net_req_addr_2x),
+          .core_wdata  (net_req_wdata_2x),
+          .core_rdata  (nr_core_rdata),
+          .core_ready  (nr_core_ready),
+          .host_we     (mb_net_we),
+          .host_sel    (mb_net_sel),
+          .host_wdata  (mb_net_wdata),
+          .cfg_rdata   (net_cfg_rdata),
+          .ctrl_rdata  (net_ctrl_rdata)
       );
 
       assign mux_valid   = mb_busy ? mb_sd_valid : (req_valid_2x && !req_done_2x);
@@ -328,6 +433,12 @@ module chip_core #(
       assign mb_sd_din     = 32'h0;
       assign mb_sd_wmask   = 4'h0;
       assign mb_sd_burst4  = 1'b0;
+      // No NI: NET-window accesses complete immediately with 0 (legacy
+      // slots have no ring)
+      assign net_ready_1x  = 1'b1;
+      assign net_rdata_1x  = 32'h0;
+      assign net_tx_data_w = 2'b00;
+      assign net_tx_strb_w = 1'b0;
     end
   endgenerate
 
@@ -364,17 +475,24 @@ module chip_core #(
   always_comb begin
     bidir_oe  = {{(NUM_BIDIR_PADS - 16) {1'b1}}, {16{sdram_dq_oe}}};
     bidir_out = {{(NUM_BIDIR_PADS - 43) {1'b0}}, sdram_ctrl_pins, sdram_dq_out};
+    bidir_pu  = '0;
     if (SPI_EN) begin
       bidir_oe[51]  = mb_miso_oe;   // spi_miso: driven during read data phase
       bidir_out[51] = mb_miso;
       bidir_oe[50]  = 1'b0;         // spi_cs_n: input only
       bidir_out[50] = 1'b0;
+      // NET_RING.md §1: pads 43-48 (pad 49 spare input, pull-up)
+      bidir_oe[45]    = 1'b0;       // net_rx_strb: input
+      bidir_oe[44:43] = 2'b00;      // net_rx_data: input
+      bidir_oe[49]    = 1'b0;       // spare: input
+      bidir_out[48]   = net_tx_strb_w;
+      bidir_out[47:46] = net_tx_data_w;
+      bidir_pu[49]    = 1'b1;       // pull-up on the spare pad
     end
   end
   assign bidir_cs = '0;
   assign bidir_sl = '0;
   assign bidir_ie = ~bidir_oe;
-  assign bidir_pu = '0;
   assign bidir_pd = '0;
 
   logic _unused_ok;

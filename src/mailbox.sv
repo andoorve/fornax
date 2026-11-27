@@ -46,6 +46,15 @@ module mailbox #(
     input  wire [31:0] sd_dout,
     input  wire        mem_rdy_i,   // SDRAM init complete (STATUS.MEM_RDY)
 
+    // NET ring sideband (NET_RING.md §4/§6): host writes NET_CFG (0x20)
+    // and NET_CTRL (0x24) directly, bypassing the SDRAM port. Reads
+    // return the NI's current register values.
+    output wire        net_we,      // 1-clk write pulse
+    output wire        net_sel,     // 0 = NET_CFG, 1 = NET_CTRL
+    output wire [31:0] net_wdata,
+    input  wire [31:0] net_cfg_rdata,
+    input  wire [31:0] net_ctrl_rdata,
+
     // Core-domain control
     output wire        core_rst_n,  // 1 = cores released (RUN), 0 = held (HALT)
     output wire [31:0] entry_pc,    // byte PC = RUN ARG0 (word addr) << 2
@@ -64,6 +73,8 @@ module mailbox #(
   localparam logic [6:0] REG_ARG0   = 7'h0C;
   localparam logic [6:0] REG_ARG1   = 7'h10;
   localparam logic [6:0] REG_DATA   = 7'h14;
+  localparam logic [6:0] REG_NETCFG = 7'h20;
+  localparam logic [6:0] REG_NETCTL = 7'h24;
 
   localparam logic [7:0] CMD_NOP   = 8'h01;
   localparam logic [7:0] CMD_WRITE = 8'h02;
@@ -110,6 +121,13 @@ module mailbox #(
   // ARG0 is a word address (HOST_IF.md §5); the SDRAM controller port is
   // byte-addressed (chip=addr[27:25], bank=addr[22:21], col=addr[10:2])
   wire [27:0] arg0_byte = {arg0[25:0], 2'b00};
+
+  logic       net_we_q;
+  logic       net_sel_q;
+  logic [31:0] net_wdata_q;
+  assign net_we    = net_we_q;
+  assign net_sel   = net_sel_q;
+  assign net_wdata = net_wdata_q;
   logic [7:0]  err_q;
   logic        core_rst_n_q;
   logic [25:0] entry_w;
@@ -134,6 +152,9 @@ module mailbox #(
       REG_ARG1:   tx_data_o = arg1;
       // §4.1: DATA reads outside a served-transfer window return 0
       REG_DATA:   tx_data_o = (state == S_R_WAITDATA) ? readback : 32'h0;
+      // NET ring registers (NET_RING.md §6, space extended)
+      REG_NETCFG: tx_data_o = net_cfg_rdata;
+      REG_NETCTL: tx_data_o = net_ctrl_rdata;
       default:    tx_data_o = 32'h0;
     endcase
   end
@@ -161,6 +182,8 @@ module mailbox #(
       sd_din       <= 32'h0;
       sd_wmask     <= 4'h0;
     end else begin
+      net_we_q <= 1'b0;   // NET_CFG/NET_CTRL writes are single-cycle pulses
+
       // --------------------------------------------------------------
       // SDRAM handshake return
       // --------------------------------------------------------------
@@ -255,6 +278,20 @@ module mailbox #(
 
             REG_ARG0: arg0 <= rx_data_i[27:0];
             REG_ARG1: arg1 <= rx_data_i;
+
+            // NET ring registers (NET_RING.md §4): host-only bring-up
+            // writes, sidebanded past the SDRAM port. Allowed in any
+            // mailbox state; the NI enforces ENABLE=0 for NET_CFG.
+            REG_NETCFG: begin
+              net_we_q    <= 1'b1;
+              net_sel_q   <= 1'b0;
+              net_wdata_q <= rx_data_i;
+            end
+            REG_NETCTL: begin
+              net_we_q    <= 1'b1;
+              net_sel_q   <= 1'b1;
+              net_wdata_q <= rx_data_i;
+            end
 
             REG_DATA: begin
               if (state == S_W_WAIT) begin

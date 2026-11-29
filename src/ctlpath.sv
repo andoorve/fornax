@@ -23,6 +23,7 @@ module ctlpath (
     input logic       fpu_busy,
     input logic       fpu_done,
     input logic       alu_zero,
+    input logic       is_halt,
 
     // From LSU
     input logic lsu_req_ready,
@@ -54,8 +55,9 @@ module ctlpath (
   assign stall = inst_vld & ((is_mem & ~lsu_resp_valid) | (is_coll & ~coll_ready) |
                              (is_fpu & fpu_busy));
 
-  // Redirect fetch on taken branch, JAL, JALR, or FENCE.I
-  assign branch_taken = inst_vld & (take_branch | is_jal | is_jalr | is_fence_i);
+  // Redirect fetch on taken branch, JAL, JALR, FENCE.I, or halt
+  // (halt: backend parks the bus at the halt PC; the slot empties)
+  assign branch_taken = inst_vld & (take_branch | is_jal | is_jalr | is_fence_i | is_halt);
 
   // Invalidate instruction cache on FENCE.I
   assign icache_flush = inst_vld & is_fence_i;

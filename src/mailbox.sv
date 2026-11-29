@@ -58,6 +58,7 @@ module mailbox #(
     // Core-domain control
     output wire        core_rst_n,  // 1 = cores released (RUN), 0 = held (HALT)
     output wire [31:0] entry_pc,    // byte PC = RUN ARG0 (word addr) << 2
+    input  wire        done_i,      // STATUS.DONE: cluster completion level (chip_core)
 
     // Observability (testbench/debug)
     output wire        busy,
@@ -89,6 +90,7 @@ module mailbox #(
   localparam logic [7:0] ERR_ARG      = 8'h04;  // bad argument (§6)
   localparam logic [7:0] ERR_NO_XFER  = 8'h10;  // DATA with no transfer (§4.1)
   localparam logic [7:0] ERR_FIFO     = 8'h05;  // write FIFO overflow (§6)
+  localparam logic [7:0] ERR_RUN      = 8'h06;  // RUN/HALT/SDRAM cmd conflict while CORES_RUN (§6)
 
   // Program region end (word addr): RUN entry must be below this (§6)
   localparam logic [27:0] PROG_END = 28'h000_1000;
@@ -147,7 +149,7 @@ module mailbox #(
   always_comb begin
     unique case (cmd_addr_i)
       REG_ID:     tx_data_o = ID_VAL;
-      REG_STATUS: tx_data_o = {16'h0, err_q, 5'b00000, mem_rdy_i, core_rst_n_q, busy_c};
+      REG_STATUS: tx_data_o = {16'h0, err_q, 4'b0000, core_rst_n_q & done_i, mem_rdy_i, core_rst_n_q, busy_c};
       REG_ARG0:   tx_data_o = {4'b0000, arg0};
       REG_ARG1:   tx_data_o = arg1;
       // §4.1: DATA reads outside a served-transfer window return 0
@@ -242,9 +244,19 @@ module mailbox #(
               end else begin
                 unique case (rx_data_i[7:0])
                   CMD_NOP, CMD_ACK: err_q <= 8'h00;
-                  CMD_HALT:         core_rst_n_q <= 1'b0;
+                  CMD_HALT: begin
+                    // DONE requires all lanes and their local transactions
+                    // to be quiescent before reset or host port ownership.
+                    if (core_rst_n_q && !done_i) begin
+                      err_q <= ERR_RUN;
+                    end else begin
+                      core_rst_n_q <= 1'b0;
+                    end
+                  end
                   CMD_RUN: begin
-                    if (arg0 >= PROG_END) begin
+                    if (core_rst_n_q) begin
+                      err_q <= ERR_RUN;   // already running: HALT first
+                    end else if (arg0 >= PROG_END) begin
                       err_q <= ERR_ARG;
                     end else begin
                       entry_w      <= arg0[25:0];
@@ -252,7 +264,9 @@ module mailbox #(
                     end
                   end
                   CMD_WRITE: begin
-                    if (arg1 == 32'h0) begin
+                    if (core_rst_n_q) begin
+                      err_q <= ERR_RUN;   // §6: WRITE needs cores halted (I$ reset on reload)
+                    end else if (arg1 == 32'h0) begin
                       err_q <= ERR_ARG;
                     end else begin
                       state <= S_W_WAIT;
@@ -260,7 +274,9 @@ module mailbox #(
                     end
                   end
                   CMD_READ: begin
-                    if (arg1 == 32'h0) begin
+                    if (core_rst_n_q) begin
+                      err_q <= ERR_RUN;   // §6: no host SDRAM access while CORES_RUN
+                    end else if (arg1 == 32'h0) begin
                       err_q <= ERR_ARG;
                     end else begin
                       state    <= S_R_PRIME;

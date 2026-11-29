@@ -7,4 +7,4 @@ loop:   beqz x6, done
         j    loop
 done:   coll.add x7, x5
         sw x7, 0x500(x0)
-        halt              # spins on self-branch
+        halt              # dedicated halt (0x0000007B)

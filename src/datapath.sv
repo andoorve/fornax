@@ -61,7 +61,11 @@ module datapath #(
     output logic [           2:0] net_req_addr,   // word offset 0..6
     output logic [DATA_WIDTH-1:0] net_req_wdata,
     input  logic                  net_resp,       // 1-clk_cpu pulse
-    input  logic [DATA_WIDTH-1:0] net_rdata
+    input  logic [DATA_WIDTH-1:0] net_rdata,
+
+    // Per-lane halted state and drained datapath status
+    output logic [NUM_CORES-1:0] cores_halted,
+    output logic                 quiescent
 );
 
   // -------------------------------------------------------------------------
@@ -95,6 +99,7 @@ module datapath #(
   logic                      is_store       [0:NUM_CORES-1];
   logic                      is_scratchpad  [0:NUM_CORES-1];
   logic                      is_fence_i     [0:NUM_CORES-1];
+  logic                      is_halt        [0:NUM_CORES-1];
   logic [     NUM_CORES-1:0] is_coll;
   logic [NUM_CORES-1:0][`COLL_OP_WIDTH-1:0] coll_op;
   logic [NUM_CORES-1:0][              31:0] coll_data;
@@ -149,6 +154,18 @@ module datapath #(
         core_rst_n <= rst_n;
       end
 
+      // Halted-lane state: latched on the first halt presentation, then the
+      // lane is frozen: the halt redirect empties the fetch slot and the
+      // gated imem_ready keeps the parked bus from creeping (no re-latch).
+      // The cache suppresses new misses but completes outstanding refills.
+      // Cleared by core reset (new RUN / external reset / host HALT).
+      logic halted_q;
+      always_ff @(posedge clk) begin
+        if (!core_rst_n) halted_q <= 1'b0;
+        else if (inst_vld[c] && is_halt[c]) halted_q <= 1'b1;
+      end
+      assign cores_halted[c] = halted_q;
+
       fetch u_fetch (
           .clk          (clk),
           .rst_n        (core_rst_n),
@@ -157,7 +174,7 @@ module datapath #(
           .branch_target(branch_target[c]),
           .imem_addr    (imem_addr[c]),
           .imem_rdata   (imem_rdata[c]),
-          .imem_ready   (imem_ready[c]),
+          .imem_ready   (imem_ready[c] && !halted_q),
           .inst_vld     (inst_vld[c]),
           .inst         (inst[c]),
           .pc           (pc[c]),
@@ -183,6 +200,7 @@ module datapath #(
           .is_store     (is_store[c]),
           .is_scratchpad(is_scratchpad[c]),
           .is_fence_i   (is_fence_i[c]),
+          .is_halt      (is_halt[c]),
           .is_coll      (is_coll[c]),
           .coll_op      (coll_op[c]),
           .coll_data    (coll_data[c]),
@@ -206,6 +224,7 @@ module datapath #(
           .is_load       (is_load[c]),
           .is_store      (is_store[c]),
           .is_fence_i    (is_fence_i[c]),
+          .is_halt       (is_halt[c]),
           .is_coll       (is_coll[c]),
           .coll_ready    (coll_ready[c]),
           .is_fpu        (is_fpu[c]),
@@ -382,6 +401,7 @@ module datapath #(
           .VSS            (VSS),
 `endif
           .flush          (icache_flush[C0]),
+          .cpu_halted_i   (cores_halted[C0]),
           .cpu_addr_i     (imem_addr[C0][CORE_MEM_W-1:0]),
           .cpu_dout_o     (imem_rdata[C0]),
           .cpu_ready_o    (imem_ready[C0]),
@@ -390,6 +410,7 @@ module datapath #(
           .ram_valid_o    (ic_ram_valid[C0]),
           .ram_ready_i    (ic_ram_ready[C0]),
           .flush1_i       (icache_flush[C1]),
+          .cpu1_halted_i  (cores_halted[C1]),
           .cpu1_addr_i    (imem_addr[C1][CORE_MEM_W-1:0]),
           .cpu1_dout_o    (imem_rdata[C1]),
           .cpu1_ready_o   (imem_ready[C1]),
@@ -606,6 +627,21 @@ module datapath #(
       assign ic_ram_ready[c]    = arb_busy && (arb_grant_q == IC_PORT) && sdram_ready;
     end
   endgenerate
+
+  // Halted lanes cannot start new cache misses. Wait for every accepted refill,
+  // LSU request and arbiter transaction, including the final response beat.
+  // Register before crossing to the SDRAM/NET clock domain.
+  logic quiescent_next;
+  always_comb begin
+    quiescent_next = (&cores_halted) && !arb_busy && !net_busy;
+    for (int i = 0; i < NUM_CORES; i++) begin
+      if (ic_ram_valid[i] || lsu_sdram_valid[i]) quiescent_next = 1'b0;
+    end
+  end
+  always_ff @(posedge clk) begin
+    if (!rst_n_1x) quiescent <= 1'b0;
+    else quiescent <= quiescent_next;
+  end
 
   logic _unused_ok;
   assign _unused_ok = &{

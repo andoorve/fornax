@@ -41,14 +41,49 @@ for t in "${order[@]}"; do
   fi
 done
 
+# ---- non-testbench checks ----
+
+total=${#order[@]}
+
+# chip_quiescence_tb: full chip, all src/*.sv except chip_top
+SRCD="$(ls src/*.sv | grep -v chip_top.sv)"
+log=tb/chip_quiescence_tb.log
+iverilog -g2012 -I src -I tb -s chip_quiescence_tb -o tb/chip_quiescence_tb.vvp $SRCD tb/chip_quiescence_tb.sv >"$log" 2>&1 \
+  && vvp tb/chip_quiescence_tb.vvp >>"$log" 2>&1
+if grep -q 'ALL PASS' "$log"; then
+  printf 'PASS chip-quiescence\n'
+else
+  printf 'FAIL chip-quiescence (see %s)\n' "$log"
+  failed+=(chip-quiescence)
+fi
+total=$((total + 1))
+
+# halt_quiesce program through SDRAM chain (fatal() on failure; PASS marker on success)
+log=tb/halt_quiesce.log
+python3 scripts/asm.py tb/halt_quiesce.s -o tb/prog.hex >"$log" 2>&1 \
+  && iverilog -g2012 -DT5CL2 -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv src/mailbox.sv src/spi_slave.sv tb/W9825G6KH.v tb/prog_sdram_tb.sv >>"$log" 2>&1 \
+  && vvp tb/prog_sdram_tb.vvp +HEX=tb/prog.hex +EXPECT_HALT_PENDING >>"$log" 2>&1
+if grep -q 'PASS: host SDRAM read after drained HALT' "$log"; then
+  printf 'PASS halt-quiesce-sdram\n'
+else
+  printf 'FAIL halt-quiesce-sdram (see %s)\n' "$log"
+  failed+=(halt-quiesce-sdram)
+fi
+total=$((total + 1))
+
 echo
 if [ ${#failed[@]} -eq 0 ]; then
-  echo "All ${#order[@]} testbenches passed."
+  echo "All $total tests passed."
 else
-  echo "${#failed[@]}/${#order[@]} FAILED: ${failed[*]}"
+  echo "${#failed[@]}/$total FAILED: ${failed[*]}"
   for t in "${failed[@]}"; do
-    echo "--- tb/${t}_tb.log ---"
-    cat "tb/${t}_tb.log"
+    log=tb/${t}_tb.log
+    case $t in
+      chip-quiescence)    log=tb/chip_quiescence_tb.log ;;
+      halt-quiesce-sdram) log=tb/halt_quiesce.log ;;
+    esac
+    echo "--- $log ---"
+    cat "$log"
   done
   exit 1
 fi

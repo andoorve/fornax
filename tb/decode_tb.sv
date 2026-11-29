@@ -12,6 +12,7 @@ module decode_tb;
   logic [`COLL_OP_WIDTH-1:0] coll_op;
   logic is_fpu;
   logic [`FP_OP_WIDTH-1:0] fpu_op;
+  logic is_halt;
 
   decode u_dut (
       .instr        (instr),
@@ -34,7 +35,8 @@ module decode_tb;
       .is_coll      (is_coll),
       .coll_op      (coll_op),
       .is_fpu       (is_fpu),
-      .fpu_op       (fpu_op)
+      .fpu_op       (fpu_op),
+      .is_halt      (is_halt)
   );
 
   integer errors = 0;
@@ -235,6 +237,20 @@ module decode_tb;
     check_fp_illegal(7'h0C, 3'h0, "F DIV not implemented");   // FDIV funct7 -> no-op
     check_fp_illegal(7'h14, 3'h2, "FMIN bad funct3");         // FMIN funct7, f3=2 -> no-op
     check_fp_illegal(7'h68, 3'h1, "FCVT bad rm");             // FCVT rm != RNE -> no-op
+
+    // Halt (OP_HALT = 7'h7B): exact 0x0000007B only; other custom-3 words keep default
+    instr = 32'h0000_007B;
+    #1;
+    if (is_halt !== 1'b1 || reg_wen !== 1'b0 || is_branch !== 1'b0) begin
+      $display("FAIL HALT decode: is_halt=%b reg_wen=%b is_branch=%b", is_halt, reg_wen, is_branch);
+      errors = errors + 1;
+    end
+    instr = 32'h0000_00FB;  // OP_HALT with rd=1 -> not halt
+    #1;
+    if (is_halt !== 1'b0 || reg_wen !== 1'b1) begin
+      $display("FAIL non-HALT OP_HALT decode: is_halt=%b reg_wen=%b", is_halt, reg_wen);
+      errors = errors + 1;
+    end
 
     if (errors == 0) $display("decode_tb: ALL PASS");
     else begin

@@ -128,6 +128,18 @@ identity (±0 for fadd, ∓inf for fmax/fmin). ~8 cycles (fadd) / 3 cycles
 (fmax/fmin) vs 2 cycles for integer ops. Do not mix integer and FP collectives
 in the same mask group within one barrier interval (the lead core's op wins).
 
+### Halt (custom-3, opcode `0x7B`)
+
+| Encoding | Mnemonic | Semantics |
+|---|---|---|
+| `0x0000007B` | `halt` | stops the issuing lane: the lane's PC stays at the `halt` instruction and nothing further issues until the next `RUN` or external reset |
+
+`halt` is not a branch. It retires without side effects and never writes a
+register. The host sees `STATUS.DONE` after all four lanes halt and local work
+drains; see `HOST_IF.md` §5 for the completion flow. Programs assembled before this
+change encoded `halt` as the self-branch `beq x0, x0, 0` (`0x00000063`), which
+remains an ordinary infinite branch — reassemble old binaries.
+
 ## Pseudo-instructions
 
 | Pseudo | Expands to | Notes |
@@ -149,7 +161,7 @@ in the same mask group within one barrier interval (the lead core's op wins).
 | `la rd, sym` | `auipc rd, %pcrel_hi(sym)` + `addi rd, rd, %pcrel_lo(sym)` | PC-relative address of label/imm (position-independent) |
 | `beqz/bnez/bltz/bgez/blez/bgtz rs, label` | `beq/bne/blt/bge/x0-swapped branches` | |
 | `bgt/btle/bltu…` variants | swapped-operand branches | |
-| `halt` | `beq x0, x0, 0` | spin loop, `0x00000063` |
+| `halt` | dedicated `0x0000007B` | stops the lane until the next `RUN` (custom-3, see §Collective ops) |
 
 `%pcrel_hi(sym)` / `%pcrel_lo(sym)` and absolute `%hi(sym)` / `%lo(sym)` are also
 usable by hand. Constraint: `%pcrel_lo` must sit in the instruction immediately
@@ -267,6 +279,7 @@ line with an instruction. Register names: `x0–x31` or ABI aliases.
   encodings, but `decode.sv` never decodes `OP_SYSTEM` — unsupported in hardware.
 - Symbol-operand load/store forms (`lw rd, symbol`) not supported — use `la` +
   offset load.
-- `halt` = infinite self-branch; nothing below it in a core's stream executes.
+- `halt` = dedicated custom-3 encoding (`0x0000007B`); the lane stops at the
+  `halt` instruction until the next `RUN`; nothing below it executes.
 - Collective ops assume all 4 cores run the same instruction stream region;
   `eff_mask`/barrier semantics in `MULTICORE_PLAN.md` §3.1.

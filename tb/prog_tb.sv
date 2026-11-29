@@ -44,7 +44,10 @@ module prog_tb;
       .sdram_valid (sdram_valid),
       .sdram_burst4(sdram_burst4),
       .sdram_dout  (sdram_dout),
-      .sdram_ready (sdram_ready)
+      .sdram_ready (sdram_ready),
+      .entry_pc    (32'h0000_0000),
+      .cores_halted(),
+      .quiescent  ()
   );
 
   // Per-core SDRAM bank model:
@@ -108,7 +111,8 @@ module prog_tb;
     end
   end
 
-  // Latch when each core reaches a self-branch halt (beq x0, x0, 0 or jal x0, 0)
+  // Latch when each core presents the dedicated halt (0x0000007B).
+  // Legacy self-branch encodings are ordinary branches and must not count.
   logic [3:0] core_halted;
   integer halt_cycle[0:3];
   always_ff @(posedge clk) begin
@@ -116,8 +120,7 @@ module prog_tb;
       core_halted <= 4'b0000;
     end else begin
       for (int c = 0; c < 4; c++) begin
-        if (u_dut.inst_vld[c] &&
-            (u_dut.inst[c] == 32'h0000_0063 || u_dut.inst[c] == 32'h0000_006f)) begin
+        if (u_dut.inst_vld[c] && u_dut.inst[c] == 32'h0000_007B) begin
           core_halted[c] <= 1'b1;
         end
       end

@@ -406,8 +406,8 @@ module netring_multichip_tb;
     end
 
     $display("netring_multichip_tb: %0d errors", errors);
-    if (errors == 0) $display("netring_multichip_tb: PASS");
-    else $display("netring_multichip_tb: FAIL");
+    if (errors == 0) $display("netring_multichip_tb: ALL PASS");
+    else             $display("netring_multichip_tb: FAILURES = %0d", errors);
     $finish;
   end
 

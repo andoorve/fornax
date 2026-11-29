@@ -45,6 +45,7 @@ module backend (
     output logic                      fpu_busy,
     output logic                      fpu_done,
     output logic                      alu_zero,
+    output logic                      is_halt,
 
     // To fetch
     output logic [31:0] branch_target,
@@ -84,7 +85,8 @@ module backend (
       .is_coll      (is_coll),
       .coll_op      (coll_op),
       .is_fpu       (is_fpu),
-      .fpu_op       (fpu_op)
+      .fpu_op       (fpu_op),
+      .is_halt      (is_halt)
   );
 
   logic [31:0] rd1;
@@ -165,7 +167,9 @@ module backend (
 
   assign pc_plus_imm = pc + imm;
   assign pc_plus_4 = pc + 32'd4;
-  assign branch_target = is_fence_i ? pc_plus_4 : (is_jalr ? {alu_result[31:1], 1'b0} : pc_plus_imm);
+  // Halt parks the fetch bus at the halt PC itself (redirection target = pc)
+  assign branch_target = is_halt ? pc :
+                         is_fence_i ? pc_plus_4 : (is_jalr ? {alu_result[31:1], 1'b0} : pc_plus_imm);
 
   // LSU address and store data
   assign lsu_addr = alu_result;

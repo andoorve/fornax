@@ -50,6 +50,8 @@ module net_ring_tb;
   logic [31:0] core_wdata = 32'h0;
   logic [31:0] core_rdata;
   logic        core_ready;
+  logic        quiesce = 1'b0;
+  wire         quiescent;
 
   net_ring #(
       .MAX_PAYLOAD_WORDS(MAXP)
@@ -67,6 +69,8 @@ module net_ring_tb;
       .core_wdata (core_wdata),
       .core_rdata (core_rdata),
       .core_ready (core_ready),
+      .quiesce_i  (quiesce),
+      .quiescent_o(quiescent),
       .host_we    (host_we),
       .host_sel   (host_sel),
       .host_wdata (host_wdata),
@@ -75,6 +79,10 @@ module net_ring_tb;
   );
 
   integer errors = 0;
+  integer forwarded_starts = 0;
+  always @(posedge clk) begin
+    if (rst_n && dut.ser_start_fwd) forwarded_starts <= forwarded_starts + 1;
+  end
 
   task automatic fail(input [127:0] what);
     begin
@@ -489,6 +497,43 @@ module net_ring_tb;
       join
       check(min_gap_w >= 16, "min inter-packet gap >= 16 idle symbols");
     end
+
+    // Completion discards partial local state, but finishes queued sends.
+    push_pkt(2'd0, 16'd5, 4'b0001, 1, 32'hAB00_0000);
+    wait_status_bit(0, 0, 1'b1, 2000);  // leave an unread RX packet
+    core_write(2'd1, 3'd2, {2'b10, 16'd5, 4'b0010, 10'd3});  // partial TX
+    push_pkt(2'd2, 16'd6, 4'b0000, 4, 32'hBC00_0000);
+    check(dut.t_queued[2] || dut.t_sending[2], "queued TX before cleanup");
+    @(negedge clk); quiesce = 1'b1;
+    @(negedge clk);
+    check(!quiescent, "wait for queued TX");
+    for (i = 0; i < 4000 && !quiescent; i++) @(negedge clk);
+    check(quiescent, "local cleanup completes");
+    check(dut.q_full == 4'b0 && dut.t_cnt[1] == 0, "partial RX/TX discarded");
+    check(!(dut.t_queued | dut.t_sending), "queued TX completed");
+
+    // Packets received during cleanup must still forward, without local RX.
+    begin
+      integer prev_forwarded;
+      prev_forwarded = forwarded_starts;
+      inject_idle(20);
+      inject_pkt(16'hFFFF, 4'b1111, 16'd9, 2'd1, 1, 32'hCD00_0000, 1'b0);
+      inject_idle(800);
+      check(forwarded_starts > prev_forwarded, "forward during cleanup");
+      check(quiescent && dut.q_full == 4'b0, "drop RX during cleanup");
+      inject_stop();
+    end
+
+    // A queued packet cannot drain while NET is disabled; DONE must wait.
+    @(negedge clk); quiesce = 1'b0;
+    host_write(1'b1, 32'd0);
+    push_pkt(2'd0, 16'd6, 4'b0000, 1, 32'hDE00_0000);
+    @(negedge clk); quiesce = 1'b1;
+    repeat (100) @(negedge clk);
+    check(!quiescent && dut.t_queued[0], "disabled queued TX blocks cleanup");
+    host_write(1'b1, 32'd1);
+    for (i = 0; i < 4000 && !quiescent; i++) @(negedge clk);
+    check(quiescent, "queued TX drains after enable");
 
     $display("net_ring_tb: %0d errors", errors);
     if (errors == 0) $display("net_ring_tb: ALL PASS");

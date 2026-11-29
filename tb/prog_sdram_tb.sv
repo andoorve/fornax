@@ -32,6 +32,8 @@ module prog_sdram_tb;
 
   // Forward declarations (used by the datapath instance below)
   wire        dp_rst_n;     // core-domain reset, RUN/HALT controlled by mailbox
+  wire        mb_core_rst_n;
+  wire        mb_busy;
   wire [31:0] mb_entry_pc;  // reset PC for all cores, from mailbox RUN
 
   // Datapath-side SDRAM request
@@ -42,6 +44,8 @@ module prog_sdram_tb;
   logic        sdram_burst4;
   logic [31:0] sdram_dout;
   logic        sdram_ready;
+  logic [3:0] u_dut_halted;
+  logic        dp_quiescent;
 
   datapath u_dut (
       .clk         (clk),
@@ -55,7 +59,9 @@ module prog_sdram_tb;
       .sdram_burst4(sdram_burst4),
       .sdram_dout  (sdram_dout),
       .sdram_ready (sdram_ready),
-      .entry_pc    (mb_entry_pc)
+      .entry_pc    (mb_entry_pc),
+      .cores_halted(u_dut_halted),
+      .quiescent   (dp_quiescent)
   );
 
   // 1:2 clock-ratio handshake bridge (datapath @ 1x clk <-> sdram_ctrl @ 2x
@@ -73,6 +79,36 @@ module prog_sdram_tb;
   logic [31:0] ctrl_mem_dout;
   logic        ctrl_mem_ready;
   logic        sdram_init_done;
+  logic        mb_done_sync;
+  wire         mb_done = mb_core_rst_n && mb_done_sync && !req_valid_2x &&
+                         !req_done_2x && !ready_hold;
+  logic        saw_pending_after_halt;
+
+  always_ff @(posedge clk_2x) begin
+    if (!rst_n) saw_pending_after_halt <= 1'b0;
+    else if ((&u_dut_halted) && (sdram_valid || req_valid_2x))
+      saw_pending_after_halt <= 1'b1;
+  end
+
+  // Checks in a plain always block: $display/$fatal are not synthesizable.
+  always @(posedge clk_2x) begin
+    if (mb_done && (!(&u_dut_halted) || !dp_quiescent || sdram_valid || req_valid_2x ||
+                    req_done_2x || ready_hold)) begin
+      $display("FAIL: DONE asserted before SDRAM quiescence");
+      $fatal(1);
+    end
+    for (int c = 0; c < 4; c++) begin
+      if (u_dut_halted[c] && u_dut.inst_vld[c])
+        $fatal(1, "halted lane %0d issued an instruction", c);
+    end
+  end
+
+  // The NET interface is not instantiated here; mirror the SDRAM part of
+  // chip_core's completion gate (single flop: clk_cpu is ICG-synchronous).
+  always_ff @(posedge clk_2x) begin
+    if (!rst_n || !mb_core_rst_n) mb_done_sync <= 1'b0;
+    else mb_done_sync <= dp_quiescent;
+  end
 
   always_ff @(posedge clk_2x) begin
     if (!rst_n) begin
@@ -93,7 +129,7 @@ module prog_sdram_tb;
       if (!sdram_valid || !req_valid_2x) begin
         req_done_2x <= 1'b0;
         ready_hold  <= 1'b0;
-      end else if (ctrl_mem_ready) begin
+      end else if (ctrl_mem_ready && !mb_busy) begin
         req_done_2x <= 1'b1;
         ready_hold  <= 1'b1;
         dout_hold   <= ctrl_mem_dout;
@@ -130,8 +166,6 @@ module prog_sdram_tb;
   wire [31:0] mb_sd_din;
   wire [ 3:0] mb_sd_wmask;
   wire        mb_sd_burst4;
-  wire        mb_busy;
-  wire        mb_core_rst_n;
   wire [31:0] mb_tx_data;
   wire        mb_tx_load;
   wire        mb_byte8;
@@ -177,6 +211,7 @@ module prog_sdram_tb;
       .sd_ready    (ctrl_mem_ready),
       .sd_dout     (ctrl_mem_dout),
       .mem_rdy_i   (sdram_init_done),
+      .done_i      (mb_done),
       .core_rst_n  (mb_core_rst_n),
       .entry_pc    (mb_entry_pc),
       .busy        (mb_busy),
@@ -283,8 +318,8 @@ module prog_sdram_tb;
     end
   endgenerate
 
-  // Halt detection (same scheme as prog_tb): self-branch halt
-  // (beq x0, x0, 0 or jal x0, 0)
+  // Halt detection: dedicated halt (0x0000007B) only; legacy self-branch
+  // encodings are ordinary branches and must not count
   logic [3:0] core_halted;
   integer halt_cycle[0:3];
   always_ff @(posedge clk) begin
@@ -292,8 +327,7 @@ module prog_sdram_tb;
       core_halted <= 4'b0000;
     end else begin
       for (int c = 0; c < 4; c++) begin
-        if (u_dut.inst_vld[c] &&
-            (u_dut.inst[c] == 32'h0000_0063 || u_dut.inst[c] == 32'h0000_006f)) begin
+        if (u_dut.inst_vld[c] && u_dut.inst[c] == 32'h0000_007B) begin
           core_halted[c] <= 1'b1;
         end
       end
@@ -572,6 +606,26 @@ module prog_sdram_tb;
         $display("Core %0d halted at cycle %0d (%0d after first SDRAM handshake)", c, halt_cycle[c],
                  halt_cycle[c] - sdram_first);
       $display("HALTED all 4 cores in %0d cycles", cycles);
+      // Refills may still be active after the last lane halts.
+      for (int wait_done = 0; wait_done < max_cycles && !mb_done; wait_done++)
+        @(posedge clk_2x);
+      if (!mb_done) begin
+        $display("ERROR: DONE did not assert after draining");
+        $fatal(1);
+      end
+      repeat (32) begin
+        @(posedge clk_2x);
+        if (!mb_done) $fatal(1, "DONE did not remain asserted");
+      end
+      if ($test$plusargs("EXPECT_HALT_PENDING") && !saw_pending_after_halt)
+        $fatal(1, "test did not exercise a refill after all lanes halted");
+      // End-to-end: mailbox STATUS.DONE must report quiescence.
+      rd_reg(REG_STATUS, rval32);
+      if (!rval32[3]) begin
+        $display("ERROR: STATUS.DONE not set after all lanes halted (STATUS=%08h)", rval32);
+        $fatal(1);
+      end
+      $display("STATUS.DONE set after all lanes halted");
     end
 
     $display("------------------------------------------------------------");
@@ -629,6 +683,20 @@ module prog_sdram_tb;
       $display("WARNING: W9825G6KH models reported timing/protocol errors");
 
     if (core_halted != 4'b1111) $fatal(1);
+    if (u_dut_halted != 4'b1111) begin
+      $display("ERROR: datapath cores_halted=%b after all lanes reached halt", u_dut_halted);
+      $fatal(1);
+    end
+    if ($test$plusargs("EXPECT_HALT_PENDING")) begin
+      wr_reg(REG_CMD, 32'h05);  // HALT after DONE
+      wr_reg(REG_ARG0, 32'h0);
+      wr_reg(REG_ARG1, 32'h1);
+      wr_reg(REG_CMD, 32'h03);  // Read back the program after port handover
+      repeat (100) @(posedge clk_2x);
+      rd_reg(REG_DATA, rval32);
+      if (rval32 !== prog[0]) $fatal(1, "bad host read after HALT: %h", rval32);
+      $display("PASS: host SDRAM read after drained HALT");
+    end
     $finish;
   end
 endmodule

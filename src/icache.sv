@@ -24,9 +24,9 @@
 //   * cpu_ready_o=1 => cpu_dout_o is the word read from SRAM for cpu*_addr_i
 //     driven on the previous cycle, and it stays stable while that address is
 //     held. After the driven address changes, ready is low for >=1 cycle.
-//   * Every address driven on cpu*_addr_i is a read request (implicit reads;
-//     there is no request-valid signal). Flow control lives entirely on the
-//     consumer's bus behavior (hold/rewind).
+//   * Every address driven on an active cpu*_addr_i is an implicit read request.
+//     A halted port cannot start new misses; already-started fills complete.
+//     Flow control otherwise lives on the consumer's bus behavior (hold/rewind).
 //   * The SRAM read port is never enabled explicitly: reads happen every
 //     cycle, so certification is a property of the read pipeline, checked by
 //     comparing the row tag coming out against the tag of the address whose
@@ -65,6 +65,7 @@ module icache #(
 
     // Port 0 (Even core in TDM mode, or sole core when TDM_DUAL=0)
     input  logic                  flush,
+    input  logic                  cpu_halted_i,
     input  logic [ADDR_WIDTH-1:0] cpu_addr_i,
     output logic [          31:0] cpu_dout_o,
     output logic                  cpu_ready_o,
@@ -76,6 +77,7 @@ module icache #(
 
     // Port 1 (Odd core in TDM mode; unused when TDM_DUAL=0)
     input  logic                  flush1_i,
+    input  logic                  cpu1_halted_i,
     input  logic [ADDR_WIDTH-1:0] cpu1_addr_i,
     output logic [          31:0] cpu1_dout_o,
     output logic                  cpu1_ready_o,
@@ -246,7 +248,8 @@ module icache #(
   // Except during flush: the flush invalidates exactly the line a stale
   // trigger would refill, so starting one there wastes a full DRAM burst and
   // delays the consumer's real (post-redirect) request behind it.
-  assign p0_miss = (state == S_STREAM) && !flush && p0_cont && pend0_rd_q && !p0_cert;
+  assign p0_miss = (state == S_STREAM) && !flush && !cpu_halted_i &&
+                   p0_cont && pend0_rd_q && !p0_cert;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -338,7 +341,7 @@ module icache #(
       assign ram1_valid_o = 1'b0;
 
       logic _unused_tdm;
-      assign _unused_tdm = &{1'b0, cpu1_addr_i, flush1_i,
+      assign _unused_tdm = &{1'b0, cpu1_addr_i, flush1_i, cpu1_halted_i,
           clk_2x, clk_div_en, hold_clk_div_en, rst_n_2x,
           ram1_rdata_i, ram1_ready_i};
     end else begin : g_tdm_dual
@@ -396,7 +399,8 @@ module icache #(
       // Miss decision uses the coherent half-edge snapshot: pend1_* are
       // registered at the half-edge that executed this op, and cert_c
       // certifies that same op's result (on the bus during the div=1 half).
-      assign p1_miss  = (state1 == S_STREAM) && !flush1_i && p1_cont && pend1_rd_q && !p1_cert_c;
+      assign p1_miss  = (state1 == S_STREAM) && !flush1_i && !cpu1_halted_i &&
+                        p1_cont && pend1_rd_q && !p1_cert_c;
       assign p1_last_beat = (fill1_cnt == WORD_OFF_BITS'(WORDS_PER_LINE - 1));
 
       logic [     SET_BITS-1:0] p1_saved_idx;

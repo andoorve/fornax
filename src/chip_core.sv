@@ -51,6 +51,7 @@ module chip_core #(
 
   // NET ring core-port request (datapath -> NI), 1x clk_cpu domain
   logic        dp_net_req_valid;
+  logic        dp_quiescent;
   logic [1:0]  dp_net_req_core;
   logic        dp_net_req_we;
   logic [2:0]  dp_net_req_addr;
@@ -192,7 +193,11 @@ module chip_core #(
       if (!dp_mem_valid || !req_valid_2x) begin
         req_done_2x <= 1'b0;
         ready_hold  <= 1'b0;
-      end else if (ctrl_mem_ready) begin
+      end else if (ctrl_mem_ready && !mb_busy) begin
+        // !mb_busy: only accept a ready that certifies OUR request. While the
+        // mailbox owns the SDRAM port (mb_busy), ctrl_mem_ready refers to a
+        // mailbox request; acking it here would hand the datapath a foreign
+        // response (HOST_IF.md §5).
         req_done_2x <= 1'b1;
         ready_hold  <= 1'b1;
         dout_hold   <= ctrl_mem_dout;
@@ -239,7 +244,9 @@ module chip_core #(
       .net_req_addr  (dp_net_req_addr),
       .net_req_wdata (dp_net_req_wdata),
       .net_resp      (net_ready_1x),
-      .net_rdata     (net_rdata_1x)
+      .net_rdata     (net_rdata_1x),
+      .cores_halted  (),
+      .quiescent     (dp_quiescent)
   );
 
   sdram_ctrl #(
@@ -312,6 +319,32 @@ module chip_core #(
       logic [31:0] net_cfg_rdata;
       logic [31:0] net_ctrl_rdata;
 
+      // dp_quiescent is produced on the ICG-divided clk_cpu, synchronous to
+      // clk (same single-flop bridge pattern as req_valid_2x); it stays high
+      // after all lanes halt and their requests drain.
+      logic dp_done_2x;
+      logic net_req_valid_2x, net_req_done_2x, net_ready_hold;
+      wire net_quiescent;
+      wire bridges_idle = !req_valid_2x && !req_done_2x && !ready_hold &&
+                          !net_req_valid_2x && !net_req_done_2x && !net_ready_hold;
+      wire start_cleanup = mb_core_rst_n && dp_done_2x && bridges_idle;
+      // Local deliveries drop only from the first completion until the next
+      // RUN: pre-RUN bring-up traffic must still buffer for the first program
+      // (netring_multichip_tb), post-HALT traffic must not leak into run N+1.
+      logic net_cleanup_q;
+      wire cluster_done = start_cleanup && net_quiescent;
+
+      always_ff @(posedge clk) begin
+        if (!rst_n_sdram || !mb_core_rst_n) dp_done_2x <= 1'b0;
+        else dp_done_2x <= dp_quiescent;
+      end
+
+      always_ff @(posedge clk) begin
+        if (!rst_n_sdram) net_cleanup_q <= 1'b0;
+        else if (start_cleanup) net_cleanup_q <= 1'b1;
+        else if (mb_core_rst_n && !dp_done_2x) net_cleanup_q <= 1'b0;
+      end
+
       mailbox #(
           .ID_VAL(32'h434C_5354)
       ) u_mailbox (
@@ -339,6 +372,7 @@ module chip_core #(
           .net_ctrl_rdata(net_ctrl_rdata),
           .core_rst_n  (mb_core_rst_n),
           .entry_pc    (mb_entry_pc),
+          .done_i      (cluster_done),
           .busy        (mb_busy),
           .err         ()
       );
@@ -347,13 +381,10 @@ module chip_core #(
       // NET core-port bridge (1x clk_cpu <-> 2x clk), same pattern as
       // the SDRAM request bridge above.
       // ----------------------------------------------------------------
-      logic        net_req_valid_2x;
-      logic        net_req_done_2x;
       logic [1:0]  net_req_core_2x;
       logic        net_req_we_2x;
       logic [2:0]  net_req_addr_2x;
       logic [31:0] net_req_wdata_2x;
-      logic        net_ready_hold;
       logic [31:0] net_rdata_hold;
 
       always_ff @(posedge clk) begin
@@ -406,6 +437,8 @@ module chip_core #(
           .core_wdata  (net_req_wdata_2x),
           .core_rdata  (nr_core_rdata),
           .core_ready  (nr_core_ready),
+          .quiesce_i   (net_cleanup_q),
+          .quiescent_o (net_quiescent),
           .host_we     (mb_net_we),
           .host_sel    (mb_net_sel),
           .host_wdata  (mb_net_wdata),
@@ -420,6 +453,7 @@ module chip_core #(
       assign mux_burst4  = mb_busy ? mb_sd_burst4 : req_burst4_2x;
     end else begin : g_no_hostif
       assign mux_valid     = req_valid_2x && !req_done_2x;
+      assign mb_busy       = 1'b0;
       assign mux_addr      = req_addr_2x;
       assign mux_din       = req_din_2x;
       assign mux_wmask     = req_wmask_2x;
@@ -496,7 +530,8 @@ module chip_core #(
   assign bidir_pd = '0;
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, input_in, bidir_in[NUM_BIDIR_PADS-1:16], cfg_rdata, cfg_done};
+  assign _unused_ok = &{1'b0, input_in, bidir_in[NUM_BIDIR_PADS-1:16], cfg_rdata, cfg_done,
+                        dp_quiescent};
 
 endmodule
 

@@ -48,6 +48,7 @@ module mailbox_tb;
   wire        core_rst_n, mb_busy;
   wire [ 7:0] mb_err;
   wire [31:0] entry_pc;
+  reg         dp_done_wr = 1'b0;
 
   spi_slave u_spi (
       .clk         (clk),
@@ -86,6 +87,7 @@ module mailbox_tb;
       .sd_ready    (sd_ready),
       .sd_dout     (sd_dout),
       .mem_rdy_i   (1'b1),
+      .done_i      (dp_done_wr),
       .core_rst_n  (core_rst_n),
       .entry_pc    (entry_pc),
       .busy        (mb_busy),
@@ -309,10 +311,51 @@ module mailbox_tb;
     check(entry_pc == 32'h0000_0100, $sformatf("entry_pc = ARG0<<2 (got %h)", entry_pc));
     rd_reg(REG_STATUS, rval);
     check(rval[1] == 1'b1 && rval[0] == 1'b0, "STATUS: CORES_RUN, not BUSY");
+    // 14a. SDRAM commands rejected while CORES_RUN (HOST_IF.md §6)
+    wr_reg(REG_ARG0, 32'h60);
+    wr_reg(REG_ARG1, 32'd1);
+    wr_reg(REG_CMD,  32'h02);          // WRITE while running
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h06, "ERR=0x06 WRITE while CORES_RUN");
+    wr_reg(REG_CMD,  32'h01);          // ACK clears sticky ERR
+    wr_reg(REG_CMD,  32'h03);          // READ while running
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h06, "ERR=0x06 READ while CORES_RUN");
+    wr_reg(REG_CMD,  32'h04);          // RUN while running
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h06, "ERR=0x06 RUN while CORES_RUN");
+    wr_reg(REG_CMD,  32'h05);          // HALT while running without DONE
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h06, "ERR=0x06 HALT while CORES_RUN without DONE");
+    check(core_rst_n == 1'b1, "rejected HALT leaves cores running");
+    // 14b. STATUS.DONE mirrors the (synchronized) all-lanes-halted level
+    @(negedge clk); dp_done_wr = 1'b1;
+    @(negedge clk);
+    rd_reg(REG_STATUS, rval);
+    check(rval[3] == 1'b1, "STATUS.DONE set when all lanes halted");
+    // 14b-2. SDRAM commands still rejected while CORES_RUN, DONE or not
+    wr_reg(REG_ARG0, 32'h60);
+    wr_reg(REG_ARG1, 32'd1);
+    wr_reg(REG_CMD,  32'h01);          // ACK clears sticky ERR
+    wr_reg(REG_CMD,  32'h03);          // READ while DONE, CORES_RUN
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h06, "ERR=0x06 READ while DONE but CORES_RUN");
+    wr_reg(REG_ARG0, 32'h70);
+    wr_reg(REG_ARG1, 32'd1);
+    wr_reg(REG_CMD,  32'h01);          // ACK clears sticky ERR
+    wr_reg(REG_CMD,  32'h02);          // WRITE while DONE, CORES_RUN
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h06, "ERR=0x06 WRITE while DONE but CORES_RUN");
     wr_reg(REG_CMD,  32'h05);          // HALT
     check(core_rst_n == 1'b0, "HALT re-asserts core reset");
     rd_reg(REG_STATUS, rval);
     check(rval[1] == 1'b0, "STATUS: CORES_RUN clear after HALT");
+    check(rval[3] == 1'b0, "STATUS.DONE clear right after HALT");
+    // 14c. cores reset by HALT -> halted state deasserts -> DONE stays clear
+    @(negedge clk); dp_done_wr = 1'b0;
+    @(negedge clk);
+    rd_reg(REG_STATUS, rval);
+    check(rval[3] == 1'b0, "STATUS.DONE clear once lanes are un-halted");
 
     if (errors == 0) $display("mailbox_tb: ALL PASS");
     else $display("mailbox_tb: FAILURES = %0d", errors);

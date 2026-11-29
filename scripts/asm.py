@@ -183,8 +183,9 @@ def expand_pseudo(mnem, ops, lineno):
     if mnem == "nop":
         return [("addi", ["x0", "x0", "0"])]
     if mnem == "halt":
-        # Core halts by spinning on self-branch: beq x0, x0, 0 (0x00000063)
-        return [("beq", ["x0", "x0", "0"])]
+        # Dedicated halt encoding (custom-3): decodes in hardware, stops the
+        # lane until the next RUN; STATUS.DONE = AND of all lanes halted.
+        return [("halt", [])]
     if mnem == "mv":
         return [("addi", [ops[0], ops[1], "0"])]
     if mnem == "not":
@@ -348,6 +349,10 @@ def assemble(text):
             val = enc_i(0, 0, 0x0, 0, 0x0F)
         elif mnem in ("fence.i", "fence_i"):
             val = enc_i(0, 0, 0x1, 0, 0x0F)
+        elif mnem == "halt":
+            if ops:
+                raise ValueError(f"line {lineno}: 'halt' takes no operands")
+            val = 0x0000007B
         elif mnem.startswith("coll.") or mnem.startswith("coll_"):
             op_name = mnem[5:]
             if op_name not in COLL_OPS:
@@ -445,7 +450,7 @@ skip:   nop
         coll.fmax x6, x5, x0
     """
     mem, listing = assemble(src)
-    assert any(m.strip().endswith("beq x0, x0, 0") for m in listing), "listing missing halt"
+    assert any(word == 0x0000007B for word in mem.values()), "listing missing halt"
     expected = {
         0:   0x020000db,  # coll_core_id x1, x0, x0 (funct7=1, rd=1, op=0x5b)
         1:   0x00108113,  # addi x2, x1, 1
@@ -468,7 +473,7 @@ skip:   nop
         18:  0x1cc0006f,  # tail fn -> jal x0, fn
         128: 0x10802783,  # lw x15, 264(x0)
         129: 0x0000100f,  # fence.i
-        130: 0x00000063,  # halt (beq x0, x0, 0)
+        130: 0x0000007B,  # halt (dedicated custom-3)
         132: 0xdeadbeef,  # data: .word
         133: 0x00008067,  # fn: ret (jalr x0, 0(ra))
         134: 0x00000497,  # la x9, data -> auipc x9, %pcrel_hi(data)

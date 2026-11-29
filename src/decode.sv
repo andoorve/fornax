@@ -29,7 +29,8 @@ module decode (
     output logic is_coll,
     output logic [`COLL_OP_WIDTH-1:0] coll_op,
     output logic is_fpu,
-    output logic [`FP_OP_WIDTH-1:0] fpu_op
+    output logic [`FP_OP_WIDTH-1:0] fpu_op,
+    output logic is_halt
 );
 
   assign reg_s1 = instr[19:15];
@@ -70,6 +71,7 @@ module decode (
     coll_op       = `COLL_BARRIER;
     is_fpu        = 1'b0;
     fpu_op        = `FP_ADD;
+    is_halt       = 1'b0;
 
     case (opcode)
       `OP_OP: begin
@@ -175,6 +177,14 @@ module decode (
           end
           default: reg_wen = 1'b0;  // illegal FP encoding -> no-op
         endcase
+      end
+      `OP_HALT: begin
+        // dedicated halt: exactly 0x0000007B stops the lane; any other
+        // custom-3 word keeps the legacy default (rd write, data word)
+        if (instr == 32'h0000_007B) begin
+          reg_wen = 1'b0;
+          is_halt = 1'b1;
+        end
       end
       default: begin
         reg_wen = 1'b1;

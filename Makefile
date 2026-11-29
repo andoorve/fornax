@@ -146,7 +146,12 @@ format: ## Format SystemVerilog sources in place with verible
 format-check: ## Check formatting without modifying files
 	@for f in $(FORMAT_FILES); do verible-verilog-format --inplace=false - <"$$f" | diff -q "$$f" - >/dev/null || { echo "not formatted: $$f"; exit 1; }; done && echo "format-check: PASS"
 
-test: ## Run SystemVerilog unit testbenches
+halt-quiesce-check: ## Check chip completion and SDRAM handover
+	iverilog -g2012 -I src -I tb -s chip_quiescence_tb -o tb/chip_quiescence_tb.vvp $(SRC_FILES) tb/chip_quiescence_tb.sv && vvp tb/chip_quiescence_tb.vvp
+	$(MAKE) run-prog-sdram PROG=tb/halt_quiesce.s PLUSARGS=+EXPECT_HALT_PENDING
+.PHONY: halt-quiesce-check
+
+test: ## Run unit testbenches, chip quiescence, and the SDRAM halt program
 	rm -f tb/*.vvp tb/*.vcd
 	bash scripts/test.sh
 .PHONY: test

@@ -11,6 +11,7 @@ module ctlpath_tb;
   logic       is_load = 1'b0;
   logic       is_store = 1'b0;
   logic       is_fence_i = 1'b0;
+  logic       is_halt = 1'b0;
   logic       is_coll = 1'b0;
   logic       coll_ready = 1'b0;
   logic       is_fpu = 1'b0;
@@ -38,6 +39,7 @@ module ctlpath_tb;
       .is_load       (is_load),
       .is_store      (is_store),
       .is_fence_i    (is_fence_i),
+      .is_halt       (is_halt),
       .is_coll       (is_coll),
       .coll_ready    (coll_ready),
       .is_fpu        (is_fpu),
@@ -200,6 +202,15 @@ module ctlpath_tb;
     is_fpu     = 0;
     fpu_busy   = 0;
     fpu_done   = 0;
+
+    // 10. Halt -> branch_taken = 1, no stall, no reg_wen; suppressed on bubble
+    is_halt     = 1;
+    reg_wen_dec = 0;
+    check_ctl(1'b0, 1'b1, 1'b0, `WB_SEL_ALU, 1'b0, "halt");
+    inst_vld = 0;
+    check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_ALU, 1'b0, "halt_bubble");
+    inst_vld = 1;
+    is_halt  = 0;
 
     if (errors == 0) $display("ctlpath_tb: ALL PASS");
     else begin

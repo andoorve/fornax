@@ -25,6 +25,7 @@ module icache_tb;
   // DUT 0: Single-port icache (TDM_DUAL = 0)
   // -------------------------------------------------------------------------
   logic        flush = 1'b0;
+  logic        cpu_halted = 1'b0;
   logic [31:0] cpu_addr_i = 32'd0;
   logic [31:0] cpu_dout_o;
   logic        cpu_ready_o;
@@ -47,6 +48,7 @@ module icache_tb;
       .rst_n          (rst_n),
       .rst_n_2x       (rst_n),
       .flush          (flush),
+      .cpu_halted_i   (cpu_halted),
       .cpu_addr_i     (cpu_addr_i),
       .cpu_dout_o     (cpu_dout_o),
       .cpu_ready_o    (cpu_ready_o),
@@ -55,6 +57,7 @@ module icache_tb;
       .ram_valid_o    (ram_valid_o),
       .ram_ready_i    (ram_ready_i),
       .flush1_i       (1'b0),
+      .cpu1_halted_i  (1'b0),
       .cpu1_addr_i    (32'd0),
       .cpu1_dout_o    (),
       .cpu1_ready_o   (),
@@ -94,6 +97,8 @@ module icache_tb;
   // -------------------------------------------------------------------------
   logic        tdm_flush0 = 1'b0;
   logic        tdm_flush1 = 1'b0;
+  logic        tdm_halted0 = 1'b0;
+  logic        tdm_halted1 = 1'b0;
   logic [31:0] p0_addr = 32'd0;
   logic [31:0] p0_dout;
   logic        p0_ready;
@@ -123,6 +128,7 @@ module icache_tb;
       .rst_n          (rst_n),
       .rst_n_2x       (rst_n),
       .flush          (tdm_flush0),
+      .cpu_halted_i   (tdm_halted0),
       .cpu_addr_i     (p0_addr),
       .cpu_dout_o     (p0_dout),
       .cpu_ready_o    (p0_ready),
@@ -131,6 +137,7 @@ module icache_tb;
       .ram_valid_o    (p0_ram_valid),
       .ram_ready_i    (p0_ram_ready),
       .flush1_i       (tdm_flush1),
+      .cpu1_halted_i  (tdm_halted1),
       .cpu1_addr_i    (p1_addr),
       .cpu1_dout_o    (p1_dout),
       .cpu1_ready_o   (p1_ready),
@@ -271,6 +278,7 @@ module icache_tb;
   endtask
 
   integer prev_cnt;
+  integer prev_p0_cnt;
   integer prev_p1_cnt;
 
   initial begin
@@ -528,6 +536,71 @@ module icache_tb;
     tdm_fetch_p1(32'h0000_0040, 32'hBBBB_0040, "tdm_p1_own_space_0x40");
     tdm_armed_base_p1 = 'x;
 
+    // Halt suppresses new misses, but does not cancel an accepted refill.
+    @(negedge clk);
+    cpu_halted = 1'b1;
+    tdm_halted0 = 1'b1;
+    tdm_halted1 = 1'b1;
+    cpu_addr_i = 32'h0000_9000;
+    p0_addr = 32'h0000_8000;
+    p1_addr = 32'h0000_8080;
+    prev_cnt = ram_req_cnt;
+    prev_p0_cnt = p0_ram_req_cnt;
+    prev_p1_cnt = p1_ram_req_cnt;
+    repeat (40) @(negedge clk);
+    if (ram_valid_o || p0_ram_valid || p1_ram_valid || ram_req_cnt != prev_cnt ||
+        p0_ram_req_cnt != prev_p0_cnt || p1_ram_req_cnt != prev_p1_cnt) begin
+      $display("FAIL halted cache issued a new refill");
+      errors = errors + 1;
+    end
+
+    cpu_halted = 1'b0;
+    tdm_halted0 = 1'b0;
+    tdm_halted1 = 1'b0;
+    begin
+      integer wait_cycles;
+      wait_cycles = 0;
+      while (!(ram_valid_o && p0_ram_valid && p1_ram_valid) && wait_cycles < 100) begin
+        @(negedge clk);
+        wait_cycles = wait_cycles + 1;
+      end
+      if (wait_cycles == 100) begin
+        $display("FAIL cold refills did not start");
+        errors = errors + 1;
+      end
+    end
+    cpu_halted = 1'b1;
+    tdm_halted0 = 1'b1;
+    tdm_halted1 = 1'b1;
+    repeat (60) @(negedge clk);
+    if (ram_valid_o || p0_ram_valid || p1_ram_valid || ram_req_cnt != prev_cnt + 4 ||
+        p0_ram_req_cnt != prev_p0_cnt + 4 || p1_ram_req_cnt != prev_p1_cnt + 4) begin
+      $display("FAIL halted cache did not finish its accepted refill exactly once");
+      errors = errors + 1;
+    end
+
+    // Either TDM port can continue independently while its peer is halted.
+    prev_p0_cnt = p0_ram_req_cnt;
+    prev_p1_cnt = p1_ram_req_cnt;
+    p0_addr = 32'h0000_9000;
+    p1_addr = 32'h0000_8100;
+    tdm_halted1 = 1'b0;
+    repeat (70) @(negedge clk);
+    if (p0_ram_req_cnt != prev_p0_cnt || p1_ram_req_cnt != prev_p1_cnt + 4) begin
+      $display("FAIL TDM P1 did not progress while P0 was halted");
+      errors = errors + 1;
+    end
+    prev_p0_cnt = p0_ram_req_cnt;
+    prev_p1_cnt = p1_ram_req_cnt;
+    tdm_halted1 = 1'b1;
+    p0_addr = 32'h0000_A000;
+    p1_addr = 32'h0000_A080;
+    tdm_halted0 = 1'b0;
+    repeat (70) @(negedge clk);
+    if (p0_ram_req_cnt != prev_p0_cnt + 4 || p1_ram_req_cnt != prev_p1_cnt) begin
+      $display("FAIL TDM P0 did not progress while P1 was halted");
+      errors = errors + 1;
+    end
 
     if (errors == 0) $display("icache_tb: ALL PASS");
     else begin

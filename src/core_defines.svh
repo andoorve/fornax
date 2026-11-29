@@ -50,6 +50,7 @@
 `define OP_COLL          7'h5B    // Fast interconnect collectives (custom-2)
 `define OP_FP            7'h53    // Zfinx single-precision FP (operands in x0-x31)
 `define OP_SYSTEM        7'h73
+`define OP_HALT          7'h7B    // dedicated halt (custom-3): 0x0000007B
 
 //-----------------------------------------------------------------------------
 // funct3 field [14:12]  (per opcode where applicable)

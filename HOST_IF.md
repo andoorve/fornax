@@ -52,11 +52,13 @@ All registers are 32-bit. Addresses are 7-bit register indices.
 | Addr | Name | R/W | Reset | Description |
 |---|---|---|---|---|
 | 0x00 | `ID` | R | `0x434C5354` | `"CLST"`. Presence/health check. |
-| 0x04 | `STATUS` | R | 0 | bit0 `BUSY` (command in flight), bit1 `CORES_RUN`, bit2 `MEM_RDY` (SDRAM init complete — poll before the first `WRITE`/`READ` after reset), bits[15:8] `ERR` code (§6) |
+| 0x04 | `STATUS` | R | 0 | bit0 `BUSY` (command in flight), bit1 `CORES_RUN`, bit2 `MEM_RDY` (SDRAM init complete), bit3 `DONE` (cores halted and local work drained, §5), bits[15:8] `ERR` code (§6) |
 | 0x08 | `CMD` | W | — | write executes a command (§4). Write while `BUSY` is an error. |
 | 0x0C | `ARG0` | W | 0 | command argument 0 |
 | 0x10 | `ARG1` | W | 0 | command argument 1 |
 | 0x14 | `DATA` | R/W | — | data window (§4.1). Auto-increments `ARG0` on each access. |
+| 0x20 | `NET_CFG` | R/W | `0xFFFF_0000` | **NET ring** (NET_RING.md §4/§6): write `{N[15:0], RANK[15:0]}` (`RANK=0xFFFF` ignored). Writable only while `NET_CTRL.ENABLE=0`. Sidebanded past the SDRAM port; allowed in any mailbox state. Read returns the NI's current `{N, RANK}`. |
+| 0x24 | `NET_CTRL` | R/W | 0 | **NET ring**: write bit0 `ENABLE`. `ENABLE` 0→1 clears the NI counters and `RING_OK`. Reads return `{31'h0, ENABLE}`. |
 
 `ARG0`/`ARG1` may be read back (R) so the host can recover the data-window
 pointer after a partial transfer.
@@ -71,8 +73,8 @@ Write `CMD` to execute. Arguments are taken from `ARG0`/`ARG1` at the moment
 | 0x01 | `NOP` | — | — | no-op; clears `ERR` |
 | 0x02 | `WRITE` | SDRAM word addr | word count | each `DATA` write stores one 32-bit word at `ARG0`, then `ARG0++`; command stays `BUSY` until count words received |
 | 0x03 | `READ` | SDRAM word addr | word count | each `DATA` read returns the word at `ARG0`, then `ARG0++`; `BUSY` until count words served |
-| 0x04 | `RUN` | entry word addr | reserved, write 0 | releases the core-domain reset; all 4 cores begin fetching at `ARG0` |
-| 0x05 | `HALT` | — | — | asserts core-domain reset; cores stop. SDRAM contents preserved (no init re-run). |
+| 0x04 | `RUN` | entry word addr | reserved, write 0 | releases the core-domain reset; all 4 cores begin fetching at `ARG0`. Rejected (`ERR=0x06`) while `CORES_RUN` is set — `HALT` first. |
+| 0x05 | `HALT` | — | — | asserts core-domain reset; cores stop. SDRAM contents preserved (no init re-run). Rejected (`ERR=0x06`) while `CORES_RUN` is set without `DONE` — abort a running program with external reset instead (§5). |
 | 0x06 | `ACK` | — | — | clears sticky `ERR` |
 
 Aborting a `WRITE`/`READ` mid-transfer (raising `spi_cs_n` before the word
@@ -93,11 +95,24 @@ SDRAM is word-addressed (32-bit words, 28-bit word address). V1 conventions:
 | Region | Word addr range | Use |
 |---|---|---|
 | Program | `0x000_0000`–`0x000_0FFF` | 4K words (16 KB) program image, loaded with `WRITE` before `RUN` |
-| Reserved | `0x000_1000` | **done word** — program writes `0xDEAD_C0DE` here as its last action |
-| Data | `0x000_1001`+ | host/kernel data, layout agreed per program |
+| Data | `0x000_1000`+ | host/kernel data, layout agreed per program |
 
-Done convention: the host detects completion by `READ`-ing the done word and
-comparing against `0xDEAD_C0DE`. No mailbox snoop logic, no interrupt in V1.
+Each lane ends with `halt` (`0x0000007B`). `STATUS.DONE` asserts after all
+lanes halt, accepted SDRAM and core NET requests drain, and queued or active
+local NET transmissions finish. Cleanup discards unread local RX packets and
+partially assembled TX packets; once cleanup begins, incoming packets for these
+cores are dropped until the next `RUN`. Ring forwarding continues. Packets
+already sent may still be in flight or arrive after a later `RUN`; `DONE` does
+not guarantee remote receipt or an idle ring.
+
+The network must make progress for queued local transmissions to drain. For
+example, a queued packet with NET disabled keeps `DONE` low until NET is enabled.
+A spinning lane or blocked collective also prevents `DONE`. The host may poll
+`STATUS` while running.
+
+Host SDRAM `READ`/`WRITE` commands are **rejected while `CORES_RUN` is set**
+(`ERR=0x06`). Poll `DONE` → issue `HALT` → `READ` results. `DONE` clears on
+core reset (`HALT` or external reset); a new `RUN` starts with `DONE` clear.
 
 ### Byte endianness
 
@@ -113,7 +128,7 @@ and scratchpad. Two independent orderings, do not conflate them:
   array `AB CD EF…` loaded via `WRITE` packs as word 0 = `0x4443_4241` (A in
   bits [7:0]), word 1 starting with `EF…`.
 
-Consequence: word-aligned data (`sw`/`lw`, program images, the done word) is
+Consequence: word-aligned data (`sw`/`lw`, program images) is
 endianness-neutral and needs no special host handling; only sub-word access
 (`lb/lh/sb/sh`, strings, packed byte structures) observes the layout above.
 
@@ -127,10 +142,11 @@ Boot sequence:
 4. CMD=HALT                        (ensure cores in reset)
 5. CMD=WRITE, ARG0=PROG, ARG1=len  ; stream program words via DATA
 6. CMD=WRITE, ARG0=DATA_BASE, ...  ; stream initial data
-7. CMD=WRITE, ARG0=0x1000, ARG1=1  ; DATA = 0  (clear done word)
-8. CMD=RUN,   ARG0=entry
-9. poll: CMD=READ, ARG0=0x1000, ARG1=1; DATA == 0xDEAD_C0DE → done
-10. CMD=HALT ; READ results via CMD=READ from data region
+7. CMD=RUN,   ARG0=entry
+8. poll STATUS until `DONE` (bit3) set → cores halted and local work drained
+9. CMD=HALT
+10. CMD=READ results via CMD=READ from data region
+11. next image: CMD=WRITE directly (cores already halted; HALT also reset the I$)
 ```
 
 ## 6. Error codes (`STATUS.ERR`, sticky until `ACK`/`NOP`)
@@ -142,13 +158,14 @@ Boot sequence:
 | 0x03 | `DATA` accessed with no transfer in flight |
 | 0x04 | bad argument (e.g. `READ`/`WRITE` count 0, or `RUN` entry ≥ region end) |
 | 0x05 | `DATA` write FIFO overflow — host streamed faster than the SDRAM drained; one or more words were **lost**. The host cannot know which, so: `NOP`-abort, then re-issue the **entire** transfer (words already queued before the overflow are indistinguishable from the lost ones) |
+| 0x06 | SDRAM `READ`/`WRITE` or `RUN` while `CORES_RUN` is set, or `HALT` while running without `DONE` (§5) |
 
 ## 7. V2 deltas (not implemented in V1)
 
 - Burst DMA engine: `WRITE`/`READ` stream over the SDRAM `burst4` path;
   mailbox arbiter yields the SDRAM port to LSU traffic once `CORES_RUN`.
-- `IRQ` on bidir pad 49: asserted on done-word write (mailbox snoops) and on
-  `ERR` set.
+- `IRQ` on bidir pad 49: asserted on `STATUS.DONE` set (all lanes halted) and
+  on `ERR` set.
 - Per-core run masks and per-core status via `ARG1`.
 
 ## 8. V3: QSPI data phase (not implemented in V1/V2)

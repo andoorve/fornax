@@ -65,6 +65,10 @@ module net_ring #(
     output logic [31:0] core_rdata,
     output logic        core_ready,
 
+    // Completion cleanup; forwarding continues while local state is discarded.
+    input  wire         quiesce_i,
+    output wire         quiescent_o,
+
     // Host port (mailbox sideband, clk domain)
     input  wire        host_we,      // 1-clk pulse
     input  wire        host_sel,     // 0 = NET_CFG, 1 = NET_CTRL
@@ -322,8 +326,14 @@ module net_ring #(
 
   // Core port
   logic        cp_busy;
+  logic        cleanup_done_q;
   logic [31:0] core_rdata_r;
   assign core_rdata = core_rdata_r;
+  // cleanup_done_q certifies that a full cleanup pass ran with the core port
+  // idle: q_full and half-filled t_cnt were then cleared and cannot repopulate
+  // without a core request, so only queued/sending TX gate completion.
+  assign quiescent_o = quiesce_i && cleanup_done_q && !core_req && !cp_busy &&
+                       !(|t_queued) && !(|t_sending);
 
   // ------------------------------------------------------------------
   // Disposition (combinational, evaluated at the eop push; first match
@@ -344,7 +354,7 @@ module net_ring #(
   logic [NUM_CORES-1:0] a_deliv;
   generate
     for (gc = 0; gc < NUM_CORES; gc++) begin : g_deliv
-      assign a_deliv[gc] = d_msk[gc] && !q_full[gc];
+      assign a_deliv[gc] = d_msk[gc] && !q_full[gc] && !quiesce_i;
     end
   endgenerate
 
@@ -356,7 +366,10 @@ module net_ring #(
                    (d_dst != 16'hFFFF);                                   // forward
   wire        dsp_fwd   = r3 || r4;
   wire [3:0]  dsp_alloc = (r1 || r3) ? a_deliv : 4'h0;
-  wire [3:0]  drop_core = (r1 || r3) ? (d_msk & ~a_deliv) : 4'h0;
+  // Completion cleanup discards arrivals without counting RX_DROPS (§3:
+  // only queue-full drops count).
+  wire [3:0]  drop_core = quiesce_i ? 4'h0 :
+                          (r1 || r3) ? (d_msk & ~a_deliv) : 4'h0;
   wire [10:0] dsp_nw    = ev_good ? ({1'b0, p_len} + 11'd2) : (p_pushed + 11'd1);
   wire        undeliv_evt = r2 && (d_dst != 16'hFFFF);
   // A meta-queue overflow is impossible under the gap rule (§2); if it ever
@@ -434,6 +447,7 @@ module net_ring #(
       tx_alloc <= 4'h0;     tx_gap <= 5'd0;
       rr_ptr <= 2'd0;
       cp_busy <= 1'b0;      core_rdata_r <= 32'd0; core_ready <= 1'b0;
+      cleanup_done_q <= 1'b0;
     end else begin
       // ------------------------------------------------------------
       // CDC toggle detect (deframer -> clk)
@@ -682,6 +696,25 @@ module net_ring #(
       // meta queue count (enqueue and pop may coincide)
       mq_cnt <= mq_cnt + (mq_enq ? 3'd1 : 3'd0) -
                 ((ser_start_fwd || drain_pop) ? 3'd1 : 3'd0);
+
+      // cleanup_done_q: a cleanup pass ran with the core port idle.
+      if (quiesce_i && !core_req && !cp_busy) cleanup_done_q <= 1'b1;
+      else cleanup_done_q <= 1'b0;
+
+      // Once all core requests drain, discard unread local RX and incomplete
+      // TX. Fully queued/active local packets still finish; forwarding stays
+      // live. Clear pending delivery masks so old packets cannot repopulate RX.
+      if (quiesce_i && !core_req && !cp_busy) begin
+        q_full      <= '0;
+        drain_alloc <= '0;
+        tx_alloc    <= '0;
+        for (int c = 0; c < NUM_CORES; c++) begin
+          q_len[c] <= '0;
+          q_rem[c] <= '0;
+          if (!t_queued[c] && !t_sending[c]) t_cnt[c] <= '0;
+        end
+        for (int i = 0; i < MQ_DEPTH; i++) mq_alloc[i] <= '0;
+      end
 
       // ------------------------------------------------------------
       // Host port: NET_CFG / NET_CTRL (CFG writable only while

@@ -491,8 +491,8 @@ module net_ring_tb;
     end
 
     $display("net_ring_tb: %0d errors", errors);
-    if (errors == 0) $display("net_ring_tb: PASS");
-    else $display("net_ring_tb: FAIL");
+    if (errors == 0) $display("net_ring_tb: ALL PASS");
+    else             $display("net_ring_tb: FAILURES = %0d", errors);
     $finish;
   end
 

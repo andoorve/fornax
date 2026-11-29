@@ -11,3 +11,4 @@ tb/*.vcd
 tb/*.vvp
 tb/*.hex
 tb/*.lst
+tb/*.log

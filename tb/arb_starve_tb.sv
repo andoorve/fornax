@@ -217,8 +217,8 @@ module arb_starve_tb;
       errors++;
     end
 
-    if (errors == 0) $display("PASS: no starvation, escape valve fired %0d times", escapes);
-    else             $display("FAIL: %0d error(s)", errors);
+    if (errors == 0) $display("arb_starve_tb: ALL PASS (escape valve fired %0d times)", escapes);
+    else             $display("arb_starve_tb: FAILURES = %0d", errors);
     $finish;
   end
 

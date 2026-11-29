@@ -393,10 +393,12 @@ module sdram_ctrl_tb;
 
     if (errors == 0) begin
       $display("====================================================");
+      $display("sdram_ctrl_tb: ALL PASS");
       $display("ALL SDRAM_CTRL + 8x W9825G6KH-5 TESTS PASSED!");
       $display("====================================================");
     end else begin
       $display("====================================================");
+      $display("sdram_ctrl_tb: FAILURES = %0d", errors);
       $display("TESTS FAILED: %0d error(s)", errors);
       $display("====================================================");
       $fatal(1);

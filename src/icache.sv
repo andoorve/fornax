@@ -224,7 +224,20 @@ module icache #(
   logic                  p0_miss;
 
 
-  logic state, next_state;
+  logic                  state, next_state;
+  logic                  fill_aborted_q;  // flush-during-refill abort (single-port mode)
+
+  // Flush during an in-flight S_MREQ refill must not let that refill
+  // repopulate the cache with pre-flush data (SHARED_FETCH_PLAN.md §2).
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      fill_aborted_q <= 1'b0;
+    end else if (flush && (state == S_MREQ)) begin
+      fill_aborted_q <= 1'b1;
+    end else if ((state != S_MREQ) || (p0_last_beat && ram_ready_i)) begin
+      fill_aborted_q <= 1'b0;
+    end
+  end
 
   assign p0_cont = (cpu0_addr == pend0_q) || (cpu0_addr == pend0_p4_q);
   // The cache serves the line at the currently driven address; a miss is
@@ -260,7 +273,7 @@ module icache #(
       // same edge): without this, the first post-refill sample reads the old
       // valid0 and spuriously re-triggers the miss.
       pend0_valid_q <= valid0[calc_idx(cpu0_addr[ADDR_WIDTH-1:OFFSET_BITS])] ||
-                       (cache_we && p0_last_beat &&
+                       (cache_we && p0_last_beat && !fill_aborted_q && !flush &&
                         (p0_saved_idx == calc_idx(cpu0_addr[ADDR_WIDTH-1:OFFSET_BITS])));
       flush_q       <= flush;
     end
@@ -297,10 +310,14 @@ module icache #(
 
   generate
     if (TDM_DUAL == 0) begin : g_single_port
+      // Flush-during-refill race fix (SHARED_FETCH_PLAN.md §2): flush clears
+      // valid0 immediately, but the already-running S_MREQ refill is gated by
+      // fill_aborted_q (module scope) so its last beat neither sets valid0 nor
+      // completes pend0_valid_q with pre-flush data.
       always_ff @(posedge clk) begin
         if (!rst_n || flush) begin
           valid0 <= '0;
-        end else if (cache_we && p0_last_beat) begin
+        end else if (cache_we && p0_last_beat && !fill_aborted_q) begin
           valid0[p0_saved_idx] <= 1'b1;
         end
       end

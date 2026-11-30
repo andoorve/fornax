@@ -725,7 +725,7 @@ module datapath #(
   localparam logic [ESC_W-1:0] ESC_THRESH = 8'd64;
   (* keep *)logic [ESC_W-1:0] esc_wait      [0:NUM_ARB_PORTS-1];
   logic [1:0] pick_rank;
-  logic [1:0] esc_rank;
+  logic [1:0] esc_rank;  // default-assigned in arb always_comb to avoid latch
 
   // Packed observability alias (unpacked arrays don't reach the VCD)
   logic [NUM_ARB_PORTS*ESC_W-1:0] esc_wait_bus;
@@ -744,6 +744,7 @@ module datapath #(
     any_req   = 1'b0;
     pick_idx  = rr_ptr;
     pick_rank = '0;
+    esc_rank  = '0;
     for (int p = 0; p < NUM_ARB_PORTS; p++) begin
       logic [2:0] idx;
       idx = rr_ptr + 3'(p);

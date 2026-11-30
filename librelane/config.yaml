@@ -35,8 +35,12 @@ VERILOG_FILES:
 - dir::../src/chip_top.sv
 - dir::../src/chip_core.sv
 - dir::../src/datapath.sv
+- dir::../src/net_ring.sv
+- dir::../src/mailbox.sv
+- dir::../src/spi_slave.sv
 - dir::../src/collective.sv
 - dir::../src/backend.sv
+- dir::../src/fpu.sv
 - dir::../src/ctlpath.sv
 - dir::../src/fetch.sv
 - dir::../src/icache.sv

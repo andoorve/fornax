@@ -58,7 +58,11 @@ module lsu #(
   logic [DATA_WIDTH-1:0] rdata_q;
 
   logic                  sp_store_1cyc;
-  assign sp_store_1cyc = (state == S_IDLE) && req_scratchpad && req_store;
+  // Qualified by req_valid so a cohort-waiting lane (req_valid dropped once
+  // the store retired) never repeats the scratchpad write every wait cycle;
+  // req_valid itself is unqualified by lsu_resp_valid in ctlpath.sv to avoid
+  // the combinational loop (SHARED_FETCH_PLAN.md §2).
+  assign sp_store_1cyc = req_valid && (state == S_IDLE) && req_scratchpad && req_store;
 
   assign req_ready     = (state == S_IDLE);
   assign busy          = (state != S_IDLE);

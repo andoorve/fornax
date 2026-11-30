@@ -284,8 +284,9 @@ module datapath_tb;
     prog[128] = {12'd264, 5'd0, `F3_LOAD_W, 5'd15, `OP_LOAD};
     // 0x204 (129): ADDI x31, x0, 1            -> cached on pass 1; overwritten with ADDI x31, x0, (100+c)
     prog[129] = {12'd1, 5'd0, `F3_IMM_ADD, 5'd31, `OP_OPIMM};
-    // 0x208 (130): ADDI x22, x1, 100          -> x22 = 100 + c
-    prog[130] = {12'd100, 5'd1, `F3_IMM_ADD, 5'd22, `OP_OPIMM};
+    // 0x208 (130): ADDI x22, x0, 100          -> x22 = 100 (shared code image:
+    // the replacement instruction is fetched from bank 0 for every core)
+    prog[130] = {12'd100, 5'd0, `F3_IMM_ADD, 5'd22, `OP_OPIMM};
     // 0x20C (131): BEQ  x31, x22, +16         -> if x31 == 100+c, jump to halt @ 0x21C (word 135)
     prog[131] = {1'b0, 6'd0, 5'd22, 5'd31, `F3_BRANCH_BEQ, 4'd8, 1'b0, `OP_BRANCH};
     // 0x210 (132): SW   x15, 516(x0)          -> overwrite instruction @ 0x204 (byte 516 = word 129)
@@ -301,8 +302,10 @@ module datapath_tb;
       for (i = 0; i < 512; i = i + 1) begin
         mem[b][i] = prog[i];
       end
-      // Per-core replacement instruction @ word 66 (byte 264): ADDI x31, x0, (100 + b)
-      mem[b][66] = {12'd100 + b[11:0], 5'd0, `F3_IMM_ADD, 5'd31, `OP_OPIMM};
+      // Shared-image replacement instruction @ word 66 (byte 264): the I$
+      // refills from bank 0 only, so every core must see the SAME replacement
+      // word at a given address (ISA.md shared-image contract).
+      mem[b][66] = {12'd100, 5'd0, `F3_IMM_ADD, 5'd31, `OP_OPIMM};
     end
 
     rst_n = 1'b0;
@@ -345,7 +348,7 @@ module datapath_tb;
       check_reg(b, 5'd27, (b < 2) ? 32'h0000_0002 : 32'h0000_0008, "COLL_BALLOT subgroup");
       check_reg(b, 5'd29, 32'h0000_000F, "COLL_BARRIER");
       check_reg(b, 5'd12, ((32'hA0 + b) << 8) | ((b + 1) * 10), "SMEM SBS+LHUS subword");
-      check_reg(b, 5'd31, 32'd100 + b[31:0], "High-PC 0x204 SMC + FENCE.I");
+      check_reg(b, 5'd31, 32'd100, "High-PC 0x204 SMC + FENCE.I (shared image)");
     end
 
     // Check per-core SCATTER_B, SHUFFLE, and private SDRAM bank + multi-chip routing

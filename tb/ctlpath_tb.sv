@@ -138,7 +138,11 @@ module ctlpath_tb;
     lsu_resp_valid = 0;
     check_ctl(1'b1, 1'b0, 1'b0, `WB_SEL_MEM, 1'b1, "load_wait");
     lsu_resp_valid = 1;
-    check_ctl(1'b0, 1'b0, 1'b1, `WB_SEL_MEM, 1'b0, "load_done");
+    // lsu_req_valid now stays asserted while the instruction is presented
+    // (unqualified by lsu_resp_valid): lsu.sv samples req_valid only in
+    // S_IDLE and qualifies sp_store_1cyc with req_valid, so the repeated
+    // assertion is benign and loop-free (SHARED_FETCH_PLAN.md §2).
+    check_ctl(1'b0, 1'b0, 1'b1, `WB_SEL_MEM, 1'b1, "load_done");
     is_load = 0;
     lsu_resp_valid = 0;
 
@@ -148,7 +152,7 @@ module ctlpath_tb;
     lsu_resp_valid = 0;
     check_ctl(1'b1, 1'b0, 1'b0, `WB_SEL_ALU, 1'b1, "store_wait");
     lsu_resp_valid = 1;
-    check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_ALU, 1'b0, "store_done");
+    check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_ALU, 1'b1, "store_done");
     is_store = 0;
     lsu_resp_valid = 0;
 

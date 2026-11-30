@@ -2,11 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Top-level 4-core processor datapath integrating:
-//   - 4 RV32 cores (fetch + backend + ctlpath + lsu)
+//   - 4 RV32 cores (fetch + backend + ctlpath + lsu) with peer-mask cohorts
 //   - 2 shared 2x-clocked TDM 2 KB scratchpads (SMEM0 for Cores 0-1, SMEM1 for Cores 2-3; 256 rows/core)
-//   - 2 shared 2x-clocked TDM instruction caches (I$0 for Cores 0-1, I$1 for Cores 2-3)
+//   - ONE shared 1x-clocked instruction cache fed by a broadcast fetch arbiter
+//     (SHARED_FETCH_PLAN.md §2): the arbiter drives one leader core's imem_addr
+//     to the I$; on a certified word every core whose previous-cycle address
+//     matched receives imem_ready. Cohort masks keep lanes executing the same
+//     PC in cycle-lockstep across asymmetric LSU/SDRAM stalls.
 //   - Fast Collective Interconnect (collective.sv; custom-2 opcode OP_COLL = 7'h5B)
-//   - 8-port Round-Robin SDRAM arbiter with Bank-Per-Core mapping (sdram_ba = c[1:0])
+//   - 5-port Round-Robin SDRAM arbiter: ports 0..3 = LSU[0..3] (bank = core id),
+//     port 4 = the single IMiss refill port (fixed code bank 0)
 
 `default_nettype none
 `include "core_defines.svh"
@@ -75,10 +80,9 @@ module datapath #(
   logic [              31:0] imem_rdata     [0:NUM_CORES-1];
   logic                      imem_ready     [0:NUM_CORES-1];
 
-  logic [    CORE_MEM_W-1:0] ic_ram_addr    [0:NUM_CORES-1];
-  logic [              31:0] ic_ram_rdata   [0:NUM_CORES-1];
-  logic                      ic_ram_valid   [0:NUM_CORES-1];
-  logic                      ic_ram_ready   [0:NUM_CORES-1];
+  logic [    CORE_MEM_W-1:0] ic_ram_addr;
+  logic                      ic_ram_valid;
+  logic                      ic_ram_ready;
 
   logic                      stall          [0:NUM_CORES-1];
   logic                      branch_taken   [0:NUM_CORES-1];
@@ -131,6 +135,39 @@ module datapath #(
   // goes to the ring NI instead of the SDRAM arbiter (fixed latency).
   logic                      is_net         [0:NUM_CORES-1];
 
+  // ---------------------------------------------------------------------
+  // Peer-mask cohort layer (SHARED_FETCH_PLAN.md §2): 20 FFs. Every lane c
+  // tracks the peers locked with it (cohort_mask_q[c], reset 4'b1111) and a
+  // waiting flag (lane_done_q). Cohort members share identical fetch state
+  // and issue each instruction on the same cycle; a lane that completes an
+  // ordinary (hardware-bounded-latency) instruction before its mates retires
+  // once (inst_vld_exec=0) and holds fetch_stall until the whole mask is
+  // done. Collectives bypass the wait (their latency is software-bounded).
+  // ---------------------------------------------------------------------
+  logic [NUM_CORES-1:0] inst_vld_exec;      // once-only execution valid
+  logic [NUM_CORES-1:0] lane_done_q;        // retired current inst, waiting on peers
+  logic [NUM_CORES*NUM_CORES-1:0] cohort_mask_q;  // lane c mask = [c*4 +: 4]
+  logic [NUM_CORES-1:0] lane_complete_now;
+  logic [NUM_CORES-1:0] lane_done_any;
+  logic [NUM_CORES-1:0] halted_next;
+  logic [NUM_CORES-1:0] core_br_taken;
+  logic [NUM_CORES-1:0] eff_br_taken;
+  logic [31:0]          eff_next_pc      [0:NUM_CORES-1];
+  logic [NUM_CORES-1:0] cohort_release;
+  logic [NUM_CORES-1:0] releasing_live;
+  logic [NUM_CORES-1:0] releasing_any;
+  logic [NUM_CORES*NUM_CORES-1:0] next_mask;
+  logic [NUM_CORES-1:0] cross_join;
+  logic [NUM_CORES*NUM_CORES-1:0] pair_match;
+  logic [NUM_CORES-1:0] fbt_or;
+  logic [NUM_CORES*NUM_CORES-1:0] pair_new;
+  logic [NUM_CORES-1:0] fetch_stall;
+  logic [NUM_CORES-1:0] fetch_br_taken;
+  logic [31:0]          fetch_br_target  [0:NUM_CORES-1];
+  logic [NUM_CORES-1:0] icache_flush_bus;
+  logic                 icache_flush_any;
+
+
   logic [     SP_ADDR_W-1:0] sp_addr        [0:NUM_CORES-1];
   logic                      sp_we          [0:NUM_CORES-1];
   logic [               3:0] sp_wmask       [0:NUM_CORES-1];
@@ -143,6 +180,9 @@ module datapath #(
     rst_n_1x <= rst_n;
   end
 
+  logic sva_en;
+  always_ff @(posedge clk) sva_en <= (rst_n_1x === 1'b1);
+
   // -------------------------------------------------------------------------
   // 4 Compute Cores + Private 1 KB Scratchpads
   // -------------------------------------------------------------------------
@@ -154,24 +194,28 @@ module datapath #(
         core_rst_n <= rst_n;
       end
 
-      // Halted-lane state: latched on the first halt presentation, then the
-      // lane is frozen: the halt redirect empties the fetch slot and the
-      // gated imem_ready keeps the parked bus from creeping (no re-latch).
-      // The cache suppresses new misses but completes outstanding refills.
-      // Cleared by core reset (new RUN / external reset / host HALT).
+      // Halted-lane state: latched when the halt instruction retires (once
+      // only, via lane_complete_now), then the lane is frozen: the gated
+      // imem_ready keeps the parked bus from creeping (no re-latch) and
+      // lane_done_any / the halted_next strip remove it from all cohort
+      // masks, so live peers are never blocked. Cleared by core reset.
       logic halted_q;
       always_ff @(posedge clk) begin
         if (!core_rst_n) halted_q <= 1'b0;
-        else if (inst_vld[c] && is_halt[c]) halted_q <= 1'b1;
+        else if (lane_complete_now[c] && is_halt[c]) halted_q <= 1'b1;
       end
       assign cores_halted[c] = halted_q;
+
+      // Once-only execution gating: while the lane waits for cohort peers
+      // (or is halted) decode/execute side effects are suppressed.
+      assign inst_vld_exec[c] = inst_vld[c] && !lane_done_q[c] && !cores_halted[c];
 
       fetch u_fetch (
           .clk          (clk),
           .rst_n        (core_rst_n),
-          .stall        (stall[c]),
-          .branch_taken (branch_taken[c]),
-          .branch_target(branch_target[c]),
+          .stall        (fetch_stall[c]),
+          .branch_taken (fetch_br_taken[c]),
+          .branch_target(fetch_br_target[c]),
           .imem_addr    (imem_addr[c]),
           .imem_rdata   (imem_rdata[c]),
           .imem_ready   (imem_ready[c] && !halted_q),
@@ -186,7 +230,7 @@ module datapath #(
           .rst_n        (core_rst_n),
           .inst         (inst[c]),
           .pc           (pc[c]),
-          .inst_vld     (inst_vld[c]),
+          .inst_vld     (inst_vld_exec[c]),
           .reg_wen      (reg_wen[c]),
           .wb_sel       (wb_sel[c]),
           .lsu_resp_data(lsu_resp_data[c]),
@@ -215,7 +259,7 @@ module datapath #(
       );
 
       ctlpath u_ctlpath (
-          .inst_vld      (inst_vld[c]),
+          .inst_vld      (inst_vld_exec[c]),
           .funct3        (funct3[c]),
           .reg_wen_dec   (reg_wen_dec[c]),
           .is_branch     (is_branch[c]),
@@ -277,25 +321,17 @@ module datapath #(
   endgenerate
 
   // -------------------------------------------------------------------------
-  // 2 Shared 2x-Clocked TDM Instruction Caches (I$0: Cores 0-1, I$1: Cores 2-3)
-  // + 2 Shared 2x-Clocked TDM 2 KB Scratchpads (SMEM0: Cores 0-1, SMEM1: Cores 2-3)
+  // 2 Shared 2x-Clocked TDM 2 KB Scratchpads (SMEM0: Cores 0-1, SMEM1: Cores 2-3)
   //   First 256 rows ({1'b0, sp_addr}) -> Even Core; Next 256 rows ({1'b1, sp_addr}) -> Odd Core
   // -------------------------------------------------------------------------
   genvar g;
   generate
-    for (g = 0; g < 2; g++) begin : gen_ic
+    for (g = 0; g < 2; g++) begin : gen_smem
       localparam integer C0 = 2 * g;
       localparam integer C1 = 2 * g + 1;
 
-      (* keep *) logic ic_rst_n_1x;
-      always_ff @(posedge clk) begin
-        ic_rst_n_1x <= rst_n;
-      end
-
       (* keep *)logic sp_clk_div_en;
       (* keep *)logic sp_hold_clk_div_en;
-      (* keep *)logic ic_clk_div_en;
-      (* keep *)logic ic_hold_clk_div_en;
       logic tdm_div_en_d;
       assign tdm_div_en_d = (!rst_n) ? 1'b1 : ~clk_div_en;
 
@@ -324,36 +360,10 @@ module datapath #(
           .D  (tdm_div_en_d),
           .Q  (sp_hold_clk_div_en)
       );
-      (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_ic_clk_div_ff (
-`ifdef USE_POWER_PINS
-          .VDD(VDD),
-          .VSS(VSS),
-          .VNW(VDD),
-          .VPW(VSS),
-`endif
-          .CLK(clk_2x),
-          .D  (tdm_div_en_d),
-          .Q  (ic_clk_div_en)
-      );
-      (* keep *)
-      gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_ic_hold_clk_div_ff (
-`ifdef USE_POWER_PINS
-          .VDD(VDD),
-          .VSS(VSS),
-          .VNW(VDD),
-          .VPW(VSS),
-`endif
-          .CLK(clk_2x),
-          .D  (tdm_div_en_d),
-          .Q  (ic_hold_clk_div_en)
-      );
 `else
       always_ff @(posedge clk_2x) begin
         sp_clk_div_en      <= tdm_div_en_d;
         sp_hold_clk_div_en <= tdm_div_en_d;
-        ic_clk_div_en      <= tdm_div_en_d;
-        ic_hold_clk_div_en <= tdm_div_en_d;
       end
 `endif
 
@@ -383,44 +393,264 @@ module datapath #(
           .wdata1_i       (sp_wdata[C1]),
           .rdata1_o       (sp_rdata[C1])
       );
-
-      icache #(
-          .NUM_SETS  (64),
-          .LINE_BYTES(16),
-          .ADDR_WIDTH(CORE_MEM_W),
-          .TDM_DUAL  (1)
-      ) u_icache (
-          .clk            (clk),
-          .clk_2x         (clk_2x),
-          .clk_div_en     (ic_clk_div_en),
-          .hold_clk_div_en(ic_hold_clk_div_en),
-          .rst_n          (ic_rst_n_1x),
-          .rst_n_2x       (rst_n),
-`ifdef USE_POWER_PINS
-          .VDD            (VDD),
-          .VSS            (VSS),
-`endif
-          .flush          (icache_flush[C0]),
-          .cpu_halted_i   (cores_halted[C0]),
-          .cpu_addr_i     (imem_addr[C0][CORE_MEM_W-1:0]),
-          .cpu_dout_o     (imem_rdata[C0]),
-          .cpu_ready_o    (imem_ready[C0]),
-          .ram_addr_o     (ic_ram_addr[C0]),
-          .ram_rdata_i    (ic_ram_rdata[C0]),
-          .ram_valid_o    (ic_ram_valid[C0]),
-          .ram_ready_i    (ic_ram_ready[C0]),
-          .flush1_i       (icache_flush[C1]),
-          .cpu1_halted_i  (cores_halted[C1]),
-          .cpu1_addr_i    (imem_addr[C1][CORE_MEM_W-1:0]),
-          .cpu1_dout_o    (imem_rdata[C1]),
-          .cpu1_ready_o   (imem_ready[C1]),
-          .ram1_addr_o    (ic_ram_addr[C1]),
-          .ram1_rdata_i   (ic_ram_rdata[C1]),
-          .ram1_valid_o   (ic_ram_valid[C1]),
-          .ram1_ready_i   (ic_ram_ready[C1])
-      );
     end
   endgenerate
+
+  // -------------------------------------------------------------------------
+  // Single 1x-clocked shared I$ + broadcast fetch arbiter (SHARED_FETCH_PLAN.md §2)
+  //
+  // The arbiter drives one leader core's imem_addr to the icache. The icache's
+  // skew-1 certified-ready contract is preserved: cpu_ready_o certifies
+  // cpu_dout_o for the cpu_addr_i driven on the previous clk edge.
+  // addr_match_q[c] latches (imem_addr[c] == ic_addr) before the edge, so on
+  // the certification cycle imem_ready[c] broadcasts the word to every live
+  // core that drove the served address — independent of which core is leader
+  // now. Converged streams rotate the leader with an unchanged cpu_addr,
+  // preserving the icache's p0_cont lineage at 1 inst/core/cycle; divergent
+  // streams amortize the skew-1 switch penalty over a 4-delivery quantum.
+  // -------------------------------------------------------------------------
+  logic [31:0]          ic_dout;
+  logic                 ic_ready;
+  logic [CORE_MEM_W-1:0] ic_addr;
+
+  (* keep *)logic [1:0] leader_q;   // currently selected core
+  (* keep *)logic [1:0] rr_ptr_q;   // round-robin scan start cursor
+  (* keep *)logic [1:0] quantum_q;  // certified deliveries in current quantum (0..3)
+  (* keep *)logic [NUM_CORES-1:0] addr_match_q;  // per-core match latched before the edge
+  logic [NUM_CORES-1:0] fetch_req;
+  logic [1:0]           next_leader;
+  logic                 leader_found;
+  logic                 leader_holding;
+  logic                 leader_served;
+
+  // A lane is eligible if alive and able to accept a fetched word. Cohort
+  // waiting lanes (fetch_stall=1) stay ineligible: their bus is parked at
+  // `want` and the certified word stays at the icache for 0-cycle wakeup.
+  genvar ga;
+  generate
+    for (ga = 0; ga < NUM_CORES; ga++) begin : gen_freq
+      assign fetch_req[ga] = !cores_halted[ga] && (!inst_vld[ga] || !fetch_stall[ga]);
+    end
+  endgenerate
+
+  // First eligible core scanning circularly from rr_ptr_q: rotate the request
+  // vector so rr_ptr_q maps to bit 0, then take the lowest set bit.
+  logic [NUM_CORES-1:0] req_rot;
+  logic [1:0]           sel;
+  always_comb begin
+    case (rr_ptr_q)
+      2'd0:    req_rot = fetch_req;
+      2'd1:    req_rot = {fetch_req[0], fetch_req[3:1]};
+      2'd2:    req_rot = {fetch_req[1:0], fetch_req[3:2]};
+      default: req_rot = {fetch_req[2:0], fetch_req[3]};
+    endcase
+  end
+  assign leader_found = |req_rot;
+  always_comb begin
+    if (req_rot[0])      sel = 2'd0;
+    else if (req_rot[1]) sel = 2'd1;
+    else if (req_rot[2]) sel = 2'd2;
+    else                 sel = 2'd3;
+  end
+  assign next_leader = rr_ptr_q + sel;
+
+  // icache is mid-refill (S_MREQ) iff its DRAM request port is valid.
+  assign leader_holding = fetch_req[leader_q] && (!ic_ready || ic_ram_valid);
+  // Certified delivery to the current leader (word on the bus is the leader's
+  // previous-cycle address).
+  assign leader_served  = ic_ready && addr_match_q[leader_q];
+
+  assign ic_addr = imem_addr[leader_q][CORE_MEM_W-1:0];
+
+  always_ff @(posedge clk) begin
+    if (!rst_n_1x) begin
+      leader_q     <= 2'd0;
+      rr_ptr_q     <= 2'd0;
+      quantum_q    <= 2'd0;
+      addr_match_q <= '0;
+    end else begin
+      for (int ci = 0; ci < NUM_CORES; ci++) begin
+        addr_match_q[ci] <= (imem_addr[ci][CORE_MEM_W-1:0] == ic_addr);
+      end
+      if (leader_holding) begin
+        // Skew-1 hold rule: never switch address lineage mid-delivery/refill.
+      end else if (leader_found &&
+                   (!fetch_req[leader_q] ||
+                    (leader_served && (quantum_q == 2'd3)))) begin
+        leader_q  <= next_leader;
+        rr_ptr_q  <= next_leader + 2'd1;
+        quantum_q <= 2'd0;
+      end else if (leader_served) begin
+        quantum_q <= quantum_q + 2'd1;
+      end
+    end
+  end
+
+  icache #(
+      .NUM_SETS  (64),
+      .LINE_BYTES(16),
+      .ADDR_WIDTH(CORE_MEM_W),
+      .TDM_DUAL  (0)
+  ) u_icache (
+      .clk            (clk),
+      .clk_2x         (clk_2x),
+      .clk_div_en     (1'b0),
+      .hold_clk_div_en(1'b0),
+      .rst_n          (rst_n_1x),
+      .rst_n_2x       (rst_n),
+`ifdef USE_POWER_PINS
+      .VDD            (VDD),
+      .VSS            (VSS),
+`endif
+      .flush          (icache_flush_any),
+      .cpu_halted_i   (&cores_halted),
+      .cpu_addr_i     (ic_addr),
+      .cpu_dout_o     (ic_dout),
+      .cpu_ready_o    (ic_ready),
+      .ram_addr_o     (ic_ram_addr),
+      .ram_rdata_i    (sdram_dout),
+      .ram_valid_o    (ic_ram_valid),
+      .ram_ready_i    (ic_ram_ready),
+      .flush1_i       (1'b0),
+      .cpu1_halted_i  (1'b0),
+      .cpu1_addr_i    ('0),
+      .cpu1_dout_o    (),
+      .cpu1_ready_o   (),
+      .ram1_addr_o    (),
+      .ram1_rdata_i   (32'b0),
+      .ram1_valid_o   (),
+      .ram1_ready_i   (1'b0)
+  );
+
+  // Broadcast response: every live core whose previous-cycle address matched
+  // the served one accepts the certified word.
+  genvar gi;
+  generate
+    for (gi = 0; gi < NUM_CORES; gi++) begin : gen_imem_resp
+      assign imem_rdata[gi] = ic_dout;
+      assign imem_ready[gi] = ic_ready && !cores_halted[gi] && addr_match_q[gi];
+    end
+  endgenerate
+
+  // -------------------------------------------------------------------------
+  // Peer-mask cohort control (SHARED_FETCH_PLAN.md §2, ~60 lines).
+  // Written as genvar-based continuous assigns (constant indexing only):
+  // iverilog's always_comb sensitivity inference is unreliable for loops with
+  // variable-indexed array reads, which showed up as stale release/mask
+  // values in simulation.
+  // Per-lane release/wait computation, as genvar continuous assigns with
+  // constant indexing (iverilog @(*)/always_comb do not infer sensitivity to
+  // logic-array element reads, which silently produced stale values).
+  genvar gc, gk;
+  generate
+    for (gc = 0; gc < NUM_CORES; gc++) begin : gen_cohort_comb
+      assign lane_complete_now[gc] = inst_vld_exec[gc] && !stall[gc];
+      assign lane_done_any[gc]     = lane_done_q[gc] || lane_complete_now[gc] || cores_halted[gc];
+      assign halted_next[gc]       = cores_halted[gc] || (lane_complete_now[gc] && is_halt[gc]);
+      assign core_br_taken[gc]     = branch_taken[gc];
+      // A waiting lane already retired its (is_mem, br_taken=0) instruction;
+      // its join PC is the fall-through.
+      assign eff_br_taken[gc]      = !lane_done_q[gc] && core_br_taken[gc];
+      assign eff_next_pc[gc]       = eff_br_taken[gc] ? branch_target[gc] : (pc[gc] + 32'd4);
+      // Collective bypass: coll_ready is software-bounded (the group
+      // completes only when every lane in its effective mask arrives, and
+      // masked lanes may sit in other cohorts), so waiting on it from inside
+      // a cohort could form a circular wait. Retire on own coll_ready and
+      // rejoin via the next-PC partition.
+      assign cohort_release[gc]    = (inst_vld_exec[gc] && is_coll[gc])
+                                     ? lane_complete_now[gc]
+                                     : ((cohort_mask_q[gc*NUM_CORES +: NUM_CORES] & lane_done_any)
+                                        == cohort_mask_q[gc*NUM_CORES +: NUM_CORES]);
+      assign releasing_live[gc]    = cohort_release[gc] &&
+                                     (lane_done_q[gc] || lane_complete_now[gc]) && !halted_next[gc];
+      assign fetch_stall[gc]       = !cohort_release[gc];
+      assign fetch_br_target[gc]   = eff_next_pc[gc];
+      assign fbt_or[gc]            = eff_br_taken[gc] || cross_join[gc];
+      assign fetch_br_taken[gc]    = cohort_release[gc] && fbt_or[gc];
+      assign icache_flush_bus[gc]  = icache_flush[gc];
+    end
+    // Next-cohort partition over the releasing lanes. Same-cohort mates merge
+    // on equal eff_next_pc + equal branch decision (identical fetch state
+    // already holds). Cross-cohort joins additionally require a compatible
+    // fetch phase (both parked at the join PC, or both redirected to it),
+    // which matches same-PC barrier exits and synchronized branches while
+    // declining premature merges between a prefetched fall-through and a
+    // branch redirect.
+    for (gc = 0; gc < NUM_CORES; gc++) begin : gen_pair_a
+      for (gk = 0; gk < NUM_CORES; gk++) begin : gen_pair_b
+        assign pair_match[gc*NUM_CORES + gk] = (gc != gk) && releasing_live[gc] && releasing_live[gk] &&
+                                    (eff_next_pc[gk] == eff_next_pc[gc]) &&
+                                    (eff_br_taken[gk] == eff_br_taken[gc]) &&
+                                    (cohort_mask_q[gc*NUM_CORES + gk] ||
+                                     ((imem_addr[gc] == eff_next_pc[gc]) ==
+                                      (imem_addr[gk] == eff_next_pc[gk])));
+        assign pair_new[gc*NUM_CORES + gk] = pair_match[gc*NUM_CORES + gk] && !cohort_mask_q[gc*NUM_CORES + gk];
+      end
+      assign next_mask[gc*NUM_CORES +: NUM_CORES] =
+                   releasing_live[gc] ? (({{(NUM_CORES-1){1'b0}},1'b1} << gc)
+                                        | pair_match[gc*NUM_CORES +: NUM_CORES]) : '0;
+      assign cross_join[gc] = |pair_new[gc*NUM_CORES +: NUM_CORES];
+    end
+  endgenerate
+
+  assign icache_flush_any = |icache_flush_bus;
+  assign releasing_any    = releasing_live;  // per-lane bus, not a scalar reduction
+
+  genvar gs;
+  generate
+    for (gs = 0; gs < NUM_CORES; gs++) begin : gen_cohort_seq
+      always_ff @(posedge clk) begin
+        if (!rst_n_1x) begin
+          cohort_mask_q[gs*NUM_CORES +: NUM_CORES] <= {NUM_CORES{1'b1}};
+          lane_done_q[gs] <= 1'b0;
+        end else if (releasing_live[gs]) begin
+          cohort_mask_q[gs*NUM_CORES +: NUM_CORES] <= next_mask[gs*NUM_CORES +: NUM_CORES];
+          lane_done_q[gs] <= 1'b0;
+        end else begin
+          // Strip bypass-released (collective) and halted mates so the masks
+          // keep forming a disjoint partition over live lanes.
+          cohort_mask_q[gs*NUM_CORES +: NUM_CORES] <=
+              cohort_mask_q[gs*NUM_CORES +: NUM_CORES] & ~releasing_any & ~halted_next;
+          if (lane_complete_now[gs] && !cohort_release[gs] && !halted_next[gs]) begin
+            lane_done_q[gs] <= 1'b1;
+          end else if (cohort_release[gs]) begin
+            lane_done_q[gs] <= 1'b0;
+          end
+        end
+      end
+    end
+  endgenerate
+
+`ifndef USE_GF180_HARD_CELLS
+  // Simulation-only cohort invariants (SHARED_FETCH_PLAN.md §4).
+  always @(posedge clk) begin
+    if (sva_en === 1'b1) begin
+      for (int ci = 0; ci < NUM_CORES; ci++) begin
+        if (lane_complete_now[ci] && !cohort_release[ci] && !halted_next[ci] &&
+            core_br_taken[ci]) begin
+          $display("ASSERT-FAIL t=%0t: lane_done set on lane %0d with branch_taken", $time, ci);
+        end
+        for (int k = 0; k < NUM_CORES; k++) begin
+          if (cohort_mask_q[ci*NUM_CORES + k]) begin
+            if (!cohort_mask_q[k*NUM_CORES + ci]) begin
+              $display("ASSERT-FAIL t=%0t: mask not symmetric (%0d,%0d) ldq=%b rel=%b collrdy=%b halt=%b pc=%h", $time, ci, k, lane_done_q, releasing_live, {coll_ready[0],coll_ready[1],coll_ready[2],coll_ready[3]}, halted_next, pc[ci]);
+            end
+            if (cores_halted[k])
+              $display("ASSERT-FAIL t=%0t: halted lane %0d in mask of lane %0d", $time, k, ci);
+            if ((inst_vld[ci] != inst_vld[k]) || (pc[ci] != pc[k]) ||
+                (imem_addr[ci] != imem_addr[k]))
+              $display("ASSERT-FAIL c=%0d: lanes %0d/%0d diverged vld=%b pc=%h/%h addr=%h/%h stall=%b rel=%b cj=%b mask=%b/%b coll=%b br=%b",
+                $time, ci, k, {inst_vld[ci],inst_vld[k]}, pc[ci], pc[k], imem_addr[ci], imem_addr[k],
+                {stall[ci],stall[k]}, {releasing_live[ci],releasing_live[k]},
+                {cross_join[ci],cross_join[k]},
+                cohort_mask_q[ci*NUM_CORES +: NUM_CORES], cohort_mask_q[k*NUM_CORES +: NUM_CORES],
+                {is_coll[ci],is_coll[k]}, {core_br_taken[ci],core_br_taken[k]});
+          end
+        end
+      end
+    end
+  end
+`endif
 
   // -------------------------------------------------------------------------
   // Fast Collective Interconnect (collective.sv)
@@ -430,7 +660,7 @@ module datapath #(
   ) u_collective (
       .clk       (clk),
       .rst_n     (rst_n_1x),
-      .inst_vld  (inst_vld),
+      .inst_vld  (inst_vld_exec),
       .is_coll   (is_coll),
       .coll_op   (coll_op),
       .coll_data (coll_data),
@@ -440,10 +670,13 @@ module datapath #(
   );
 
   // -------------------------------------------------------------------------
-  // 8-Port Round-Robin SDRAM Arbiter (Ports 0..3: LSU[0..3], Ports 4..7: IMiss[0..3])
-  // Maps Core c's 26-bit local_addr[25:0] -> {local[25:21], c[1:0], local[20:0]}
+  // 5-Port Round-Robin SDRAM Arbiter (Ports 0..3: LSU[0..3], Port 4: IMiss)
+  // LSU maps Core c's 26-bit local_addr[25:0] -> {local[25:21], c[1:0], local[20:0]}
+  // (bank = core id, per-core private data). The single IMiss refill port
+  // cannot carry a core id, so it owns a fixed code bank: bank 0 of every
+  // chip, all four refill words in one row at consecutive columns.
   // -------------------------------------------------------------------------
-  localparam integer NUM_ARB_PORTS = 8;
+  localparam integer NUM_ARB_PORTS = 5;
 
   // wire (not logic) so testbenches can force-drive the arbiter ports directly
   wire                   port_valid      [0:NUM_ARB_PORTS-1];
@@ -460,14 +693,14 @@ module datapath #(
       assign port_addr[c] = {lsu_sdram_addr[c][25:21], CORE_BANK, lsu_sdram_addr[c][20:0]};
       assign port_din[c] = lsu_sdram_din[c];
       assign port_wmask[c] = lsu_sdram_wmask[c];
-
-      // Port 4 + c: IMiss[c]
-      assign port_valid[4+c] = ic_ram_valid[c];
-      assign port_addr[4+c] = {ic_ram_addr[c][25:21], CORE_BANK, ic_ram_addr[c][20:0]};
-      assign port_din[4+c] = 32'd0;
-      assign port_wmask[4+c] = 4'b0000;
     end
   endgenerate
+
+  // Port 4: the single IMiss refill port, fixed code bank 0.
+  assign port_valid[4] = ic_ram_valid;
+  assign port_addr[4]  = {ic_ram_addr[25:21], 2'b00, ic_ram_addr[20:0]};
+  assign port_din[4]   = 32'd0;
+  assign port_wmask[4] = 4'b0000;
 
   // Packed observability alias (unpacked arrays don't reach the VCD)
   logic [NUM_ARB_PORTS-1:0] port_valid_bus;
@@ -505,16 +738,18 @@ module datapath #(
   logic [           3:0] sdram_wmask_q;
 
   // Rank = {escaped, !is_ic}; strictly-greater compare only, so equal ranks
-  // keep RR scan order (first valid port from rr_ptr wins).
+  // keep RR scan order (first valid port from rr_ptr wins). Scan indices wrap
+  // explicitly at NUM_ARB_PORTS (5) instead of power-of-2 masking.
   always_comb begin
     any_req   = 1'b0;
     pick_idx  = rr_ptr;
     pick_rank = '0;
     for (int p = 0; p < NUM_ARB_PORTS; p++) begin
       logic [2:0] idx;
-      idx = rr_ptr + p[2:0];
+      idx = rr_ptr + 3'(p);
+      if (idx >= 3'(NUM_ARB_PORTS)) idx = idx - 3'(NUM_ARB_PORTS);
       if (port_valid[idx]) begin
-        esc_rank = {esc_wait[idx] >= ESC_THRESH, ~idx[2]};
+        esc_rank = {esc_wait[idx] >= ESC_THRESH, (idx != 3'd4)};
         if (!any_req || esc_rank > pick_rank) begin
           any_req   = 1'b1;
           pick_idx  = idx;
@@ -548,7 +783,7 @@ module datapath #(
           arb_busy       <= 1'b1;
           arb_grant_q    <= pick_idx;
           arb_burst_cnt  <= 2'd0;
-          sdram_burst4_q <= pick_idx[2];
+          sdram_burst4_q <= (pick_idx == 3'd4);
           sdram_addr_q   <= port_addr[pick_idx];
           sdram_din_q    <= port_din[pick_idx];
           sdram_wmask_q  <= port_wmask[pick_idx];
@@ -558,7 +793,7 @@ module datapath #(
         if (!port_valid[arb_grant_q]) begin
           arb_busy       <= 1'b0;
           sdram_burst4_q <= 1'b0;
-          rr_ptr         <= arb_grant_q + 3'd1;
+          rr_ptr         <= (arb_grant_q == 3'd4) ? 3'd0 : (arb_grant_q + 3'd1);
         end else if (sdram_ready) begin
           if (sdram_burst4_q && (arb_burst_cnt != 2'd3)) begin
             arb_burst_cnt     <= arb_burst_cnt + 2'd1;
@@ -566,7 +801,7 @@ module datapath #(
           end else begin
             arb_busy       <= 1'b0;
             sdram_burst4_q <= 1'b0;
-            rr_ptr         <= arb_grant_q + 3'd1;
+            rr_ptr         <= (arb_grant_q == 3'd4) ? 3'd0 : (arb_grant_q + 3'd1);
           end
         end
       end
@@ -615,28 +850,27 @@ module datapath #(
   generate
     for (c = 0; c < NUM_CORES; c++) begin : gen_arb_resp
       localparam logic [2:0] LSU_PORT = c[2:0];
-      localparam logic [2:0] IC_PORT = 3'd4 + c[2:0];
 
       // A NET-window request is answered by the NI port, never by the
       // SDRAM arbiter (which excludes it above).
       assign lsu_sdram_dout[c]  = (net_busy && (net_g == c[1:0]) && net_resp) ? net_rdata : sdram_dout;
       assign lsu_sdram_ready[c] = (net_busy && (net_g == c[1:0]) && net_resp) ||
                                   (arb_busy && (arb_grant_q == LSU_PORT) && sdram_ready);
-
-      assign ic_ram_rdata[c]    = sdram_dout;
-      assign ic_ram_ready[c]    = arb_busy && (arb_grant_q == IC_PORT) && sdram_ready;
     end
   endgenerate
+
+  assign ic_ram_ready = arb_busy && (arb_grant_q == 3'd4) && sdram_ready;
 
   // Halted lanes cannot start new cache misses. Wait for every accepted refill,
   // LSU request and arbiter transaction, including the final response beat.
   // Register before crossing to the SDRAM/NET clock domain.
   logic quiescent_next;
+  logic [NUM_CORES-1:0] lsu_sdram_valid_bus;
   always_comb begin
-    quiescent_next = (&cores_halted) && !arb_busy && !net_busy;
-    for (int i = 0; i < NUM_CORES; i++) begin
-      if (ic_ram_valid[i] || lsu_sdram_valid[i]) quiescent_next = 1'b0;
-    end
+    lsu_sdram_valid_bus = '0;
+    for (int i = 0; i < NUM_CORES; i++) lsu_sdram_valid_bus[i] = lsu_sdram_valid[i];
+    quiescent_next = (&cores_halted) && !arb_busy && !net_busy && !ic_ram_valid &&
+                     !(|lsu_sdram_valid_bus);
   end
   always_ff @(posedge clk) begin
     if (!rst_n_1x) quiescent <= 1'b0;

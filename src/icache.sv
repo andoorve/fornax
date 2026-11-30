@@ -307,9 +307,7 @@ module icache #(
 
   // Port-0 data: single-port serves straight from the SRAM output; TDM holds
   // the word sampled in port 0's dout phase (the shared output carries port 1's
-  // word at the clk sampling edge).
-  logic [31:0] p0_dout_q;
-  assign cpu_dout_o = (TDM_DUAL == 0) ? cache_rdata : p0_dout_q;
+  // word at the clk sampling edge). p0_dout_q lives in the TDM branch only.
 
   generate
     if (TDM_DUAL == 0) begin : g_single_port
@@ -334,6 +332,7 @@ module icache #(
                             (cache_tag_out == pend0_q[ADDR_WIDTH-1 : OFFSET_BITS+SET_BITS]);
 
       assign cpu_ready_o  = (state == S_STREAM) && p0_cert;
+      assign cpu_dout_o   = cache_rdata;
 
       assign cpu1_dout_o  = 32'b0;
       assign cpu1_ready_o = 1'b0;
@@ -343,12 +342,13 @@ module icache #(
       logic _unused_tdm;
       assign _unused_tdm = &{1'b0, cpu1_addr_i, flush1_i, cpu1_halted_i,
           clk_2x, clk_div_en, hold_clk_div_en, rst_n_2x,
-          ram1_rdata_i, ram1_ready_i};
+          ram1_rdata_i, ram1_ready_i, addr_q[OFFSET_BITS-1:0]};
     end else begin : g_tdm_dual
       // Port 0's word appears on the shared SRAM output during the half cycle
       // after its slot (hold_clk_div_en == 0); hold the certification there.
       logic p1_we_q;
       logic p0_cert_c;
+      logic [31:0] p0_dout_q;
 
 
       assign p0_cert_c = pend0_rd_q && pend0_valid_q && !flush_q &&
@@ -506,6 +506,7 @@ module icache #(
       end
       assign cpu1_dout_o = p1_dout_q;
       assign cpu_ready_o = (state == S_STREAM) && p0_cert;
+      assign cpu_dout_o  = p0_dout_q;
       assign ram1_addr_o = unpart_addr(p1_fill_addr);
 
       assign sram_clk   = clk_2x;

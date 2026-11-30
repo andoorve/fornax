@@ -272,6 +272,35 @@ Directives: `.org addr` (set PC, 4-byte aligned), `.word v1, v2, …` (raw words
 Comments: `#`, `//`, or `;` to end of line. Labels end with `:` and may share a
 line with an instruction. Register names: `x0–x31` or ABI aliases.
 
+## Shared instruction image & peer-mask cohorts
+
+All four lanes execute **one shared code image** fetched from a single
+instruction cache (`SHARED_FETCH_PLAN.md`). Hardware contract:
+
+- **One shared I$, broadcast fetch.** A round-robin arbiter drives one lane's
+  `imem_addr` to the I$; every lane whose previous-cycle address matched the
+  served address receives the certified word simultaneously. Lanes executing
+  the same PC stay in cycle-lockstep (peer-mask cohorts): a lane that finishes
+  an ordinary instruction before its cohort mates retires it once and waits
+  for the whole mask, then all mates resume together. Divergent branches/JALR
+  split the cohort; same-target reconvergences (including barrier exits)
+  re-merge automatically.
+- **Progress restriction (intra-cohort).** Non-collective cohort peers wait
+  for each other across LSU/NET stalls. Software must not create a dependency
+  where one lane's outstanding memory/NET operation requires another lane in
+  the *same cohort* to execute a subsequent instruction (put a collective or
+  divergent control flow between them if needed). Collectives bypass the wait
+  and are exempt.
+- **Shared image / coherence rule.** The I$ refill port has no core id: it
+  always refills from **bank 0** (`imiss = {pc[25:21], 2'b00, pc[20:0]}`). A
+  lane `c` store to address `a` patches instruction word `a` **iff `c == 0`**;
+  stores from lanes 1–3 land in their own bank and never reach the code image.
+  Self-modifying code must therefore run its stores on lane 0 (or replicate
+  identical words), synchronize across lanes, and execute `FENCE.I` on each
+  reader lane. All lanes must see the **same word at a given PC** — per-lane
+  private data belongs in the scratchpad (SMEM) or in each lane's own bank,
+  never in the shared code stream.
+
 ## Known limits
 
 - Assembler is single-file, no `.data`/`.text` sections, no includes/relocation.

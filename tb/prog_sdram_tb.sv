@@ -506,17 +506,14 @@ module prog_sdram_tb;
       max_cycles = 50000;  // 200us SDRAM init alone is 5000 CPU cycles
     end
 
-    // Per-core image names: +HEX for all cores, +HEX0..3 MPMD overrides.
-    // Core banks live in chip 0, bank c (byte addr c<<21, SDRAM word c<<19).
+    // Shared code image (SHARED_FETCH_PLAN.md §3): one copy at physical 0x0
+    // (chip 0, bank 0). The single IMiss refill port fetches from bank 0 of
+    // every chip; per-core SDRAM data banks are NOT loaded by the host.
     if (!$value$plusargs("HEX=%s", hex_file)) begin
       $display("ERROR: No program specified. Pass +HEX=<path.hex>");
       $fatal(1);
     end
-    for (int c = 0; c < 4; c = c + 1) core_hex_names[c] = hex_file;
-    if ($value$plusargs("HEX0=%s", core_hex)) core_hex_names[0] = core_hex;
-    if ($value$plusargs("HEX1=%s", core_hex)) core_hex_names[1] = core_hex;
-    if ($value$plusargs("HEX2=%s", core_hex)) core_hex_names[2] = core_hex;
-    if ($value$plusargs("HEX3=%s", core_hex)) core_hex_names[3] = core_hex;
+    core_hex_names[0] = hex_file;
 
     // NOP-fill every populated bank backdoor (zero sim time): the SPI boot
     // below only streams the non-NOP prefix of each image
@@ -524,8 +521,7 @@ module prog_sdram_tb;
     for (int c = 1; c < 4; c = c + 1)
       for (b = 0; b < 4; b = b + 1) fill_bank_nop(c, b);
 
-    $display("SPI boot (HOST_IF.md §5); images: %0s %0s %0s %0s",
-             core_hex_names[0], core_hex_names[1], core_hex_names[2], core_hex_names[3]);
+    $display("SPI boot (HOST_IF.md §5); shared image: %0s", core_hex_names[0]);
 
     chip_warn = 0;
     rst_n = 1'b0;
@@ -553,10 +549,8 @@ module prog_sdram_tb;
     end
     $display("MEM_RDY after %0d status polls; streaming program via SPI WRITE", polls);
 
-    for (int c = 0; c < 4; c = c + 1) begin
-      stage_prog(core_hex_names[c], prog_last);
-      spi_write_words(c << 19, prog_last + 1);   // core c bank = word c<<19
-    end
+    stage_prog(core_hex_names[0], prog_last);
+    spi_write_words(28'd0, prog_last + 1);       // single copy at physical 0x0
     rd_reg(REG_STATUS, rval32);
     if (rval32[15:8] != 8'h0 || rval32[0] != 1'b0) begin
       $display("ERROR: mailbox not idle/clean after WRITE stream: STATUS=%08h", rval32);

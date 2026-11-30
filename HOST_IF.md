@@ -94,10 +94,13 @@ SDRAM is word-addressed (32-bit words, 28-bit word address). V1 conventions:
 
 | Region | Word addr range | Use |
 |---|---|---|
-| Program | `0x000_0000`–`0x000_0FFF` | 4K words (16 KB) program image, loaded with `WRITE` before `RUN` |
+| Program | `0x000_0000`–`0x000_0FFF` | 4K words (16 KB) shared program image, loaded **once at physical 0x0** (bank 0) with `WRITE` before `RUN`; the single instruction-fetch refill port reads bank 0 on every chip, so no per-bank replication |
 | Data | `0x000_1000`+ | host/kernel data, layout agreed per program |
 
-Each lane ends with `halt` (`0x0000007B`). `STATUS.DONE` asserts after all
+The program image is shared by all lanes (ISA.md "Shared instruction image &
+peer-mask cohorts"): load one copy at word 0 of bank 0; lanes 1–3 banks start
+NOP-filled and serve only as per-lane private data scratch regions. Each lane
+ends with `halt` (`0x0000007B`). `STATUS.DONE` asserts after all
 lanes halt, accepted SDRAM and core NET requests drain, and queued or active
 local NET transmissions finish. Cleanup discards unread local RX packets and
 partially assembled TX packets; once cleanup begins, incoming packets for these

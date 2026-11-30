@@ -62,8 +62,13 @@ module ctlpath (
   // Invalidate instruction cache on FENCE.I
   assign icache_flush = inst_vld & is_fence_i;
 
-  // Issue request to LSU when valid load/store has not yet completed
-  assign lsu_req_valid = inst_vld & is_mem & ~lsu_resp_valid;
+  // Issue request to LSU when a load/store is presented. Not qualified by
+  // ~lsu_resp_valid: that would form a combinational loop through lsu.sv's
+  // sp_store_1cyc -> resp_valid (SHARED_FETCH_PLAN.md §2). lsu.sv samples
+  // req_valid only in S_IDLE, and sp_store_1cyc is qualified by req_valid
+  // there, so a cohort-waiting lane (inst_vld_exec=0) never replays a
+  // scratchpad store.
+  assign lsu_req_valid = inst_vld & is_mem;
 
   // Commit architectural register write only when instruction retires
   assign reg_wen       = inst_vld & reg_wen_dec &

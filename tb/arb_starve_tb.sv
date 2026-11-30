@@ -4,11 +4,11 @@
 // Starvation test for the in-datapath SDRAM arbiter (src/datapath.sv).
 //
 // The arbiter is not a separate module, so this tb instantiates the full
-// datapath and forces its 8 arbiter request wires into a worst-case storm:
-// all 4 LSU ports and all 4 IMiss ports hold a request valid forever. Under
-// the class rule the IMiss (prefetch) ports should starve -- unless the
-// escape valve fires: any port waiting >= ESC_THRESH (64) cycles escapes its
-// rank and gets served.
+// datapath and forces its 5 arbiter request wires into a worst-case storm:
+// all 4 LSU ports and the single shared IMiss port hold a request valid
+// forever. Under the class rule the IMiss (prefetch) port should starve --
+// unless the escape valve fires: any port waiting >= ESC_THRESH (64) cycles
+// escapes its rank and gets served.
 //
 // Checks (per arbiter port, tb-side wait counters, independent of the DUT's
 // esc_wait logic):
@@ -26,7 +26,7 @@
 
 module arb_starve_tb;
 
-  localparam integer NUM_PORTS = 8;
+  localparam integer NUM_PORTS = 5;   // ports 0..3 = LSU[0..3], port 4 = IMiss
   localparam integer ESC_THRESH = 64;
   localparam integer WAIT_BOUND = ESC_THRESH + 32;
   localparam integer RUN_CYCLES = 3000;
@@ -108,8 +108,8 @@ module arb_starve_tb;
   end
 
   // ------------------------------------------------------------------
-  // Storm stimulus: force all 8 arbiter ports valid forever. Ports 0-3
-  // look like stores (wmask=1111), ports 4-7 like prefetch reads.
+  // Storm stimulus: force all 5 arbiter ports valid forever. Ports 0-3
+  // look like stores (wmask=1111), port 4 like a prefetch read.
   // ------------------------------------------------------------------
   genvar g;
   generate
@@ -118,9 +118,9 @@ module arb_starve_tb;
       initial force u_dut.port_wmask[g]        = 4'b1111;
       initial force u_dut.port_din[g]          = 32'hA5C0_0000 + g;
       initial force u_dut.port_addr[g]         = 28'h0800000 + g * 4;
-      initial force u_dut.port_valid[4+g]      = 1'b1;
-      initial force u_dut.port_addr[4+g]       = 28'h0900000 + g * 16;
     end
+    initial force u_dut.port_valid[4]        = 1'b1;
+    initial force u_dut.port_addr[4]         = 28'h0900000;
   endgenerate
 
   // ------------------------------------------------------------------
@@ -163,8 +163,8 @@ module arb_starve_tb;
         end else begin
           wait_cnt_port[p] <= 0;
         end
-        // escape fires when an IMiss port's own counter reaches the threshold
-        if (p >= 4 && u_dut.esc_wait[p] == 8'd64) escapes <= escapes + 1;
+        // escape fires when the IMiss port's own counter reaches the threshold
+        if (p == 4 && u_dut.esc_wait[p] == 8'd64) escapes <= escapes + 1;
       end
     end else begin
       for (int p = 0; p < NUM_PORTS; p++) wait_cnt_port[p] <= 0;

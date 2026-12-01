@@ -19,13 +19,14 @@ declare -A SRC=(
   [arb_starve]="" # set below
   [mailbox]="src/mailbox.sv src/spi_slave.sv"
   [net_ring]="src/net_ring.sv"
+  [spi_net_engine]="src/net_ni.sv"
   [sdram_ctrl]="src/sdram_ctrl.sv tb/W9825G6KH.v"
 )
 declare -A FLAGS=([sdram_ctrl]="-DT5CL2")
 SRCD="src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv"
 SRC[arb_starve]="$SRCD"
 
-order=(fpu alu register_file decode ctlpath backend fetch icache collective lsu datapath arb_starve mailbox net_ring sdram_ctrl)
+order=(fpu alu register_file decode ctlpath backend fetch icache collective lsu datapath arb_starve mailbox net_ring spi_net_engine sdram_ctrl)
 failed=()
 
 for t in "${order[@]}"; do

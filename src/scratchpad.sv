@@ -58,8 +58,8 @@ module scratchpad #(
 
       // Input pipeline (clk_cpu-captured): splits the clk_cpu-launched access
       // into a 50ns long haul + a short local hop meeting the 25ns TDM sample
-      // window. we_q persists until the port's next access; re-commits are
-      // idempotent (the addr/wdata snapshot updates atomically with we_q).
+      // window. Each port captures every clk_cpu cycle and executes once in
+      // its TDM phase.
       logic [    ADDR_WIDTH-1:0] addr0_q,  addr1_q;
       logic                      we0_q,    we1_q;
       logic [(DATA_WIDTH/8)-1:0] wmask0_q, wmask1_q;
@@ -94,9 +94,6 @@ module scratchpad #(
 
       assign rdata      = rdata0_hold;
       assign rdata1_o   = rdata1_hold;
-
-      logic _unused_clk;
-      assign _unused_clk = &{1'b0, clk};
     end
 
     if (ROWS == 512) begin : g_sp512

@@ -37,14 +37,15 @@ for exactly this).
 
 | Signal | Pad | Direction | Notes |
 |---|---|---|---|
-| `spi_s_sclk` | bidir 46 | input | switch-driven clock, sampled by chip `clk` |
+| `spi_s_sclk` | bidir 46 | input | switch-driven clock (clocks SPI shift registers directly; free-running or frame-gated) |
 | `spi_s_mosi` | bidir 45 | input | switch → chip data |
-| `spi_s_miso` | bidir 44 | output (oe=1) | chip → switch data |
-| `spi_s_cs_n` | bidir 43 | input (oe=0) | active-low frame |
-| — | bidir 47–48 | unused | spare (IRQ/QSPI candidates) |
+| `spi_s_miso` | bidir 44 | output (`oe = !cs_n`) | chip → switch data (driven during frames only) |
+| `spi_s_cs_n` | bidir 43 | input (`oe=0`) | active-low frame |
+| — | bidir 47–48 | unused | spare inputs with internal pull-up (IRQ/QSPI candidates) |
 
-Old net pads (v2 §1: 43–48 strobe/data) are deleted. Host mailbox SPI pads
-unchanged (input pad 0/1, bidir 50/51).
+Old net pads (v2 §1: 43–48 strobe/data) are replaced by 4 SPI pads (43–46),
+freeing **2 pads** (47–48). Host mailbox SPI pads unchanged (input pad 0/1,
+bidir 50/51).
 
 ### 2.2 NI (net_ni.sv — replaces net_ring.sv instantiation)
 
@@ -52,17 +53,17 @@ Keep, byte-for-byte (NET_RING.md §6): 4 per-core TX buffers +
 4 per-core RX queues (`MAX_PAYLOAD_WORDS+2` words each; chip_core
 instantiates `MAX_PAYLOAD_WORDS(6)` → 8 words each), counted push/pop
 contracts, `TX_FREE`/`RX_AVAIL`, MMIO carve-out + core-ID OR'ing,
-`NET_TX_DATA`/`NET_RX_DATA` per-core aliases.
+`NET_TX_DATA`/`NET_RX_DATA` per-core aliases, and per-core round-robin TX
+arbiter + push-quiet debounce.
 
-Delete: deframer/hunt, framer, CRC16, gap generator, 35-word ingress FIFO,
-meta queue, TX arbiter (§6 round-robin), disposition FSM, CDC toggle,
-`NET_CFG` rank logic, `RING_OK`.
+Delete: deframer/hunt, framer, gap generator, 11-word ingress FIFO, meta
+queue, disposition FSM, `NET_CFG` rank logic, `RING_OK`.
 
-Add — the link engine (~500 flops): two 32-bit shift registers + bit/word
-counters, one 4-word FIFO toward TX buffers, one toward RX queues.
-Full-duplex SPI slave, frame-based (§3). Engine drains a queued TX buffer
-word-at-a-time on command; fills an RX slot word-at-a-time; `ENABLE` gates
-delivery (below).
+Add — the SPI-slave link engine: two 32-bit shift registers (`sclk` domain)
++ 2-FF toggle handshakes into `clk` domain + CRC-16 generator on READ
+streams (v2 wire format, verified by switch at ingress). Engine drains a
+queued TX buffer word-at-a-time on command; fills an RX slot word-at-a-time;
+`ENABLE && LINK_OK` gates both TX and RX delivery.
 
 **`SRC_CHIP` stamping moves to the switch.** The NI overwrote the SRC
 placeholder with `RANK` in v2; in v3 the switch stamps it at injection (it
@@ -85,20 +86,22 @@ gone; `LINK_OK` replaces it (§6).
 
 ## 3. SPI link protocol (chip ⇄ switch)
 
-Switch is SPI master (50 MHz), chips are slaves. Full duplex, 32-bit words,
-MSB first. One 2-bit-wide "command" cycle followed by data cycles:
+Switch is SPI master (up to 50 MHz), chips are slaves. Full duplex, 32-bit
+words, MSB first, one `cs_n` frame per operation. Every frame starts with
+word 0 = CMD, word 1 = bubble (MISO ignored while `clk` decodes CMD), and
+words 2.. = op data:
 
-| Word | Switch sends (MOSI) | Chip sends (MISO) |
+| Op (`CMD[1:0]`) | Switch sends (MOSI, words 2..) | Chip sends (MISO, words 2..) |
 |---|---|---|
-| CMD | `{OP[2:2]…`: `0=POLL, 1=READ, 2=WRITE, 3=IDLE` | status: `{pending_word_cnt[9:0], rx_free[1:0], rsvd…}` |
-| READ (TX drain) | clock, read | words 0..`LEN+1` from queued TX buffer, in order |
-| WRITE (RX fill) | header+payload words | status after each word (`rx_free`) |
+| `0 = POLL` | 1 zero word | status `{13'b0, net_enable, link_ok, rx_free[3:0], tx_pick[1:0], pick_pending[10:0]}` |
+| `1 = READ` (TX drain) | `LEN+3` don't-care words | words `0..LEN+1` from queued TX buffer + `{CRC16, 16'h0}` (v2 wire format) |
+| `2 = WRITE` (RX fill) | words `0..LEN+1` + CRC word (consumed) | zeros |
+| `3 = CFG` | `{link_ok, 1'b0, board[13:0], rank[15:0]}`, `{24'b0, link_errs[7:0]}` | zeros |
 
 - Switch polls round-robin in rank order. Worst-case fresh-packet pickup:
   8 chips × ~2 µs ≈ 16 µs (same order as v2 ring hop latency).
-- Chip engine streams the queued TX buffer by word count; the counted
-  contract guarantees the word stream is exactly `2+LEN` — no in-band
-  framing needed. CRC is computed **by the switch** on receipt.
+- Chip engine streams the queued TX buffer by word count (`2+LEN` words plus
+  chip-generated CRC-16 word); switch verifies CRC-16 at ingress.
 - Bandwidth per chip: ~6 MB/s each direction (50 MHz SPI, full duplex);
   aggregate 50 MB/s each way for 8 chips. v2 ring gave 12.5 MB/s shared
   per link — the star is strictly better per chip, and transit no longer
@@ -144,10 +147,12 @@ re-pushes `NET_ID` when the port returns. The die never reconfigures.
 
 ## 7. Reliability
 
-- CRC-16 moves to the switch: computed on every packet at injection and
-  verified on every port delivery. A corrupted SPI transfer dies at the
-  switch (counted in `LINK_ERRS`, pushed back to the chip's `NET_STATUS`
-  at next poll).
+- CRC-16 verification lives in the switch: the NI appends a v2-format
+  CRC-16 word to every `OP_READ` stream and the switch verifies it at
+  ingress (a corrupted chip→switch transfer dies at the switch, counted in
+  `LINK_ERRS` and mirrored to the chip via `OP_CFG`). Switch→chip `OP_WRITE`
+  validates header `MAGIC` and `LEN <= MAX_PAYLOAD_WORDS` on die; payload
+  corruption on the short PCB SPI link is caught end-to-end by software.
 - End-to-end SEQ/ACK/NACK software layer (NET_RING.md §5): **unchanged**.
   Header format unchanged, so runtime repair code is untouched.
 - **No chip-side drops.** The link engine is the only writer of `q_buf`,
@@ -229,11 +234,11 @@ Topology ladder:
 
 Expected area effect (vs measured net_ring @ MAX_PAYLOAD_WORDS=6,
 NUM_CORES=4: **0.40 mm², 3,064 flops, 2,512 mux cells**): chip-side NI drops
-to ~0.25 mm² (§11) — **−0.15 mm², ~38%**, plus 6 pads, plus the entire
-async-PHY verification surface. Note the area case is now *moderate*:
-the 1.31 mm² / 10,139-flop figure once quoted was measured at the RTL
-default `MAX_PAYLOAD_WORDS=30`, not the instantiated 6 — the v3 case rests
-on pads + transport flexibility + verification risk, not on area alone.
+to ~0.30 mm² (§11) — **−0.10 mm², ~24%**, plus 2 freed pads (47–48), plus
+the async-PHY/gap/hunt verification surface. Note the area case is now
+*moderate*: the 1.31 mm² / 10,139-flop figure once quoted was measured at
+the RTL default `MAX_PAYLOAD_WORDS=30`, not the instantiated 6 — the v3 case
+rests on pads + transport flexibility + verification risk, not on area alone.
 
 ## 11. Area comparison (measured v2 baseline, est. v3)
 
@@ -269,15 +274,16 @@ mcu7t5v0 tt_025C_1v80, `MAX_PAYLOAD_WORDS=6`, `NUM_CORES=4`):
 | **Total cells** | **398 kµm² (0.40 mm²)** | **304 kµm² (0.30 mm²) — MEASURED post-implementation** |
 
 Context: last full chip_top run (stale, Oct 23): stdcell 2.39 mm², core
-5.0 mm². v3 measured **−0.10 mm² (−24%)** and the 6 pads. The measured
+5.0 mm². v3 measured **−0.10 mm² (−24%)** and frees 2 pads (47–48; v2 used
+6 pads 43–48, v3 uses 4 pads 43–46). The measured
 number includes the CRC-chain logic added during implementation (§3: the
 NI regenerates the v2-format CRC word on READ streams — the est. table
 above predates that). Implementation status: net_ni.sv + chip wiring +
-TBs DONE and passing (spi_net_engine_tb, chip_quiescence_tb, full suite
-17/17); switch/*.sv are DRAFT-UNVERIFIED (see file headers); switch_fabric_tb
+TBs DONE and passing (spi_net_engine_tb, chip_quiescence_tb, full suite);
+switch/*.sv are DRAFT-UNVERIFIED (see file headers); switch_fabric_tb
 is task 5's remaining item.
 Area is not the primary justification for v3; the primary justifications
-are (a) 6 pads, (b) the async-PHY/CDC verification surface moves out of
+are (a) 2 freed pads, (b) the async-PHY/CDC verification surface moves out of
 silicon, (c) transport flexibility (§1). The estimate is replaced by a
 measured number the moment task 2 lands — use the command above and
 **pass `chparam -set MAX_PAYLOAD_WORDS 6`** (the RTL default is 30 and

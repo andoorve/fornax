@@ -182,14 +182,18 @@ module fpu #(parameter ENABLE_MUL = 1) (
   generate if (ENABLE_MUL) begin : g_mul
     logic [23:0] m1_q;
     logic [15:0] m2_q;
-    logic [55:0] mul_acc_q;
-    logic [31:0] ppi;
+    logic [47:0] mul_acc_q;
+    logic [23:0] mul_a;
     logic [7:0]  mul_dig;
+    logic [31:0] ppi;
     logic [47:0] prod;
     // 24x24 = 3 Horner chunks of 8 bits, MSB first: issue=d2, M1=d1, M2=d0
-    assign mul_dig = (state_q == S_M1) ? m2_q[15:8] : m2_q[7:0];
-    assign ppi     = m1_q * mul_dig;
-    assign prod    = mul_acc_q[47:0];
+    // Shared single 24x8 multiplier across all 3 cycles.
+    assign mul_a   = (state_q == S_IDLE) ? m1        : m1_q;
+    assign mul_dig = (state_q == S_IDLE) ? m2[23:16]
+                   : (state_q == S_M1)   ? m2_q[15:8] : m2_q[7:0];
+    assign ppi     = mul_a * mul_dig;
+    assign prod    = mul_acc_q;
     assign mul_frac = prod[47] ? prod[47:24] : prod[46:23];
     assign mul_g    = prod[47] ? prod[23] : prod[22];
     assign mul_r    = prod[47] ? prod[22] : prod[21];
@@ -201,9 +205,9 @@ module fpu #(parameter ENABLE_MUL = 1) (
       end else if (state_q == S_IDLE && start && is_mul) begin
         m1_q      <= m1;
         m2_q      <= m2[15:0];   // chunks 1-2; chunk 0 consumed live at issue
-        mul_acc_q <= m1 * m2[23:16];   // chunk 0 in the issue cycle
+        mul_acc_q <= {{16{1'b0}}, ppi};
       end else if (state_q == S_M1 || state_q == S_M2) begin
-        mul_acc_q <= (mul_acc_q << 8) + {{24{1'b0}}, ppi};
+        mul_acc_q <= {mul_acc_q[39:0], 8'b0} + {{16{1'b0}}, ppi};
       end
     end
   end else begin : g_no_mul

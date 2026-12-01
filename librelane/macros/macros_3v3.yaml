@@ -95,7 +95,7 @@ MACROS:
       "*_ss_125C_*":
         - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram512x8m8wm1__ss_125C_3v00.lib
     instances:
-      # Cluster 0 (Left): Shared SMEM0 for Cores 0-1 at Y=1767 (flush to PDN core-ring halo (top 2042.9, ring inner 2058))
+      # Cluster 0 (Left): Shared SMEM0 for Cores 0-1 at Y=1721 (flush to PDN core-ring halo (top 2042.9, ring inner 2058))
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
         location: [480, 1721]
         orientation: N
@@ -108,7 +108,7 @@ MACROS:
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
         location: [1470, 1721]
         orientation: N
-      # Cluster 1 (Right): Shared SMEM1 for Cores 2-3 at Y=1767 (flush to PDN core-ring halo (top 2042.9, ring inner 2058))
+      # Cluster 1 (Right): Shared SMEM1 for Cores 2-3 at Y=1721 (flush to PDN core-ring halo (top 2042.9, ring inner 2058))
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
         location: [2070, 1721]
         orientation: N

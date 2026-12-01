@@ -727,7 +727,9 @@ module datapath #(
   logic [1:0] pick_rank;
 
   // Packed observability alias (unpacked arrays don't reach the VCD)
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [NUM_ARB_PORTS*ESC_W-1:0] esc_wait_bus;
+  /* verilator lint_on UNUSEDSIGNAL */
   always_comb begin
     for (int p = 0; p < NUM_ARB_PORTS; p++)
       esc_wait_bus[p*ESC_W +: ESC_W] = esc_wait[p];

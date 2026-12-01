@@ -1,14 +1,12 @@
 `default_nettype none `timescale 1ns / 1ps
 
 // Unit testbench for net_ni (v3 chip-side NI, NET_SWITCH_PLAN.md):
-// CFG/NET_ID, status/poll, TX push contract + READ stream, RX WRITE
-// contract + commit + pop, round-robin among queued cores, ENABLE
-// gating, aborted-frame atomicity, re-push restart, over-read desync,
-// and quiesce cleanup.
-//
-// The tb is the switch: it is SPI master on an independent (detuned)
-// oscillator, drives one cs_n frame per operation. Frame layout: word 0
-// CMD, word 1 bubble (switch ignores MISO), words 2.. op data.
+// CFG/NET_ID, status/poll, TX push contract + READ stream (incl. CRC-16),
+// RX WRITE contract + commit + pop, round-robin among queued cores,
+// ENABLE & LINK_OK gating (TX + RX), slow sclk (< clk/2), gated sclk,
+// OP_READ non-zero MOSI / s_null safety, bad-header OP_WRITE rejection,
+// fast-pop no-duplicate-commit, aborted-frame atomicity, re-push restart,
+// over-read desync, and quiesce cleanup.
 module spi_net_engine_tb;
 
   localparam MAXP = 6;
@@ -19,8 +17,17 @@ module spi_net_engine_tb;
   logic rst_n = 1'b0;
   always #10 clk = ~clk;            // 50 MHz chip clock
 
-  logic sclk = 1'b0;
-  always #10.2 sclk = ~sclk;        // ~49 MHz switch oscillator (detuned)
+  // Switch SPI clock: supports free-running detuned (~49 MHz), slow (10 MHz),
+  // and frame-gated (stopped between frames) modes.
+  real  sclk_half   = 10.2;         // ~49 MHz default (detuned vs 50 MHz)
+  logic sclk_gated  = 1'b0;
+  logic sclk_run    = 1'b0;
+  logic sclk        = 1'b0;
+  always begin
+    #(sclk_half);
+    if (!sclk_gated || sclk_run) sclk = ~sclk;
+    else sclk = 1'b0;
+  end
 
   logic       cs_n = 1'b1;
   logic       mosi = 1'b0;
@@ -53,30 +60,29 @@ module spi_net_engine_tb;
       .spi_s_cs_n    (cs_n),
       .spi_s_miso    (miso),
       .spi_s_miso_oe (miso_oe),
-      .core_req    (core_req),
-      .core_id     (core_id),
-      .core_we     (core_we),
-      .core_addr   (core_addr),
-      .core_wdata  (core_wdata),
-      .core_rdata  (core_rdata),
-      .core_ready  (core_ready),
-      .quiesce_i   (quiesce),
-      .quiescent_o (quiescent),
-      .host_we     (host_we),
-      .host_sel    (host_sel),
-      .host_wdata  (host_wdata),
-      .cfg_rdata   (cfg_rdata),
-      .ctrl_rdata  (ctrl_rdata)
+      .core_req      (core_req),
+      .core_id       (core_id),
+      .core_we       (core_we),
+      .core_addr     (core_addr),
+      .core_wdata    (core_wdata),
+      .core_rdata    (core_rdata),
+      .core_ready    (core_ready),
+      .quiesce_i     (quiesce),
+      .quiescent_o   (quiescent),
+      .host_we       (host_we),
+      .host_sel      (host_sel),
+      .host_wdata    (host_wdata),
+      .cfg_rdata     (cfg_rdata),
+      .ctrl_rdata    (ctrl_rdata)
   );
 
   // ------------------------------------------------------------------
   // switch-side bit pump. Chip samples MOSI at each sclk rising edge;
-  // the bit for edge n is driven at the negedge before it. Frame
-  // relative: negedge 0 asserts cs_n and drives CMD bit31.
+  // the bit for edge n is driven at the negedge before it.
   // ------------------------------------------------------------------
   reg [40*32-1:0] drv_bits;   // flat driven bits, word k = [32*k +: 32]
   reg [40*32-1:0] cap_bits;   // flat captured bits (same layout)
-  integer         cap_words;  // words captured
+  integer         cap_words;
 
   task spi_frame(input [1:0] op, input integer nwords, input [40*32-1:0] words);
     integer n;
@@ -84,31 +90,36 @@ module spi_net_engine_tb;
     begin
       drv_bits = words;
       drv_bits[31:0] = {30'b0, op};   // word 0 = CMD
-      @(negedge sclk);
-      cs_n = 1'b0;
-      mosi = drv_bits[40*32-1];       // flat bit 0 = word0 bit31
+      if (sclk_gated) begin
+        sclk_run = 1'b0;
+        #(sclk_half);
+        cs_n = 1'b0;
+        mosi = drv_bits[31];          // word 0 bit 31
+        #(sclk_half);
+        sclk_run = 1'b1;
+      end else begin
+        @(negedge sclk);
+        cs_n = 1'b0;
+        mosi = drv_bits[31];          // word 0 bit 31
+      end
       for (n = 1; n <= 32*nwords; n++) begin
         @(negedge sclk);
-        // capture launched at the posedge inside (negedge n-1, negedge n):
-        // chip output flat bit n-1, which lives in word (n-1)/32
         w = (n-1) / 32;
         b = 31 - ((n-1) % 32);
         cap_bits[32*w + b] = miso;
-        // drive flat bit n
         w = n / 32;
         b = 31 - (n % 32);
-        mosi = drv_bits[32*w + b];
+        mosi = (w < nwords) ? drv_bits[32*w + b] : 1'b0;
       end
-      // (the loop's n=32*nwords iteration already captured the last bit;
-      //  an extra capture here would sample after cs_n rises and clobber
-      //  the last word's bit0 with the next word's bit31)
       cs_n = 1'b1;
       mosi = 1'b0;
-      repeat (2) @(negedge sclk);
+      if (sclk_gated) begin
+        sclk_run = 1'b0;
+        #(4 * sclk_half);
+      end else begin
+        repeat (2) @(negedge sclk);
+      end
       cap_words = nwords;
-      $display("SPIF: op=%0d words=%0d", op, nwords);
-      for (w = 0; w < nwords; w++)
-        $display("  drv[%0d]=%h  cap[%0d]=%h", w, drv_bits[32*w +: 32], w, cap_bits[32*w +: 32]);
     end
   endtask
 
@@ -143,13 +154,21 @@ module spi_net_engine_tb;
     end
   endtask
 
+  task set_enable(input logic en);
+    begin
+      @(posedge clk); host_we <= 1'b1; host_sel <= 1'b1; host_wdata <= {31'b0, en};
+      @(posedge clk); host_we <= 1'b0;
+      repeat (2) @(posedge clk);
+    end
+  endtask
+
   integer errors = 0;
   reg [31:0] cw;
-  task automatic chk(input [127:0] what, input [31:0] got, input [31:0] exp);
+  task automatic chk(input [255:0] what, input [31:0] got, input [31:0] exp);
     begin
       if (got !== exp) begin
         errors = errors + 1;
-        $display("[FAIL] %0s @ %0t: got %0d exp %0d", what, $time, got, exp);
+        $display("[FAIL] %0s @ %0t: got %h exp %h", what, $time, got, exp);
       end
     end
   endtask
@@ -173,8 +192,20 @@ module spi_net_engine_tb;
     end
   endfunction
 
-  // packet builder: header w0, SRC w1, payload w2..
-  // packet placed at frame words 2.. (word 0 = CMD, word 1 = bubble)
+  // Verify CRC-16 word at cap_word(2 + 2 + len) over stream words 0..(len+1)
+  task automatic chk_read_crc(input [255:0] what, input integer len);
+    integer k;
+    reg [15:0] exp_crc;
+    begin
+      exp_crc = 16'hFFFF;
+      for (k = 0; k < len + 2; k++)
+        exp_crc = crc_step32(exp_crc, cap_word(2 + k));
+      chk(what, cap_word(2 + len + 2), {exp_crc, 16'h0});
+    end
+  endtask
+
+  // packet builder: header w0, SRC w1, payload w2.., CRC last
+  // placed at frame words 2.. (word 0 = CMD, word 1 = bubble)
   function [40*32-1:0] mkpkt(input [15:0] dst, input [3:0] msk,
                              input [15:0] src, input [9:0] len);
     integer i;
@@ -196,12 +227,12 @@ module spi_net_engine_tb;
   endfunction
 
   integer i;
-  reg [31:0] r, s;
+  reg [31:0] r;
+  reg [40*32-1:0] tx_pat;
 
   initial begin
     $dumpfile("tb/spi_net_engine_tb.vcd");
     $dumpvars(0, spi_net_engine_tb);
-    // reset
     repeat (4) @(posedge clk);
     rst_n = 1'b1;
     repeat (4) @(posedge clk);
@@ -220,56 +251,50 @@ module spi_net_engine_tb;
     chk("cfg: LINK_ERRS", r[23:16], 8'd7);
 
     // ------------------------------------------------------------
-    // 2. host ENABLE=1 via mailbox sideband; ctrl_rdata mirrors
-    // ------------------------------------------------------------
-    @(posedge clk); host_we <= 1'b1; host_sel <= 1'b1; host_wdata <= 32'h1;
-    @(posedge clk); host_we <= 1'b0;
-    repeat (2) @(posedge clk);
-    chk("enable: ctrl_rdata", ctrl_rdata[0], 1'b1);
-
-    // ------------------------------------------------------------
-    // 3. TX: core 0 pushes a full packet, POLL reports it, READ streams it
+    // 2. ENABLE=0 gates TX (POLL must report pending=0, READ returns 0
+    //    and leaves queued packet intact)
     // ------------------------------------------------------------
     core_write(2'd0, 3'd2, {2'b10, 16'd7, 4'b0010, 10'd6});  // word 0
-    core_write(2'd0, 3'd2, {16'hBEEF, 2'd0, 14'b0});          // word 1 (SRC)
+    core_write(2'd0, 3'd2, {16'hBEEF, 2'd0, 14'b0});         // word 1 (SRC)
     for (i = 0; i < 6; i++)
-      core_write(2'd0, 3'd2, 32'h1234_0000 + 32'(i));          // payload
-    core_read(2'd0, 3'd1, r);
-    chk("tx: TX_FREE after push", r[1], 1'b0);
-
-    // debounce: not eligible until 16 clk quiet
+      core_write(2'd0, 3'd2, 32'h1234_0000 + 32'(i));
+    repeat (20) @(posedge clk);
     spi_frame(2'd0, 3, '0);
     cw = cap_word(2);
-    chk("tx: pending (pushes exceeded debounce)", cw[10:0], 11'd9);
-    repeat (20) @(posedge clk);
+    chk("disabled: POLL pending=0", cw[10:0], 11'd0);
+    chk("disabled: POLL enabled=0", cw[18], 1'b0);
+    spi_frame(2'd1, 5, '0);
+    chk("disabled: READ yields 0", cap_word(2), 32'h0);
+    core_read(2'd0, 3'd1, r);
+    chk("disabled: TX still queued", r[1], 1'b0);
+
+    // ------------------------------------------------------------
+    // 3. host ENABLE=1; POLL reports pending=9, READ streams + CRC-16
+    // ------------------------------------------------------------
+    set_enable(1'b1);
+    chk("enable: ctrl_rdata", ctrl_rdata[0], 1'b1);
+    core_read(2'd0, 3'd1, r);
+    chk("enable: clears LINK_ERRS", r[23:16], 8'd0);
 
     spi_frame(2'd0, 3, '0);
-    $display("DBGP pick=%0d pp=%0d len0=%0d cap2=%h", dut.tx_pick, dut.pick_pending, dut.t_len[0], cap_word(2));
     cw = cap_word(2);
     chk("tx: pending", cw[10:0], 11'd9);
-    cw = cap_word(2);
     chk("tx: pick", cw[12:11], 2'd0);
-    cw = cap_word(2);
     chk("tx: rx_free", cw[16:13], 4'b1111);
-    cw = cap_word(2);
     chk("tx: enabled", cw[18], 1'b1);
-    cw = cap_word(2);
     chk("tx: link_ok", cw[17], 1'b1);
 
-    // READ: switch clocks 2 + LEN words from word 2
     spi_frame(2'd1, 11, '0);
     cw = cap_word(2);
     chk("tx: stream hdr MAGIC", cw[31:30], 2'b10);
-    cw = cap_word(2);
     chk("tx: stream hdr LEN", cw[9:0], 10'd6);
-    cw = cap_word(2);
     chk("tx: stream hdr dst", cw[29:14], 16'd7);
-    cw = cap_word(2);
     chk("tx: stream hdr msk", cw[13:10], 4'b0010);
     cw = cap_word(3);
     chk("tx: stream SRC", cw[31:16], 16'hBEEF);
     chk("tx: stream pay0", cap_word(4), 32'h1234_0000);
     chk("tx: stream pay5", cap_word(9), 32'h1234_0005);
+    chk_read_crc("tx: stream CRC-16 (LEN=6)", 6);
     core_read(2'd0, 3'd1, r);
     chk("tx: TX_FREE after READ", r[1], 1'b1);
 
@@ -293,12 +318,15 @@ module spi_net_engine_tb;
     chk("rx: c1 still avail", r[0], 1'b1);
 
     // ------------------------------------------------------------
-    // 5. RR among queued cores: push on cores 1 and 2, poll picks 1 then 2
+    // 5. RR + non-zero MOSI on last word of OP_READ must NOT re-decode
+    //    CMD or steal core 2's queued packet; check CRC on both
     // ------------------------------------------------------------
     core_write(2'd1, 3'd2, {2'b10, 16'd9, 4'b0001, 10'd2});
     core_write(2'd1, 3'd2, 32'h0);
     core_write(2'd1, 3'd2, 32'hDEAD_0001);
     core_write(2'd1, 3'd2, 32'hDEAD_0002);
+    // Debounce check: immediately after last push, core 1 is not yet eligible
+    chk("debounce: c1 not eligible at age 0", dut.tx_elig[1], 1'b0);
     core_write(2'd2, 3'd2, {2'b10, 16'd9, 4'b0001, 10'd2});
     core_write(2'd2, 3'd2, 32'h0);
     core_write(2'd2, 3'd2, 32'hCAFE_0001);
@@ -307,35 +335,136 @@ module spi_net_engine_tb;
     spi_frame(2'd0, 3, '0);
     cw = cap_word(2);
     chk("rr: pick c1", cw[12:11], 2'd1);
-    spi_frame(2'd1, 5, '0);
-    chk("rr: c1 pay", cap_word(4), 32'hDEAD_0001);
+    // Drive MOSI = OP_READ (32'h1) on word 6 (CRC word) to test re-decode bug
+    tx_pat = '0;
+    tx_pat[6*32 +: 32] = 32'h0000_0001;
+    spi_frame(2'd1, 7, tx_pat);
+    chk("rr: c1 pay0", cap_word(4), 32'hDEAD_0001);
+    chk("rr: c1 pay1", cap_word(5), 32'hDEAD_0002);
+    chk_read_crc("rr: c1 CRC-16 (LEN=2)", 2);
+    repeat (4) @(posedge clk);
+    chk("rr: op_active idle after READ", dut.op_active, 1'b0);
+    // Core 2 MUST still be queued and picked next
     spi_frame(2'd0, 3, '0);
     cw = cap_word(2);
-    chk("rr: pick c2", cw[12:11], 2'd2);
-    spi_frame(2'd1, 7, '0);              // drain core 2
-    cw = cap_word(4);
-    chk("rr: c2 pay", cw, 32'hCAFE_0001);
+    chk("rr: pick c2 (not stolen)", cw[12:11], 2'd2);
+    chk("rr: c2 pending=5", cw[10:0], 11'd5);
+    spi_frame(2'd1, 7, '0);
+    chk("rr: c2 pay0", cap_word(4), 32'hCAFE_0001);
+    chk("rr: c2 pay1", cap_word(5), 32'hCAFE_0002);
+    chk_read_crc("rr: c2 CRC-16 (LEN=2)", 2);
     core_read(2'd2, 3'd1, r);
     chk("rr: c2 freed", r[1], 1'b1);
 
     // ------------------------------------------------------------
-    // 6. ENABLE=0: WRITE discarded (no commit, no counter)
+    // 6. s_null OP_READ must NOT clobber an unrelated core's partial TX
     // ------------------------------------------------------------
-    @(posedge clk); host_we <= 1'b1; host_sel <= 1'b1; host_wdata <= 32'h0;
-    @(posedge clk); host_we <= 1'b0;
-    repeat (2) @(posedge clk);
+    // Start partial TX on core 2 (the last s_core!)
+    core_write(2'd2, 3'd2, {2'b10, 16'd11, 4'b0001, 10'd0});  // LEN=0 (2 words)
+    spi_frame(2'd1, 7, '0);   // s_null READ (nothing queued)
+    chk("s_null: returns 0", cap_word(2), 32'h0);
+    // Finish core 2's LEN=0 packet and read it back
+    core_write(2'd2, 3'd2, 32'h4321_0000);
+    repeat (20) @(posedge clk);
+    spi_frame(2'd0, 3, '0);
+    cw = cap_word(2);
+    chk("s_null: c2 partial survived (pending=3)", cw[10:0], 11'd3);
+    spi_frame(2'd1, 5, '0);
+    chk("s_null: c2 LEN=0 SRC", cap_word(3), 32'h4321_0000);
+    chk_read_crc("s_null: c2 CRC-16 (LEN=0)", 0);
+
+    // ------------------------------------------------------------
+    // 7. Slow sclk (10 MHz < clk/2): OP_READ must not zero xc_word
+    // ------------------------------------------------------------
+    sclk_half = 50.0;  // 10 MHz
+    core_write(2'd0, 3'd2, {2'b10, 16'd8, 4'b0100, 10'd2});
+    core_write(2'd0, 3'd2, 32'h55AA_0000);
+    core_write(2'd0, 3'd2, 32'h1122_3344);
+    core_write(2'd0, 3'd2, 32'h5566_7788);
+    repeat (20) @(posedge clk);
+    spi_frame(2'd1, 7, '0);
+    chk("slow_sclk: hdr", cap_word(2), {2'b10, 16'd8, 4'b0100, 10'd2});
+    chk("slow_sclk: src", cap_word(3), 32'h55AA_0000);
+    chk("slow_sclk: pay0", cap_word(4), 32'h1122_3344);
+    chk("slow_sclk: pay1", cap_word(5), 32'h5566_7788);
+    chk_read_crc("slow_sclk: CRC-16", 2);
+
+    // ------------------------------------------------------------
+    // 8. Fast core RX pop during slow CRC word must NOT double-commit
+    //    on fr_end (sclk still 10 MHz -> 32 sclk CRC = 3200ns >> pop time)
+    // ------------------------------------------------------------
+    fork
+      begin
+        spi_frame(2'd2, 7, mkpkt(16'd5, 4'b0001, 16'd4, 10'd2));
+      end
+      begin
+        // Wait until core 0 sees RX_AVAIL (before CRC word / fr_end), pop all 4 words
+        r = 32'd0;
+        while (!r[0]) core_read(2'd0, 3'd1, r);
+        for (i = 0; i < 4; i++) core_read(2'd0, 3'd3, r);
+      end
+    join
+    repeat (5) @(posedge clk);
+    core_read(2'd0, 3'd1, r);
+    chk("fast_pop: no duplicate commit on fr_end", r[0], 1'b0);
+
+    // ------------------------------------------------------------
+    // 9. Frame-gated sclk (stopped between frames): back-to-back frames
+    // ------------------------------------------------------------
+    sclk_half  = 10.2;
+    sclk_gated = 1'b1;
+    core_write(2'd3, 3'd2, {2'b10, 16'd12, 4'b0001, 10'd1});
+    core_write(2'd3, 3'd2, 32'hABCD_0000);
+    core_write(2'd3, 3'd2, 32'h9988_7766);
+    repeat (20) @(posedge clk);
+    spi_frame(2'd0, 3, '0);
+    cw = cap_word(2);
+    chk("gated_sclk: POLL pending=4", cw[10:0], 11'd4);
+    spi_frame(2'd1, 6, '0);
+    chk("gated_sclk: READ pay0", cap_word(4), 32'h9988_7766);
+    chk_read_crc("gated_sclk: READ CRC-16", 1);
+    spi_frame(2'd2, 6, mkpkt(16'd5, 4'b1000, 16'd9, 10'd1));
+    core_read(2'd3, 3'd1, r);
+    chk("gated_sclk: WRITE committed", r[0], 1'b1);
+    for (i = 0; i < 3; i++) core_read(2'd3, 3'd3, r);
+    sclk_gated = 1'b0;
+
+    // ------------------------------------------------------------
+    // 10. Bad-header OP_WRITE (bad MAGIC or LEN > MAXP) rejected
+    // ------------------------------------------------------------
+    tx_pat = mkpkt(16'd5, 4'b0100, 16'd2, 10'd2);
+    tx_pat[2*32 +: 32] = {2'b01, 16'd5, 4'b0100, 10'd2};   // bad MAGIC
+    spi_frame(2'd2, 7, tx_pat);
+    core_read(2'd2, 3'd1, r);
+    chk("bad_write: bad MAGIC rejected", r[0], 1'b0);
+
+    tx_pat = '0;
+    tx_pat[2*32 +: 32] = {2'b10, 16'd5, 4'b0100, 10'd9};   // LEN > MAXP
+    spi_frame(2'd2, 13, tx_pat);
+    core_read(2'd2, 3'd1, r);
+    chk("bad_write: LEN>MAXP rejected", r[0], 1'b0);
+
+    // ------------------------------------------------------------
+    // 11. ENABLE=0: WRITE discarded; LINK_OK=0: WRITE & TX blocked
+    // ------------------------------------------------------------
+    set_enable(1'b0);
     spi_frame(2'd2, 11, mkpkt(16'd5, 4'b0100, 16'd2, 10'd6));
     core_read(2'd2, 3'd1, r);
     chk("disabled: no RX_AVAIL", r[0], 1'b0);
 
+    // LINK_OK=0 with ENABLE=1
+    set_enable(1'b1);
+    spi_frame(2'd3, 4, {32'h0, {1'b0, 1'b0, 14'd1, 16'd5}, 32'h0, 32'h0});
+    spi_frame(2'd2, 11, mkpkt(16'd5, 4'b0100, 16'd2, 10'd6));
+    core_read(2'd2, 3'd1, r);
+    chk("link_down: no RX_AVAIL", r[0], 1'b0);
+    // restore LINK_OK=1
+    spi_frame(2'd3, 4, {32'h0, {1'b1, 1'b0, 14'd1, 16'd5}, 32'h0, 32'h0});
+
     // ------------------------------------------------------------
-    // 7. aborted WRITE (cs_n mid-frame): no commit
+    // 12. aborted WRITE (cs_n mid-frame): no commit
     // ------------------------------------------------------------
-    @(posedge clk); host_we <= 1'b1; host_sel <= 1'b1; host_wdata <= 32'h1;
-    @(posedge clk); host_we <= 1'b0;
-    // send only 5 of 8 words then abort
     begin
-      // drive CMD + bubble + 5 of 8 data words, then cut the frame
       reg [40*32-1:0] pkt;
       integer n, w2, b2;
       pkt = mkpkt(16'd5, 4'b0100, 16'd2, 10'd6);
@@ -343,21 +472,22 @@ module spi_net_engine_tb;
       drv_bits[31:0] = {30'b0, 2'd2};
       @(negedge sclk);
       cs_n = 1'b0;
-      mosi = drv_bits[31];               // CMD bit31
-      for (n = 1; n < 32*7; n++) begin   // 7 words driven, frame cut early
+      mosi = drv_bits[31];
+      for (n = 1; n < 32*7; n++) begin
         @(negedge sclk);
         w2 = n / 32; b2 = 31 - (n % 32);
         mosi = drv_bits[32*w2 + b2];
       end
       @(negedge sclk);
       cs_n = 1'b1;
+      mosi = 1'b0;
     end
     repeat (10) @(posedge clk);
     core_read(2'd2, 3'd1, r);
     chk("abort: no RX_AVAIL", r[0], 1'b0);
 
     // ------------------------------------------------------------
-    // 8. bad-LEN word 0 ignored; re-push word 0 restarts
+    // 13. bad-LEN word 0 ignored; re-push word 0 restarts
     // ------------------------------------------------------------
     core_write(2'd3, 3'd2, {2'b10, 16'd3, 4'b1000, 10'd63}); // LEN > MAXP
     repeat (20) @(posedge clk);
@@ -373,15 +503,16 @@ module spi_net_engine_tb;
     core_write(2'd3, 3'd2, 32'hF00D_0003);
     core_write(2'd3, 3'd2, 32'hF00D_0004);
     repeat (20) @(posedge clk);
-    spi_frame(2'd1, 5, '0);
+    spi_frame(2'd1, 7, '0);
     cw = cap_word(2);
     chk("rep: dst is re-push", cw[29:14], 16'd4);
-    chk("rep: payload", cap_word(4), 32'hF00D_0003);
+    chk("rep: payload0", cap_word(4), 32'hF00D_0003);
+    chk("rep: payload1", cap_word(5), 32'hF00D_0004);
+    chk_read_crc("rep: CRC-16", 2);
 
     // ------------------------------------------------------------
-    // 9. over-read desync: core 1 pops 10 reads (2 extra) on its c1
-    //    packet from test 4 -> eats next header; next WRITE commits and
-    //    the counter self-heals
+    // 14. over-read desync: core 1 pops 10 reads (2 extra) on its c1
+    //     packet from test 4 -> eats next header; next WRITE commits
     // ------------------------------------------------------------
     for (i = 0; i < 10; i++) core_read(2'd1, 3'd3, r);
     core_read(2'd1, 3'd1, r);
@@ -389,16 +520,13 @@ module spi_net_engine_tb;
     spi_frame(2'd2, 11, mkpkt(16'd6, 4'b0010, 16'd3, 10'd6));
     core_read(2'd1, 3'd1, r);
     chk("overread: RX_AVAIL after commit", r[0], 1'b1);
-    // first 2 reads return stale garbage (desync), then resync
-    core_read(2'd1, 3'd3, r);   // eats word0 (desynced)
-    core_read(2'd1, 3'd3, r);   // eats word1
     core_read(2'd1, 3'd3, r);
-    // q_rem underflowed to 14: read ptr = 8-14 wraps to 2 -> payload idx 0
-    // is skipped; the desync self-heals after the counter wraps (v2 §6)
+    core_read(2'd1, 3'd3, r);
+    core_read(2'd1, 3'd3, r);
     chk("overread: resync (wrapped)", r, 32'hA5A5_0002);
 
     // ------------------------------------------------------------
-    // 10. quiesce: deliveries discarded, quiescent asserts
+    // 15. quiesce: deliveries discarded, quiescent asserts
     // ------------------------------------------------------------
     quiesce = 1'b1;
     repeat (10) @(posedge clk);
@@ -416,7 +544,7 @@ module spi_net_engine_tb;
   end
 
   initial begin
-    #100000;
+    #500000;
     $display("[FAIL] global timeout");
     $finish;
   end

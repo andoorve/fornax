@@ -96,14 +96,14 @@ module lsu #(
   assign sdram_din   = op_wdata;
 
   // Scratchpad interface signals:
-  //   - 1-cycle store: driven in S_IDLE and committed on the rising clock edge
-  //   - 2-cycle load:  sp_addr driven in S_IDLE (cycle 1) and held from op_addr in S_RESP (cycle 2)
+  //   - 1-cycle store: driven in S_IDLE and committed via TDM input regs
+  //   - 3-cycle load:  sp_addr driven in S_IDLE (cycle 1) and held in S_SPWAIT/S_RESP
   assign sp_addr     = (state == S_IDLE) ? req_addr[SP_ADDR_W+1:2] : op_addr[SP_ADDR_W+1:2];
   assign sp_we       = sp_store_1cyc;
   assign sp_wmask    = req_store_wmask;
   assign sp_wdata    = req_store_wdata;
 
-  // Raw word from scratchpad (in S_RESP of 2-cycle load) or registered SDRAM read data
+  // Raw word from scratchpad (in S_RESP of 3-cycle load) or registered SDRAM read data
   logic [DATA_WIDTH-1:0] raw_rdata;
   assign raw_rdata = op_scratchpad ? sp_rdata : rdata_q;
 
@@ -170,7 +170,7 @@ module lsu #(
             op_addr       <= req_addr;
             op_wmask      <= req_store ? req_store_wmask : 4'b0000;
             op_wdata      <= req_store ? req_store_wdata : {DATA_WIDTH{1'b0}};
-            state         <= req_scratchpad ? (req_store ? S_IDLE : S_SPWAIT) : S_MEM;
+            state         <= req_scratchpad ? S_SPWAIT : S_MEM;
           end
         end
         S_MEM: begin

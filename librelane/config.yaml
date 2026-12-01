@@ -25,12 +25,12 @@ meta:
 
     # Save time during development
     # Enable for sign-off
-    OpenROAD.IRDropReport: null
-    Magic.DRC: null
-    Checker.MagicDRC: null
-    KLayout.XOR: null
-    Netgen.LVS: null
-    Checker.LVS: null
+    # OpenROAD.IRDropReport: null
+    # Magic.DRC: null
+    # Checker.MagicDRC: null
+    # KLayout.XOR: null
+    # Netgen.LVS: null
+    # Checker.LVS: null
 
 DESIGN_NAME: chip_top
 VERILOG_INCLUDE_DIRS:
@@ -39,7 +39,7 @@ VERILOG_FILES:
 - dir::../src/chip_top.sv
 - dir::../src/chip_core.sv
 - dir::../src/datapath.sv
-- dir::../src/net_ring.sv
+- dir::../src/net_ni.sv
 - dir::../src/mailbox.sv
 - dir::../src/spi_slave.sv
 - dir::../src/collective.sv

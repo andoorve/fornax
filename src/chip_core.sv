@@ -20,7 +20,9 @@ module chip_core #(
     output logic [NUM_INPUT_PADS-1:0] input_pu,  // Pull-up
     output logic [NUM_INPUT_PADS-1:0] input_pd,  // Pull-down
 
-    input  logic [NUM_BIDIR_PADS-1:0] bidir_in,   // Input value
+    /* verilator lint_off SYNCASYNCNET */
+    input  logic [NUM_BIDIR_PADS-1:0] bidir_in,   // Input value (bit 43 = spi_s_cs_n async frame reset)
+    /* verilator lint_on SYNCASYNCNET */
     output logic [NUM_BIDIR_PADS-1:0] bidir_out,  // Output value
     output logic [NUM_BIDIR_PADS-1:0] bidir_oe,   // Output enable
     output logic [NUM_BIDIR_PADS-1:0] bidir_cs,   // Input type (0=CMOS Buffer, 1=Schmitt Trigger)
@@ -543,8 +545,7 @@ module chip_core #(
       bidir_oe[48:47] = 2'b00;      // pads 47-48: spare inputs
       bidir_oe[49]    = 1'b0;       // spare: input
       bidir_out[48:45] = 4'b0;
-      bidir_pu[46:43] = 4'b1111;    // idle-high when switch absent
-      bidir_pu[49]    = 1'b1;       // pull-up on the spare pad
+      bidir_pu[49:43] = 7'b111_1111; // pull-ups on link (idle-high) + spare pads 47-49
     end
   end
   assign bidir_cs = '0;

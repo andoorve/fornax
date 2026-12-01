@@ -221,7 +221,11 @@ module decode_tb;
     // FP decode (OP_FP = 7'h53): all valid encodings + illegal no-ops
     check_fp(`F7_FP_ADD, 3'h0, 1'b0, "FADD_S");
     check_fp(`F7_FP_SUB, 3'h0, 1'b0, "FSUB_S");
+`ifdef FPU_HW_MUL
     check_fp(`F7_FP_MUL, 3'h0, 1'b0, "FMUL_S");
+`else
+    check_fp_illegal(`F7_FP_MUL, 3'h0, "FMUL_S disabled");
+`endif
     check_fp(`F7_FP_SGNJ, 3'h0, 1'b0, "FSGNJ_S");
     check_fp(`F7_FP_SGNJ, 3'h1, 1'b0, "FSGNJN_S");
     check_fp(`F7_FP_SGNJ, 3'h2, 1'b0, "FSGNJX_S");

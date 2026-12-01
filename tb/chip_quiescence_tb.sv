@@ -19,8 +19,10 @@ module chip_quiescence_tb;
   logic host_we = 1'b0;
   logic [31:0] host_wdata = 32'd0;
 
-  // Link pads (v3): TB plays the switch. cs_n idle-high; sclk free-runs.
-  logic [51:0] pads = 52'h0;
+  // Link pads (v3): TB plays the switch. cs_n (pad 43) idle-high; sclk free-runs.
+  logic [51:0] pads = 52'h00800_0000_0000;
+  wire  [51:0] bidir_out;
+  wire  [51:0] bidir_oe;
   logic sclk_gen = 1'b0;
   always begin
     #10.2 sclk_gen = ~sclk_gen;
@@ -34,8 +36,8 @@ module chip_quiescence_tb;
       .input_pu (),
       .input_pd (),
       .bidir_in (pads),
-      .bidir_out(),
-      .bidir_oe (),
+      .bidir_out(bidir_out),
+      .bidir_oe (bidir_oe),
       .bidir_cs (),
       .bidir_sl (),
       .bidir_ie (),
@@ -59,8 +61,6 @@ module chip_quiescence_tb;
       @(negedge clk);
       net_req = 1'b0;
       repeat (2) @(negedge clk);
-      $display("DBGPUSH core=%0d w=%h -> len0=%0d cnt0=%0d", core, word,
-               dut.g_hostif.u_net_ni.t_len[0], dut.g_hostif.u_net_ni.t_cnt[0]);
     end
   endtask
 
@@ -71,37 +71,54 @@ module chip_quiescence_tb;
   reg [1279:0] cap_bits;
   reg [31:0] cap;
 
-  task automatic spi_frame(input [1:0] op, input integer nwords);
+  task automatic spi_frame(input [1:0] op, input integer nwords, input [1279:0] tx_words,
+                           input logic check_no_done);
     integer n, w2, b2;
+    reg [1279:0] drv;
     begin
+      drv = tx_words;
+      drv[31:0] = {30'b0, op};
       @(negedge sclk_gen);
       pads[43] = 1'b0;
-      pads[45] = 1'b0;                    // CMD bit31 (op <= 3 -> 0)
+      pads[45] = drv[31];
       for (n = 1; n <= 32*nwords; n++) begin
         @(negedge sclk_gen);
         w2 = (n-1) / 32;
         b2 = 31 - ((n-1) % 32);
-        cap_bits[32*w2 + b2] = pads[44];  // capture flat bit n-1
-        // flat bit 30 = CMD op[1], flat bit 31 = CMD op[0]; rest zeros
-        pads[45] = (n == 30) ? op[1] : (n == 31) ? op[0] : 1'b0;
+        if (bidir_oe[44] !== 1'b1) $fatal(1, "spi_s_miso_oe not driven during frame");
+        cap_bits[32*w2 + b2] = bidir_out[44];  // real chip MISO pad
+        if (check_no_done && dut.g_hostif.cluster_done)
+          $fatal(1, "DONE asserted while READ still in flight");
+        w2 = n / 32;
+        b2 = 31 - (n % 32);
+        pads[45] = (w2 < nwords) ? drv[32*w2 + b2] : 1'b0;
       end
       pads[43] = 1'b1;
+      pads[45] = 1'b0;
       repeat (2) @(negedge sclk_gen);
       cap = cap_bits[32*(nwords-1) +: 32]; // last word captured
     end
   endtask
 
+  task automatic spi_cfg(input [15:0] rank);
+    reg [1279:0] w;
+    begin
+      w = '0;
+      w[2*32 +: 32] = {1'b1, 1'b0, 14'd1, rank};
+      spi_frame(2'd3, 4, w, 1'b0);
+    end
+  endtask
+
   task automatic spi_poll(output [10:0] pending);
     begin
-      spi_frame(2'd0, 3);                 // CMD + bubble + status
-      // bidir_out is unconnected in this tb; read the status word directly
-      pending = dut.g_hostif.u_net_ni.pick_pending;
+      spi_frame(2'd0, 3, '0, 1'b0);       // CMD + bubble + status
+      pending = cap[10:0];                // read real MISO status word
     end
   endtask
 
   task automatic spi_read(input integer total_words);
     begin
-      spi_frame(2'd1, 2 + total_words);   // CMD + bubble + stream
+      spi_frame(2'd1, 2 + total_words, '0, 1'b1);  // CMD + bubble + stream
     end
   endtask
 
@@ -153,9 +170,19 @@ module chip_quiescence_tb;
     if (dut.g_hostif.u_net_ni.t_cnt[1] != 0)
       $fatal(1, "partial TX was not cleared");
 
+    // Switch brings link up (CFG sets LINK_OK=1), but NET is still disabled:
+    // polls must report pending=0 while ENABLE=0.
+    spi_cfg(16'd1);
+    begin
+      reg [10:0] p0;
+      spi_poll(p0);
+      if (p0 != 11'd0) $fatal(1, "POLL reported pending=%0d while ENABLE=0", p0);
+    end
+
     // Enabling the network + switch polls: the queued packet drains only
     // when the switch reads it. DONE must stay low until the read
     // completes (t_sending/t_queued cleared).
+    @(negedge clk);
     host_wdata = 32'd1;
     host_we = 1'b1;
     @(negedge clk);
@@ -168,6 +195,8 @@ module chip_quiescence_tb;
         spi_poll(pending);
         if (pending != 0) begin
           spi_read(pending);
+          if (cap_bits[4*32 +: 32] !== 32'h1234_5678)
+            $fatal(1, "READ payload mismatch over pad: %h", cap_bits[4*32 +: 32]);
         end
         if (pending == 0) break;
         count = count + 1;

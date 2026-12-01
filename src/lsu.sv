@@ -43,9 +43,10 @@ module lsu #(
     input  logic [DATA_WIDTH-1:0] sp_rdata
 );
 
-  localparam logic [1:0] S_IDLE = 2'd0;
-  localparam logic [1:0] S_MEM = 2'd1;
-  localparam logic [1:0] S_RESP = 2'd2;
+  localparam logic [1:0] S_IDLE   = 2'd0;
+  localparam logic [1:0] S_MEM    = 2'd1;
+  localparam logic [1:0] S_RESP   = 2'd2;
+  localparam logic [1:0] S_SPWAIT = 2'd3;  // scratchpad loads: TDM input regs add 1 clk_cpu cycle
 
   logic [           1:0] state;
   logic                  op_store;
@@ -169,7 +170,7 @@ module lsu #(
             op_addr       <= req_addr;
             op_wmask      <= req_store ? req_store_wmask : 4'b0000;
             op_wdata      <= req_store ? req_store_wdata : {DATA_WIDTH{1'b0}};
-            state         <= req_scratchpad ? S_RESP : S_MEM;
+            state         <= req_scratchpad ? (req_store ? S_IDLE : S_SPWAIT) : S_MEM;
           end
         end
         S_MEM: begin
@@ -178,6 +179,11 @@ module lsu #(
             rdata_q     <= sdram_dout;
             state       <= S_RESP;
           end
+        end
+        S_SPWAIT: begin
+          // scratchpad load: input pipeline register captures this cycle;
+          // macro samples the next TDM phase, rdata hold reg follows.
+          state <= S_RESP;
         end
         S_RESP: begin
           state <= S_IDLE;

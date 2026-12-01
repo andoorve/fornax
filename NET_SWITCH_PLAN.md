@@ -195,28 +195,36 @@ re-pushes `NET_ID` when the port returns. The die never reconfigures.
 | 8 | Runtime library: read `NET_ID`, drop rank-write bring-up | `python/` (runtime) |
 
 Expected area effect (vs measured net_ring @ MAX_PAYLOAD_WORDS=6,
-NUM_CORES=4: 1.31 mm², 10,139 DFF, 14,038 mux2): chip-side NI drops to
-~0.35–0.45 mm² (§11) — **−0.9 mm², ~70%**, plus 6 pads, plus the entire
-async-PHY verification surface.
+NUM_CORES=4: **0.40 mm², 3,064 flops, 2,512 mux cells**): chip-side NI drops
+to ~0.25 mm² (§11) — **−0.15 mm², ~38%**, plus 6 pads, plus the entire
+async-PHY verification surface. Note the area case is now *moderate*:
+the 1.31 mm² / 10,139-flop figure once quoted was measured at the RTL
+default `MAX_PAYLOAD_WORDS=30`, not the instantiated 6 — the v3 case rests
+on pads + transport flexibility + verification risk, not on area alone.
 
-## 11. Area comparison (est. before net_ni.sv exists)
+## 11. Area comparison (measured v2 baseline, est. v3)
 
-Measured baseline (`yosys` + mcu7t5v0 tt_025C_1v80, standalone net_ring):
+Measured baseline (`yosys synth` + `dfflibmap`/`abc` + `stat -liberty`,
+mcu7t5v0 tt_025C_1v80, `MAX_PAYLOAD_WORDS=6`, `NUM_CORES=4`):
 
-| Block | Now (net_ring.sv) | v3 chip side (est.) |
+| Block | Now (net_ring.sv, measured) | v3 chip side (est.) |
 |---|---|---|
-| Buffers (TX 4×8w + RX 4×8w = 2048 flops) | ~64 kµm² | ~64 kµm² (kept) |
-| Ingress FIFO + meta queue + deframer/framer/CRC/arbiter state (≈8k flops) | ~575 kµm² | ~0 |
-| Buffer/engine read-write muxing (14k mux2 + 1.6k mux4) | ~513 kµm² | ~160 kµm² (buffer mux only) |
-| Other combinational (hunt, disposition, gap, CDC) | ~155 kµm² | ~40 kµm² |
-| Engine (2 shift regs + counters, ~250 flops) | — | ~18 kµm² |
-| **Total cells** | **1306 kµm² (1.31 mm²)** | **~280–360 kµm² (0.28–0.36 mm²)** |
+| RX queues q_buf 4×8×32 = 1,024 flops | ~65 kµm² | ~65 kµm² (kept) |
+| TX buffers t_buf 4×8×32 = 1,024 flops | ~65 kµm² | ~65 kµm² (kept) |
+| Ingress FIFO 11×32 = 352 flops | ~22 kµm² | ~0 |
+| Deframer/tx-path/meta/counter state ≈ 664 flops | ~42 kµm² | ~18 kµm² (engine: 2 shift regs + counters ≈ 250 flops) |
+| mux2/mux4 (2,512 cells, 94 kµm²) | 94 kµm² | ~66 kµm² (buffer read muxes kept; deframer/demux/arbiter muxes go) |
+| Other combinational (hunt, disposition, gap, CDC) | ~12 kµm² | ~3 kµm² |
+| **Total cells** | **398 kµm² (0.40 mm²)** | **~220–260 kµm² (~0.25 mm²)** |
 
 Context: last full chip_top run (stale, Oct 23): stdcell 2.39 mm², core
-5.0 mm². v3 frees ≈ **1 mm² of a 2.4–5 mm² budget** and the 6 pads. The
-estimate is replaced by a measured number the moment task 2 lands
-(`yosys -p 'read_verilog -sv src/net_ni.sv; synth; stat -liberty
-<mcu7t5v0 tt_025C_1v80>'` — the command used for the baseline).
+5.0 mm². v3 frees ≈ **0.15 mm² of a 2.4–5 mm² budget** and the 6 pads.
+Area is not the primary justification for v3; the primary justifications
+are (a) 6 pads, (b) the async-PHY/CDC verification surface moves out of
+silicon, (c) transport flexibility (§1). The estimate is replaced by a
+measured number the moment task 2 lands — use the command above and
+**pass `chparam -set MAX_PAYLOAD_WORDS 6`** (the RTL default is 30 and
+standalone runs otherwise measure 2.5× the flops and 3.3× the area).
 
 ## 12. Later-swap checklist (the payoff of §1)
 

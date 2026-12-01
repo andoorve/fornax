@@ -6,12 +6,9 @@ meta:
     # Render the layout after sealring insertion
     KLayout.Render: null
 
-    # Post-CTS resizer: pathological runtime fighting scratchpad TDM setup
-    # violations (WNS -11.3ns pre-repair; STA times clk_cpu -> clk_PAD-domain
-    # macro crossings at worst-case edge alignment because the SDC expresses
-    # no TDM phase relation). Buffer insertion cannot fix a constraint
-    # problem; needs set_multicycle_path / phase constraints in the SDC.
-    OpenROAD.ResizerTimingPostCTS: null
+    # (OpenROAD.ResizerTimingPostCTS re-enabled: scratchpad input pipeline
+    # (scratchpad.sv) fixes the clk_cpu->macro 25ns-window violations the
+    # resizer was previously fighting pointlessly.)
     +KLayout.SealRing: KLayout.Render
 
     # Disable KLayout DRC

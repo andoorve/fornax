@@ -177,8 +177,8 @@ module lsu_tb;
         cyc = cyc + 1;
         @(negedge clk);
       end
-      if (cyc !== 2) begin
-        $display("FAIL load_s latency: got %0d exp 2", cyc);
+      if (cyc !== 3) begin
+        $display("FAIL load_s latency: got %0d exp 3 (TDM input pipeline adds 1 cycle)", cyc);
         errors = errors + 1;
       end
       check(resp_data, exp, "load_s");

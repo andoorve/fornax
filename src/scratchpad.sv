@@ -56,6 +56,25 @@ module scratchpad #(
       logic [DATA_WIDTH-1:0] rdata0_hold;
       logic [DATA_WIDTH-1:0] rdata1_hold;
 
+      // Input pipeline (clk_cpu-captured): splits the clk_cpu-launched access
+      // into a 50ns long haul + a short local hop meeting the 25ns TDM sample
+      // window. we_q persists until the port's next access; re-commits are
+      // idempotent (the addr/wdata snapshot updates atomically with we_q).
+      logic [    ADDR_WIDTH-1:0] addr0_q,  addr1_q;
+      logic                      we0_q,    we1_q;
+      logic [(DATA_WIDTH/8)-1:0] wmask0_q, wmask1_q;
+      logic [    DATA_WIDTH-1:0] wdata0_q, wdata1_q;
+
+      always_ff @(posedge clk) begin
+        if (!rst_n) begin
+          addr0_q   <= '0; we0_q    <= 1'b0; wmask0_q <= '0; wdata0_q <= '0;
+          addr1_q   <= '0; we1_q    <= 1'b0; wmask1_q <= '0; wdata1_q <= '0;
+        end else begin
+          addr0_q   <= addr;    we0_q    <= we;    wmask0_q <= wmask;    wdata0_q <= wdata;
+          addr1_q   <= addr1_i; we1_q    <= we1_i; wmask1_q <= wmask1_i; wdata1_q <= wdata1_i;
+        end
+      end
+
       always_ff @(posedge clk_2x) begin
         if (!rst_n) begin
           rdata0_hold <= {DATA_WIDTH{1'b0}};
@@ -68,10 +87,10 @@ module scratchpad #(
       end
 
       assign sram_clk   = clk_2x;
-      assign sram_addr  = clk_div_en ? addr : addr1_i;
-      assign sram_we    = clk_div_en ? we : we1_i;
-      assign sram_wmask = clk_div_en ? wmask : wmask1_i;
-      assign sram_wdata = clk_div_en ? wdata : wdata1_i;
+      assign sram_addr  = clk_div_en ? addr0_q  : addr1_q;
+      assign sram_we    = clk_div_en ? we0_q    : we1_q;
+      assign sram_wmask = clk_div_en ? wmask0_q : wmask1_q;
+      assign sram_wdata = clk_div_en ? wdata0_q : wdata1_q;
 
       assign rdata      = rdata0_hold;
       assign rdata1_o   = rdata1_hold;

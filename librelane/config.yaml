@@ -173,6 +173,12 @@ GRT_RESIZER_HOLD_SLACK_MARGIN: 0.3
 # detailed placement (146 unconverged overlaps). 70% packs above demand with
 # ~30% local slack for legalization.
 PL_TARGET_DENSITY_PCT: 70
+
+# Disable routability-driven GP: its congestion model inflates the density
+# target 0.70 -> 0.8865 mid-flow, re-packing the floor to ~11% local slack and
+# re-stranding detailed placement (GPL-0078/0079 spiral). GRT congestion is
+# the lesser risk; GRT_ALLOW_CONGESTION is already enabled.
+PL_ROUTABILITY_DRIVEN: false
 GRT_ALLOW_CONGESTION: true
 
 # Allow a larger Y displacement

@@ -150,7 +150,7 @@ module collective #(
   endfunction
 
   // Shared single-precision adder for coll.fadd: 3 sequential fadds after group match
-  fpu u_coll_fpu (
+  fpu #(.ENABLE_MUL(0)) u_coll_fpu (
       .clk    (clk),
       .rst_n  (rst_n),
       .start  (fp_start),

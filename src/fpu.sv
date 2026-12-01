@@ -5,7 +5,8 @@
 //   * Single-cycle ops (fsgnj*, fmin/fmax, feq/flt/fle) finish in the issue cycle.
 //     Multi-cycle ops run a small FSM; "start" is the issue cycle, inputs stable:
 //       fadd/fsub : issue = align + add/sub, S_A = normalize + round          (2 cycles)
-//       fmul      : issue = 24x24 multiply,       S_A = extract, S_B = round  (3 cycles)
+//       fmul      : issue = chunk 0, M1/M2 = chunks 1-2 (3x 8-bit Horner),
+//                   S_A = extract, S_B = round                             (5 cycles)
 //       fcvt.*    : issue = convert core,         S_A = round / clamp         (2 cycles)
 //   * Round-to-nearest-even only; subnormals flushed to zero (in and out); NaN
 //     results are canonical 0x7FC00000. No fflags/fcsr.
@@ -21,7 +22,10 @@
 `default_nettype none
 `include "core_defines.svh"
 
-module fpu (
+// shortcut: ENABLE_MUL=0 instances (collective's add-only unit) still accept mul
+// ops but return garbage; the add-only contract must be honored by the caller.
+
+module fpu #(parameter ENABLE_MUL = 1) (
     input  logic        clk,
     input  logic        rst_n,
     input  logic        start,
@@ -33,7 +37,7 @@ module fpu (
     output logic        busy
 );
 
-  localparam logic [1:0] S_IDLE = 2'd0, S_A = 2'd1, S_B = 2'd2;
+  localparam logic [2:0] S_IDLE = 3'd0, S_M1 = 3'd1, S_M2 = 3'd2, S_A = 3'd3, S_B = 3'd4;
   localparam logic [1:0] K_NORM = 2'd0, K_NAN = 2'd1, K_INF = 2'd2, K_ZERO = 2'd3;
 
   // ------------------------------------------------------------------
@@ -156,7 +160,6 @@ module fpu (
   logic        add_sticky_q;  // same-sign path only (diff path carries sticky in sum LSB)
   logic [1:0]  mul_kind_q;
   logic        mul_sign_q;
-  logic [47:0] f_prod_q;
   logic [8:0]  f_exp_q;       // latched e1+e2
   logic        n_sign_q;      // shared normalized record (fmul S_A, i2f issue)
   logic signed [9:0] n_exp_q;
@@ -170,19 +173,45 @@ module fpu (
   logic [31:0] f2i_mag_q;
   logic        f2i_g_q, f2i_r_q, f2i_st_q;
   logic        is_mul_q, is_f2i_q, is_i2f_q;
-  logic [1:0]  state_q;
+  logic [2:0]  state_q;
 
   // --- fmul S_A: extract normalized fields from the latched product ---
-  logic [47:0] prod;
   logic [23:0] mul_frac;
   logic        mul_g, mul_r, mul_s;
   logic signed [9:0] mul_exp;
-  assign prod     = f_prod_q;
-  assign mul_frac = prod[47] ? prod[47:24] : prod[46:23];
-  assign mul_g    = prod[47] ? prod[23] : prod[22];
-  assign mul_r    = prod[47] ? prod[22] : prod[21];
-  assign mul_s    = prod[47] ? |prod[21:0] : |prod[20:0];
-  assign mul_exp  = $signed({1'b0, f_exp_q}) - (prod[47] ? 10'sd126 : 10'sd127);
+  generate if (ENABLE_MUL) begin : g_mul
+    logic [23:0] m1_q;
+    logic [15:0] m2_q;
+    logic [55:0] mul_acc_q;
+    logic [31:0] ppi;
+    logic [7:0]  mul_dig;
+    logic [47:0] prod;
+    // 24x24 = 3 Horner chunks of 8 bits, MSB first: issue=d2, M1=d1, M2=d0
+    assign mul_dig = (state_q == S_M1) ? m2_q[15:8] : m2_q[7:0];
+    assign ppi     = m1_q * mul_dig;
+    assign prod    = mul_acc_q[47:0];
+    assign mul_frac = prod[47] ? prod[47:24] : prod[46:23];
+    assign mul_g    = prod[47] ? prod[23] : prod[22];
+    assign mul_r    = prod[47] ? prod[22] : prod[21];
+    assign mul_s    = prod[47] ? |prod[21:0] : |prod[20:0];
+    assign mul_exp  = $signed({1'b0, f_exp_q}) - (prod[47] ? 10'sd126 : 10'sd127);
+    always_ff @(posedge clk) begin
+      if (!rst_n) begin
+        m1_q <= '0; m2_q <= '0; mul_acc_q <= '0;
+      end else if (state_q == S_IDLE && start && is_mul) begin
+        m1_q      <= m1;
+        m2_q      <= m2[15:0];   // chunks 1-2; chunk 0 consumed live at issue
+        mul_acc_q <= m1 * m2[23:16];   // chunk 0 in the issue cycle
+      end else if (state_q == S_M1 || state_q == S_M2) begin
+        mul_acc_q <= (mul_acc_q << 8) + {{24{1'b0}}, ppi};
+      end
+    end
+  end else begin : g_no_mul
+    assign {mul_frac, mul_g, mul_r, mul_s} = '0;
+    // keep f_exp_q read in this parameterization; value irrelevant (mul ops
+    // never complete on ENABLE_MUL=0 instances)
+    assign mul_exp = $signed({1'b0, f_exp_q}) - 10'sd127;
+  end endgenerate
 
   // --- fcvt int -> float stage A: normalize integer ---
   logic        i2f_sgn;
@@ -244,7 +273,6 @@ module fpu (
       add_sticky_q <= 1'b0;
       mul_kind_q   <= K_NORM;
       mul_sign_q   <= 1'b0;
-      f_prod_q     <= 48'd0;
       f_exp_q      <= 9'd0;
       n_sign_q     <= 1'b0;
       n_exp_q      <= 10'sd0;
@@ -263,8 +291,8 @@ module fpu (
       f2i_st_q     <= 1'b0;
     end else begin
       // FSM advance
-      if (state_q != S_IDLE) state_q <= done ? S_IDLE : state_q + 2'd1;
-      else if (start && is_multi) state_q <= S_A;
+      if (state_q != S_IDLE) state_q <= done ? S_IDLE : state_q + 3'd1;
+      else if (start && is_multi) state_q <= is_mul ? S_M1 : S_A;
 
       if (state_q == S_IDLE && start && is_multi) begin
       is_mul_q <= is_mul;
@@ -318,8 +346,7 @@ module fpu (
         end else begin
           mul_kind_q <= K_NORM;
           mul_sign_q <= s1 ^ sb;
-          f_prod_q   <= m1 * m2;
-          f_exp_q    <= {1'b0, e1} + {1'b0, e2};
+          f_exp_q    <= {1'b0, e1} + {1'b0, e2};   // product accumulates in g_mul
         end
       end else if (is_i2f) begin
         n_sign_q <= i2f_sgn;
@@ -397,9 +424,10 @@ module fpu (
   // ------------------------------------------------------------------
   // Handshake
   // ------------------------------------------------------------------
-  assign done = (state_q == S_IDLE) ? (start && !is_multi)
-              : (state_q == S_A)    ? (!is_mul_q)
-                                    : 1'b1;
+  assign done = (state_q == S_IDLE)               ? (start && !is_multi)
+              : (state_q == S_M1 || state_q == S_M2) ? 1'b0
+              : (state_q == S_A)                     ? (!is_mul_q)
+                                                     : 1'b1;
   assign busy = ((state_q != S_IDLE) && !done) || (state_q == S_IDLE && start && is_multi);
 
   // ------------------------------------------------------------------

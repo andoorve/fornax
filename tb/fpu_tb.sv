@@ -125,18 +125,18 @@ module fpu_tb;
     run_multi(`FP_SUB, NZERO, PZERO, 2, NZERO, "fsub -0-+0 = -0");
     run_multi(`FP_SUB, PINF, PINF, 2, PNAN, "fsub inf-inf = NaN");
 
-    // ---------------- fmul (3 cycles) ----------------
-    run_multi(`FP_MUL, P1_5, P2_0, 3, P3_0, "fmul 1.5*2.0 = 3.0");
-    run_multi(`FP_MUL, N2_5, P1_5, 3, 32'hC0700000, "fmul -2.5*1.5 = -3.75");
-    run_multi(`FP_MUL, P1_0, N1_0, 3, N1_0, "fmul 1*-1 = -1");
-    run_multi(`FP_MUL, PINF, PZERO, 3, PNAN, "fmul inf*0 = NaN");
-    run_multi(`FP_MUL, NINF, N2_0, 3, PINF, "fmul -inf*-2 = inf");
-    run_multi(`FP_MUL, MINN, P2_0, 3, PINF, "fmul overflow -> inf");
-    run_multi(`FP_MUL, TINY, 32'h3E800000, 3, PZERO, "fmul underflow -> FTZ 0");
-    run_multi(`FP_MUL, N2_0, PZERO, 3, NZERO, "fmul -2*0 = -0");
-    run_multi(`FP_MUL, QNAN, P2_0, 3, PNAN, "fmul NaN*2 = canonical NaN");
+    // ---------------- fmul (5 cycles) ----------------
+    run_multi(`FP_MUL, P1_5, P2_0, 5, P3_0, "fmul 1.5*2.0 = 3.0");
+    run_multi(`FP_MUL, N2_5, P1_5, 5, 32'hC0700000, "fmul -2.5*1.5 = -3.75");
+    run_multi(`FP_MUL, P1_0, N1_0, 5, N1_0, "fmul 1*-1 = -1");
+    run_multi(`FP_MUL, PINF, PZERO, 5, PNAN, "fmul inf*0 = NaN");
+    run_multi(`FP_MUL, NINF, N2_0, 5, PINF, "fmul -inf*-2 = inf");
+    run_multi(`FP_MUL, MINN, P2_0, 5, PINF, "fmul overflow -> inf");
+    run_multi(`FP_MUL, TINY, 32'h3E800000, 5, PZERO, "fmul underflow -> FTZ 0");
+    run_multi(`FP_MUL, N2_0, PZERO, 5, NZERO, "fmul -2*0 = -0");
+    run_multi(`FP_MUL, QNAN, P2_0, 5, PNAN, "fmul NaN*2 = canonical NaN");
     // 0.1 * 10.0 -> 1.0 (rounding through the product)
-    run_multi(`FP_MUL, 32'h3DCCCCCD, 32'h41200000, 3, P1_0, "fmul 0.1*10 = 1.0");
+    run_multi(`FP_MUL, 32'h3DCCCCCD, 32'h41200000, 5, P1_0, "fmul 0.1*10 = 1.0");
 
     // ---------------- fcvt int -> float (2 cycles) ----------------
     run_multi(`FP_I2FW, 32'd5, 32'b0, 2, P5_0, "fcvt.s.w 5 -> 5.0");

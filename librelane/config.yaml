@@ -172,7 +172,10 @@ PL_TARGET_DENSITY_PCT: 65
 GRT_ALLOW_CONGESTION: true
 
 # Allow a larger Y displacement
-PL_MAX_DISPLACEMENT_Y: 200
+# 200 -> 320: scratchpad band is 83 rows tall; +/-51 rows left band-edge
+# cells trapped (146 overlaps at 72.6% util). +/-82 rows lets them reach
+# the open sea / top strip.
+PL_MAX_DISPLACEMENT_Y: 320
 
 # Macro placement halos: overlap across 25-29um intra-cluster SRAM gaps
 # so no standard cell rows are cut/trapped between adjacent SRAM macros,

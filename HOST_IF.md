@@ -11,6 +11,8 @@ unchanged.
 
 Chip pins are fixed by the wafer.space bondout. The interface uses pads that
 are currently free (`chip_top.sv`: `NUM_INPUT_PADS=2`, 43 of 52 bidir pads
+— v3 note: mailbox SPI traffic may transit the off-chip switch transparently;
+see NET_SWITCH_PLAN.md §2.3 for the 0x20/0x24 register semantics.
 used by SDRAM, leaving bits 51–43).
 
 | Signal | Pad | Direction (from chip's view) | Notes |

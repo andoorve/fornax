@@ -24,6 +24,13 @@ filled *by the link*. Consequences, all deliberate:
 - No re-rank procedure, no stale-rank failure mode in the die (v2 §4's dance
   dies).
 
+**Bandwidth principle:** the ring/network is a **first-class data path**.
+The v2 note that SPMD bulk "stages through shared SDRAM" is a runtime
+*option*, not a structural assumption of the design; do not size or scope
+the NI on the premise that bulk traffic avoids it. Tight-loop 8-word
+senders are an anticipated workload (the link upgrade ladder, §8, exists
+for exactly this).
+
 ## 2. Chip side
 
 ### 2.1 Pad assignment
@@ -66,7 +73,7 @@ knows the port). Software still never needs its own rank to send.
 | Offset | Name | R/W | Description |
 |---|---|---|---|
 | 0x00 | `NET_ID` | R (cores+host), W (link only) | `WHOAMI`: bits[15:0] rank, [31:16] board/leaf id (0 = unset). Link-written at port assignment (§6); cleared on reset. Cores read at boot — no host round-trip needed. |
-| 0x04 | `NET_STATUS` | R | bit0 `RX_AVAIL`, bit1 `TX_FREE` (calling core's, unchanged), bit2 `LINK_OK` (link-written: switch has assigned this port a rank), [15:8] `RX_DROPS` (local queue overflow only), [23:16] `LINK_ERRS` (CRC/frame errors detected by switch on this port — link-written). Counters saturate. |
+| 0x04 | `NET_STATUS` | R | bit0 `RX_AVAIL`, bit1 `TX_FREE` (calling core's, unchanged), bit2 `LINK_OK` (link-written: switch has assigned this port a rank), [23:16] `LINK_ERRS` (CRC/frame errors detected by switch on this port — link-written). Counters saturate. No `RX_DROPS`: see §7 — the poll-before-write invariant makes chip-side drops unreachable. |
 | 0x08 | `NET_TX_DATA` | W | unchanged contract |
 | 0x0C | `NET_RX_DATA` | R | unchanged contract |
 | 0x10 | — | reserved | |
@@ -143,13 +150,40 @@ re-pushes `NET_ID` when the port returns. The die never reconfigures.
   at next poll).
 - End-to-end SEQ/ACK/NACK software layer (NET_RING.md §5): **unchanged**.
   Header format unchanged, so runtime repair code is untouched.
+- **No chip-side drops.** The link engine is the only writer of `q_buf`,
+  and the switch only sends a WRITE after reading `rx_free` (POLL). Between
+  that POLL and the WRITE, `rx_free` cannot go 1→0 for any core — the only
+  filler is the engine, which writes only on command; core pops only ever
+  free slots. The switch's view of `rx_free` is therefore
+  conservative-correct: it *holds* a packet for a full core instead of
+  sending it. `RX_DROPS` is retired from the die; drops live in the switch
+  (`UNDELIV`, CRC errors, and trunk-transit overflow in the ring-of-stars
+  topology where backpressure is genuinely impossible). A core stuck
+  mid-pop (`rx_free=0` forever) becomes a liveness stall visible at the
+  switch via the software SEQ/ACK timeout, instead of silent data loss on
+  the die — a strictly better failure mode. Verify the invariant in
+  `spi_net_engine_tb.sv` (fill-while-full must be unreachable).
 - Flow control: switch never sends a WRITE when the port's `rx_free` is 0
   (backpressure is free in a polled master/slave star — v2's "no
   backpressure" problem dissolves). Transit priority (v2 §5) dies with the
   transit path.
 
-## 8. Scaling
+## 8. Scaling and bandwidth upgrades
 
+Per-chip link rate at 50 MHz sclk, full duplex: **6.25 MB/s** (32 sclk per
+word) — the limit in *both* NI variants; buffer depth hides latency, it
+cannot raise bandwidth. Upgrade ladder, all switch-side (the word-stream
+contract is rate-agnostic), applied in order of need:
+
+1. **sclk 50 → 100 MHz** → 12.5 MB/s per chip. Chip-side cost: none (the
+   word-boundary toggle rate only doubles to 3.1 MHz, trivial for the
+   2-flop sync). Switch-side cost: fabric timing (nextpnr check).
+2. **Trunk upgrades / more boards** (topology, below).
+
+(DDR clocking and QSPI are known follow-on options but deliberately
+out of scope for this revision.)
+
+Topology ladder:
 - **Flat**: bigger FPGA (HX8K ~45 chips, GW2A-18 ~48 QFN / ~90 BGA, ECP5
   ~90). Same board, parameterized ports. Hard ceiling ~90.
 - **Ring of stars** (target growth path): each switch board gets a trunk
@@ -157,9 +191,8 @@ re-pushes `NET_ID` when the port returns. The die never reconfigures.
   between boards). UP5K: 32 (chips) + 6 (trunk) = 38 ✓ (host uplink then
   hangs off switch0's trunk). Boards form a ring; a board's trunk side is
   just another client of `fwd_core.sv` — NET_RING.md §2–§7 applies verbatim
-  between boards. 8 boards × 8 chips = 64 chips; trunk = 12.5 MB/s shared
-  (upgrade: DDR strb = 25 MB/s, §8 of v2). Wire the 6-pin trunk header
-  into the first board revision even if unpopulated.
+  between boards. 8 boards × 8 chips = 64 chips; trunk = 12.5 MB/s shared. Wire the 6-pin
+  trunk header into the first board revision even if unpopulated.
 - **3 levels**: same trick again (ring of rings), but trunk bandwidth and
   hop latency degrade multiplicatively — stop at 2 levels. Beyond ~64
   chips with all-to-all traffic: fat-tree with rank→port route tables
@@ -204,6 +237,24 @@ on pads + transport flexibility + verification risk, not on area alone.
 
 ## 11. Area comparison (measured v2 baseline, est. v3)
 
+### 11a. v3 vs v3b (streaming NI) — recorded decision
+
+A deeper-shrink variant ("v3b") was evaluated: replace the 8-word TX
+buffers and RX queues with 2-word streaming FIFOs, dropping the NI to
+~0.03–0.05 mm² (~350–450 flops). **Rejected for v3, kept on file as a
+pure area option.** Analysis: v3 and v3b have *identical* sustained
+throughput (6.25 MB/s per chip — the SPI link is the limit in both; buffer
+depth hides latency, it does not create bandwidth). The only difference is
+stall shape (v3 enqueues 8 words in ~8 cycles then waits between packets;
+v3b interleaves the same wait into the push sequence) — indistinguishable
+in a tight loop. v3b additionally changes the contract (`TX_FREE`,
+`RX_DROPS`-adjacent timing), so it deserves its own taping decision and is
+**not** a free rider on the v3 rework. Since the workload posture (§1)
+anticipates tight-loop senders, v3's latency-hiding buffers are the right
+call; revisit v3b only with profiling data showing the 0.2 mm² matters.
+
+### 11b. Numbers
+
 Measured baseline (`yosys synth` + `dfflibmap`/`abc` + `stat -liberty`,
 mcu7t5v0 tt_025C_1v80, `MAX_PAYLOAD_WORDS=6`, `NUM_CORES=4`):
 
@@ -215,10 +266,16 @@ mcu7t5v0 tt_025C_1v80, `MAX_PAYLOAD_WORDS=6`, `NUM_CORES=4`):
 | Deframer/tx-path/meta/counter state ≈ 664 flops | ~42 kµm² | ~18 kµm² (engine: 2 shift regs + counters ≈ 250 flops) |
 | mux2/mux4 (2,512 cells, 94 kµm²) | 94 kµm² | ~66 kµm² (buffer read muxes kept; deframer/demux/arbiter muxes go) |
 | Other combinational (hunt, disposition, gap, CDC) | ~12 kµm² | ~3 kµm² |
-| **Total cells** | **398 kµm² (0.40 mm²)** | **~220–260 kµm² (~0.25 mm²)** |
+| **Total cells** | **398 kµm² (0.40 mm²)** | **304 kµm² (0.30 mm²) — MEASURED post-implementation** |
 
 Context: last full chip_top run (stale, Oct 23): stdcell 2.39 mm², core
-5.0 mm². v3 frees ≈ **0.15 mm² of a 2.4–5 mm² budget** and the 6 pads.
+5.0 mm². v3 measured **−0.10 mm² (−24%)** and the 6 pads. The measured
+number includes the CRC-chain logic added during implementation (§3: the
+NI regenerates the v2-format CRC word on READ streams — the est. table
+above predates that). Implementation status: net_ni.sv + chip wiring +
+TBs DONE and passing (spi_net_engine_tb, chip_quiescence_tb, full suite
+17/17); switch/*.sv are DRAFT-UNVERIFIED (see file headers); switch_fabric_tb
+is task 5's remaining item.
 Area is not the primary justification for v3; the primary justifications
 are (a) 6 pads, (b) the async-PHY/CDC verification surface moves out of
 silicon, (c) transport flexibility (§1). The estimate is replaced by a

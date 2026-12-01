@@ -100,11 +100,11 @@ module chip_core #(
   wire [ 3:0] mux_wmask;
   wire        mux_burst4;
 
-  // NET ring (NET_RING.md): pads 43-48 (TX 48/47:46, RX 45/44:43), pad 49
-  // spare input with pull-up. Present only in the 52-bidir-pad slot (same
-  // condition as the SPI mailbox, SPI_EN).
-  logic [1:0] net_tx_data_w;
-  logic       net_tx_strb_w;
+  // NET (v3, off-chip switch; NET_SWITCH_PLAN.md §2.1): pads 46(sclk)
+  // 45(mosi) 44(miso) 43(cs_n), 47-48 spare. Present only in the
+  // 52-bidir-pad slot (same condition as the SPI mailbox, SPI_EN).
+  wire spi_s_miso;
+  wire spi_s_miso_oe;
   logic       nr_core_ready;
   logic [31:0] nr_core_rdata;
   logic       net_ready_1x;
@@ -422,15 +422,16 @@ module chip_core #(
       end
 
 `ifdef NET_RING_EN
-      net_ring #(
+      net_ni #(
           .MAX_PAYLOAD_WORDS(6)
-      ) u_net_ring (
-          .clk         (clk),
-          .rst_n       (rst_n_sdram),
-          .net_rx_data (bidir_in[44:43]),
-          .net_rx_strb (bidir_in[45]),
-          .net_tx_data (net_tx_data_w),
-          .net_tx_strb (net_tx_strb_w),
+      ) u_net_ni (
+          .clk           (clk),
+          .rst_n         (rst_n_sdram),
+          .spi_s_sclk    (bidir_in[46]),
+          .spi_s_mosi    (bidir_in[45]),
+          .spi_s_cs_n    (bidir_in[43]),
+          .spi_s_miso    (spi_s_miso),
+          .spi_s_miso_oe (spi_s_miso_oe),
           .core_req    (net_req_valid_2x && !net_req_done_2x),
           .core_id     (net_req_core_2x),
           .core_we     (net_req_we_2x),
@@ -449,16 +450,16 @@ module chip_core #(
 `else
       // No NI: NET-window accesses complete immediately with 0 (same
       // contract as legacy no-hostif slots); HALT quiescence is instant;
-      // ring pads go dead.
+      // link pads go dead.
       assign nr_core_ready  = 1'b1;
       assign nr_core_rdata  = 32'h0;
+      assign spi_s_miso     = 1'b0;
+      assign spi_s_miso_oe  = 1'b0;
       assign net_quiescent  = 1'b1;
-      assign net_tx_data_w  = 2'b00;
-      assign net_tx_strb_w  = 1'b0;
       assign net_cfg_rdata  = 32'h0;
       assign net_ctrl_rdata = 32'h0;
       wire _unused_net_ring = &{1'b0, mb_net_we, mb_net_sel, mb_net_wdata,
-                                net_tx_data_w, net_tx_strb_w, net_cleanup_q,
+                                net_cleanup_q,
                                 net_req_core_2x, net_req_we_2x, net_req_addr_2x,
                                 net_req_wdata_2x};
 `endif
@@ -488,8 +489,8 @@ module chip_core #(
       // slots have no ring)
       assign net_ready_1x  = 1'b1;
       assign net_rdata_1x  = 32'h0;
-      assign net_tx_data_w = 2'b00;
-      assign net_tx_strb_w = 1'b0;
+      assign spi_s_miso    = 1'b0;
+      assign spi_s_miso_oe = 1'b0;
     end
   endgenerate
 
@@ -532,16 +533,17 @@ module chip_core #(
       bidir_out[51] = mb_miso;
       bidir_oe[50]  = 1'b0;         // spi_cs_n: input only
       bidir_out[50] = 1'b0;
-      // NET_RING.md §1: pads 43-48 (pad 49 spare input, pull-up)
-      bidir_oe[45]    = 1'b0;       // net_rx_strb: input
-      bidir_oe[44:43] = 2'b00;      // net_rx_data: input
+      // v3 (NET_SWITCH_PLAN.md §2.1): pads 46(sclk) 45(mosi) 44(miso)
+      // 43(cs_n); pads 47-48 spare inputs.
+      bidir_oe[44]    = spi_s_miso_oe;  // miso driven during frames only
+      bidir_out[44]   = spi_s_miso;
+      bidir_oe[45]    = 1'b0;       // mosi: input
+      bidir_oe[46]    = 1'b0;       // sclk: input
+      bidir_oe[43]    = 1'b0;       // cs_n: input
+      bidir_oe[48:47] = 2'b00;      // pads 47-48: spare inputs
       bidir_oe[49]    = 1'b0;       // spare: input
-`ifdef NET_RING_EN
-      bidir_out[48]   = net_tx_strb_w;
-      bidir_out[47:46] = net_tx_data_w;
-`else
-      bidir_oe[48:46] = 3'b000;     // ring gated out: pads 46-48 dead inputs
-`endif
+      bidir_out[48:45] = 4'b0;
+      bidir_pu[46:43] = 4'b1111;    // idle-high when switch absent
       bidir_pu[49]    = 1'b1;       // pull-up on the spare pad
     end
   end

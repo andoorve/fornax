@@ -95,31 +95,31 @@ MACROS:
       "*_ss_125C_*":
         - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram512x8m8wm1__ss_125C_3v00.lib
     instances:
-      # Cluster 0 (Left): Shared SMEM0 for Cores 0-1 at Y=1660 (co-located above I$0)
+      # Cluster 0 (Left): Shared SMEM0 for Cores 0-1 at Y=1767 (flush to core top edge)
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
-        location: [480, 1660]
+        location: [480, 1767]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[1].u_tile.u_prim":
-        location: [810, 1660]
+        location: [810, 1767]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[2].u_tile.u_prim":
-        location: [1140, 1660]
+        location: [1140, 1767]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
-        location: [1470, 1660]
+        location: [1470, 1767]
         orientation: N
-      # Cluster 1 (Right): Shared SMEM1 for Cores 2-3 at Y=1660 (co-located above I$1)
+      # Cluster 1 (Right): Shared SMEM1 for Cores 2-3 at Y=1767 (flush to core top edge)
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
-        location: [2070, 1660]
+        location: [2070, 1767]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[1].u_tile.u_prim":
-        location: [2400, 1660]
+        location: [2400, 1767]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[2].u_tile.u_prim":
-        location: [2730, 1660]
+        location: [2730, 1767]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
-        location: [3060, 1660]
+        location: [3060, 1767]
         orientation: N
 
   # 3.3V SRAM (256x8) - 1x 1KB shared 1x-clocked I$ (6 instances)

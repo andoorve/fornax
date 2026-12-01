@@ -168,7 +168,11 @@ GRT_RESIZER_HOLD_SLACK_MARGIN: 0.3
 
 # Increase density for more 
 # logic on your die
-PL_TARGET_DENSITY_PCT: 65
+# 65 -> 70: demand/free at DPL is ~65.6%; a 65% target triggers GPL-0302
+# auto-inflation to 0.98, which packs cells with ~0% local slack and starves
+# detailed placement (146 unconverged overlaps). 70% packs above demand with
+# ~30% local slack for legalization.
+PL_TARGET_DENSITY_PCT: 70
 GRT_ALLOW_CONGESTION: true
 
 # Allow a larger Y displacement

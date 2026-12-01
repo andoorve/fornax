@@ -1,0 +1,228 @@
+# Off-Chip Network Switch Plan — v3
+
+v3 replaces the in-die ring PHY (NET_RING.md v2, §2–§5 wire-side) with an
+**off-chip switch FPGA**. Chips talk SPI to a small Lattice iCE40UP5K (or
+larger Gowin/ECP5 part) that owns everything between wires: framing, CRC,
+routing, buffering, clocks. Chips are point-to-point SPI clients that know
+**no topology and no rank** (see §1, the design rule).
+
+NET_RING.md stays as-is: it documents the ring wire format and forwarding
+semantics, which now execute **inside the switch fabric**, verbatim reuse of
+the RTL (`net_ring.sv` forwarding core). Sections §3 (header format) and §7
+(collectives) of that doc remain the runtime contract unchanged.
+
+## 1. Design rule (non-negotiable)
+
+**The die knows no topology and no rank.** Chip-side NI = per-core counted
+word streams in/out, per §6 of NET_RING.md, plus a `WHOAMI` register (§4)
+filled *by the link*. Consequences, all deliberate:
+
+- Rank, routing, `SRC_CHIP` stamping, counters (`UNDELIV`, `CRC_ERRS`,
+  `RING_OK`) live in the switch. One source of truth, host-editable config.
+- Transport is swappable: UP5K switch, RP2040, Ethernet gateway, direct
+  chip-to-chip on an MCM — chip RTL never changes. Only the outside changes.
+- No re-rank procedure, no stale-rank failure mode in the die (v2 §4's dance
+  dies).
+
+## 2. Chip side
+
+### 2.1 Pad assignment
+
+| Signal | Pad | Direction | Notes |
+|---|---|---|---|
+| `spi_s_sclk` | bidir 46 | input | switch-driven clock, sampled by chip `clk` |
+| `spi_s_mosi` | bidir 45 | input | switch → chip data |
+| `spi_s_miso` | bidir 44 | output (oe=1) | chip → switch data |
+| `spi_s_cs_n` | bidir 43 | input (oe=0) | active-low frame |
+| — | bidir 47–48 | unused | spare (IRQ/QSPI candidates) |
+
+Old net pads (v2 §1: 43–48 strobe/data) are deleted. Host mailbox SPI pads
+unchanged (input pad 0/1, bidir 50/51).
+
+### 2.2 NI (net_ni.sv — replaces net_ring.sv instantiation)
+
+Keep, byte-for-byte (NET_RING.md §6): 4 per-core TX buffers +
+4 per-core RX queues (`MAX_PAYLOAD_WORDS+2` words each; chip_core
+instantiates `MAX_PAYLOAD_WORDS(6)` → 8 words each), counted push/pop
+contracts, `TX_FREE`/`RX_AVAIL`, MMIO carve-out + core-ID OR'ing,
+`NET_TX_DATA`/`NET_RX_DATA` per-core aliases.
+
+Delete: deframer/hunt, framer, CRC16, gap generator, 35-word ingress FIFO,
+meta queue, TX arbiter (§6 round-robin), disposition FSM, CDC toggle,
+`NET_CFG` rank logic, `RING_OK`.
+
+Add — the link engine (~500 flops): two 32-bit shift registers + bit/word
+counters, one 4-word FIFO toward TX buffers, one toward RX queues.
+Full-duplex SPI slave, frame-based (§3). Engine drains a queued TX buffer
+word-at-a-time on command; fills an RX slot word-at-a-time; `ENABLE` gates
+delivery (below).
+
+**`SRC_CHIP` stamping moves to the switch.** The NI overwrote the SRC
+placeholder with `RANK` in v2; in v3 the switch stamps it at injection (it
+knows the port). Software still never needs its own rank to send.
+
+### 2.3 Register map (MMIO window, core-side)
+
+| Offset | Name | R/W | Description |
+|---|---|---|---|
+| 0x00 | `NET_ID` | R (cores+host), W (link only) | `WHOAMI`: bits[15:0] rank, [31:16] board/leaf id (0 = unset). Link-written at port assignment (§6); cleared on reset. Cores read at boot — no host round-trip needed. |
+| 0x04 | `NET_STATUS` | R | bit0 `RX_AVAIL`, bit1 `TX_FREE` (calling core's, unchanged), bit2 `LINK_OK` (link-written: switch has assigned this port a rank), [15:8] `RX_DROPS` (local queue overflow only), [23:16] `LINK_ERRS` (CRC/frame errors detected by switch on this port — link-written). Counters saturate. |
+| 0x08 | `NET_TX_DATA` | W | unchanged contract |
+| 0x0C | `NET_RX_DATA` | R | unchanged contract |
+| 0x10 | — | reserved | |
+| 0x14 | — | reserved | |
+| 0x18 | `NET_CTRL` | host R/W (mailbox), cores R | bit0 `ENABLE`: 0 = RX delivery dropped, engine answers polls with idle; 1 = on the network. Reset state 0 — same bring-up safety as v2. |
+
+`NET_CFG` (rank write) is gone; ranks live in switch config. `RING_OK` is
+gone; `LINK_OK` replaces it (§6).
+
+## 3. SPI link protocol (chip ⇄ switch)
+
+Switch is SPI master (50 MHz), chips are slaves. Full duplex, 32-bit words,
+MSB first. One 2-bit-wide "command" cycle followed by data cycles:
+
+| Word | Switch sends (MOSI) | Chip sends (MISO) |
+|---|---|---|
+| CMD | `{OP[2:2]…`: `0=POLL, 1=READ, 2=WRITE, 3=IDLE` | status: `{pending_word_cnt[9:0], rx_free[1:0], rsvd…}` |
+| READ (TX drain) | clock, read | words 0..`LEN+1` from queued TX buffer, in order |
+| WRITE (RX fill) | header+payload words | status after each word (`rx_free`) |
+
+- Switch polls round-robin in rank order. Worst-case fresh-packet pickup:
+  8 chips × ~2 µs ≈ 16 µs (same order as v2 ring hop latency).
+- Chip engine streams the queued TX buffer by word count; the counted
+  contract guarantees the word stream is exactly `2+LEN` — no in-band
+  framing needed. CRC is computed **by the switch** on receipt.
+- Bandwidth per chip: ~6 MB/s each direction (50 MHz SPI, full duplex);
+  aggregate 50 MB/s each way for 8 chips. v2 ring gave 12.5 MB/s shared
+  per link — the star is strictly better per chip, and transit no longer
+  occupies the local link.
+
+## 4. `WHOAMI` / link config
+
+Switch config (SPI flash) maps port → (rank, board). At link-up the switch
+writes `NET_ID` and `LINK_OK` down each port's SPI (IDLE+CFG command). The
+die's copy is a display of switch state, never independently writable — no
+drift bug. Re-rank = edit switch config, reload: die notices via the next
+CFG push. A chip whose switch config is missing reads `NET_ID=0`,
+`LINK_OK=0` and its `ENABLE` stays inert (engine answers polls with idle) —
+a half-configured board emits nothing, same guarantee as v2 §4.
+
+## 5. Switch side (new `switch/` tree)
+
+- `switch_top.sv`: 8× soft SPI masters (50 MHz, fabric clock ≥ 100 MHz) +
+  token arbiter in rank order + `fwd_core.sv` + trunk port + host uplink.
+- `fwd_core.sv`: the `net_ring.sv` forwarding core, moved. Disposition
+  rules change for star+trunk (see §8); header format, CRC, counters
+  unchanged.
+- Unicast = crossbar to the DST port; broadcast = replicate to all ports
+  (switch applies per-port broadcast filter: don't send `DST_CHIP != port`
+  unicasts; broadcasts go to all, receiver-side mask logic unchanged).
+- Host uplink: USB-UART/FTDI stub day one; W5500 module optional (§7).
+- Parts: iCE40UP5K-SG48I (48-QFN, 39 I/O: 8×4 chip + 6 trunk = 38 ✓) +
+  4 Mbit SPI flash + JTAG header. ~$10 BOM + connectors.
+- Toolchain: yosys + nextpnr-icestorm; add switch target to `flake.nix`.
+
+## 6. Bring-up
+
+1. Host programs switch config (port→rank map) via JTAG/flash or uplink.
+2. Switch starts polling; each chip's `ENABLE` is 0 → engines answer idle.
+3. Runtime (or host, via mailbox reg `NET_CTRL`) sets `ENABLE=1` per chip.
+4. `LINK_OK` in `NET_STATUS` proves the chip is on the network and knows
+   its rank; runtime reads `NET_ID` and proceeds. No host round-trip to
+   discover rank.
+
+Chip reset or replug: switch sees the port stop responding, holds its
+packets (or NACKs flows after software timeout — unchanged §5 semantics),
+re-pushes `NET_ID` when the port returns. The die never reconfigures.
+
+## 7. Reliability
+
+- CRC-16 moves to the switch: computed on every packet at injection and
+  verified on every port delivery. A corrupted SPI transfer dies at the
+  switch (counted in `LINK_ERRS`, pushed back to the chip's `NET_STATUS`
+  at next poll).
+- End-to-end SEQ/ACK/NACK software layer (NET_RING.md §5): **unchanged**.
+  Header format unchanged, so runtime repair code is untouched.
+- Flow control: switch never sends a WRITE when the port's `rx_free` is 0
+  (backpressure is free in a polled master/slave star — v2's "no
+  backpressure" problem dissolves). Transit priority (v2 §5) dies with the
+  transit path.
+
+## 8. Scaling
+
+- **Flat**: bigger FPGA (HX8K ~45 chips, GW2A-18 ~48 QFN / ~90 BGA, ECP5
+  ~90). Same board, parameterized ports. Hard ceiling ~90.
+- **Ring of stars** (target growth path): each switch board gets a trunk
+  port (6 pins, v2 wire format §2 — the *original* ring PHY, executed
+  between boards). UP5K: 32 (chips) + 6 (trunk) = 38 ✓ (host uplink then
+  hangs off switch0's trunk). Boards form a ring; a board's trunk side is
+  just another client of `fwd_core.sv` — NET_RING.md §2–§7 applies verbatim
+  between boards. 8 boards × 8 chips = 64 chips; trunk = 12.5 MB/s shared
+  (upgrade: DDR strb = 25 MB/s, §8 of v2). Wire the 6-pin trunk header
+  into the first board revision even if unpopulated.
+- **3 levels**: same trick again (ring of rings), but trunk bandwidth and
+  hop latency degrade multiplicatively — stop at 2 levels. Beyond ~64
+  chips with all-to-all traffic: fat-tree with rank→port route tables
+  (the one genuine rewrite of disposition logic). Not planned.
+
+## 9. Verification
+
+- `tb/net_ring_tb.sv` — kept as-is; now verifies the **switch** forwarding
+  core (`fwd_core.sv`).
+- `tb/spi_net_engine_tb.sv` — new: chip-side engine contract (poll status
+  correctness, exact `2+LEN` streaming, RX fill to slot, `ENABLE` gating,
+  `NET_ID`/`LINK_OK` write path, over-poll behavior).
+- `tb/switch_fabric_tb.sv` — replaces `netring_multichip_tb.sv` as the
+  acceptance test: fabric + 8 SPI slave models, full-duplex, swappable
+  rank map. The ±0.5% clock-tolerance, gap-rule drain, and CDC toggle
+  tests are **deleted** — those failure modes no longer exist in silicon
+  (both clocks are switch-generated). Ring-of-stars tests (trunk
+  disposition, lap-death at trunk level) reuse the v2 multichip tb
+  structure at board granularity.
+- `tb/chip_quiescence_tb.sv` — untouched. `mailbox.sv` — untouched.
+
+## 10. Migration checklist
+
+| # | Task | Where |
+|---|---|---|
+| 1 | Carve `fwd_core.sv` out of `net_ring.sv` (deparametrize pads/PHY) | `switch/fwd_core.sv` |
+| 2 | Write `net_ni.sv`: buffers + contracts + engine + `NET_ID` | `src/net_ni.sv` |
+| 3 | Rewire `chip_core.sv` (net_ni, second SPI slave), `chip_top.sv` (pads 43–46) | `src/` |
+| 4 | Update register map docs, `HOST_IF.md` mailbox note (0x20 `NET_ID`, 0x24 `NET_CTRL`) | docs |
+| 5 | `spi_net_engine_tb.sv` + `switch_fabric_tb.sv`; prune dead multichip tests | `tb/` |
+| 6 | `switch_top.sv` + yosys/nextpnr target + timing check (8× soft SPI is the risk) | `switch/`, `flake.nix` |
+| 7 | Switch board schematic (UP5K, flash, JTAG, 8× SPI headers, trunk header, W5500 footprints) | new `switch/pcb/` |
+| 8 | Runtime library: read `NET_ID`, drop rank-write bring-up | `python/` (runtime) |
+
+Expected area effect (vs measured net_ring @ MAX_PAYLOAD_WORDS=6,
+NUM_CORES=4: 1.31 mm², 10,139 DFF, 14,038 mux2): chip-side NI drops to
+~0.35–0.45 mm² (§11) — **−0.9 mm², ~70%**, plus 6 pads, plus the entire
+async-PHY verification surface.
+
+## 11. Area comparison (est. before net_ni.sv exists)
+
+Measured baseline (`yosys` + mcu7t5v0 tt_025C_1v80, standalone net_ring):
+
+| Block | Now (net_ring.sv) | v3 chip side (est.) |
+|---|---|---|
+| Buffers (TX 4×8w + RX 4×8w = 2048 flops) | ~64 kµm² | ~64 kµm² (kept) |
+| Ingress FIFO + meta queue + deframer/framer/CRC/arbiter state (≈8k flops) | ~575 kµm² | ~0 |
+| Buffer/engine read-write muxing (14k mux2 + 1.6k mux4) | ~513 kµm² | ~160 kµm² (buffer mux only) |
+| Other combinational (hunt, disposition, gap, CDC) | ~155 kµm² | ~40 kµm² |
+| Engine (2 shift regs + counters, ~250 flops) | — | ~18 kµm² |
+| **Total cells** | **1306 kµm² (1.31 mm²)** | **~280–360 kµm² (0.28–0.36 mm²)** |
+
+Context: last full chip_top run (stale, Oct 23): stdcell 2.39 mm², core
+5.0 mm². v3 frees ≈ **1 mm² of a 2.4–5 mm² budget** and the 6 pads. The
+estimate is replaced by a measured number the moment task 2 lands
+(`yosys -p 'read_verilog -sv src/net_ni.sv; synth; stat -liberty
+<mcu7t5v0 tt_025C_1v80>'` — the command used for the baseline).
+
+## 12. Later-swap checklist (the payoff of §1)
+
+| Swap | Cost |
+|---|---|
+| W5500 Ethernet gateway | host-uplink port only |
+| RP2040 switch | same 4-pin ports |
+| Direct ring (2-die MCM / jumper) | adapter board running old §2 PHY outside |
+| More chips | more boards (§8); trunk header already wired |

@@ -11,7 +11,7 @@
 // to inject foreign packets with chosen CRC/header correctness.
 module net_ring_tb;
 
-  localparam MAXP = 4;
+  localparam MAXP = 6;
 
   logic clk = 1'b0;
   logic rst_n = 1'b0;

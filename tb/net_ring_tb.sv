@@ -11,7 +11,7 @@
 // to inject foreign packets with chosen CRC/header correctness.
 module net_ring_tb;
 
-  localparam MAXP = 30;
+  localparam MAXP = 4;
 
   logic clk = 1'b0;
   logic rst_n = 1'b0;
@@ -366,7 +366,7 @@ module net_ring_tb;
     inject_word(32'h0);
     inject_word(32'h0);
     inject_idle(20);
-    inject_word({2'b10, 16'd5, 4'b0000, 10'd31});  // LEN > MAX
+    inject_word({2'b10, 16'd5, 4'b0000, 10'(MAXP + 1)});  // LEN > MAX
     inject_word(32'h0);
     inject_word(32'h0);
     inject_word(32'h0);
@@ -411,11 +411,11 @@ module net_ring_tb;
     // ---- 12. over-reads eat the next packet's header (§6, software bug) -
     // read counter is persistent: over-reads while the slot is empty keep
     // counting, so the next delivery's pointer starts past its header
-    push_pkt(2'd1, 16'd5, 4'b0010, 28, 32'h0A00_0000);
+    push_pkt(2'd1, 16'd5, 4'b0010, MAXP, 32'h0A00_0000);
     wait_status_bit(1, 0, 1'b1, 4000);
-    for (i = 0; i < 30; i++) core_read(2'd1, 3'd3, w);  // full pop
+    for (i = 0; i < MAXP + 2; i++) core_read(2'd1, 3'd3, w);  // full pop
     core_read(2'd1, 3'd1, s1);
-    check(s1[0] === 1'b0, "core 1 slot freed after 30 reads");
+    check(s1[0] === 1'b0, "core 1 slot freed after full pop");
     core_read(2'd1, 3'd3, w);  // over-read 1 (empty)
     core_read(2'd1, 3'd3, w);  // over-read 2
     core_read(2'd1, 3'd3, w);  // over-read 3

@@ -90,15 +90,15 @@ PAD_WEST: [
     "vss_pads\\[0\\].pad",
     "vdd_pads\\[0\\].pad",
 
-    "inputs\\[3\\].pad",
-    "inputs\\[2\\].pad",
     "inputs\\[1\\].pad",
     "inputs\\[0\\].pad",
     
-    "analog\\[3\\].pad",
-    "analog\\[2\\].pad",
-    "analog\\[1\\].pad",
-    "analog\\[0\\].pad",
+    "bidir\\[51\\].pad",
+    "bidir\\[50\\].pad",
+    "bidir\\[49\\].pad",
+    "bidir\\[48\\].pad",
+    "bidir\\[47\\].pad",
+    "bidir\\[46\\].pad",
     
     "dvss_pads\\[6\\].pad",
     "dvdd_pads\\[6\\].pad"

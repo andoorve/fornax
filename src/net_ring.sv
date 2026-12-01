@@ -85,6 +85,8 @@ module net_ring #(
   localparam int BUF_IDX_W = $clog2(BUF_WORDS);
   localparam int BUF_CNT_W = $clog2(BUF_WORDS + 1);
   localparam int ING_DEPTH = MAX_PAYLOAD_WORDS + 5;          // one max packet + slack
+  localparam int ING_IDX_W = $clog2(ING_DEPTH);
+  localparam int ING_CNT_W = $clog2(ING_DEPTH + 1);
   localparam int MQ_DEPTH  = 4;                              // packet meta queue
   // Local-send arbitration debounce: a re-pushed word 0 (buffer discard,
   // §6) must land before the arbiter picks the buffer. Core-port pushes
@@ -93,8 +95,10 @@ module net_ring #(
 
   localparam [9:0]        MAXP_W     = 10'(MAX_PAYLOAD_WORDS);  // LEN wire cap
   localparam [BUF_IDX_W-1:0] BUF_LAST = BUF_IDX_W'(BUF_WORDS - 1);
-  localparam [5:0]        ING_LAST   = 6'(ING_DEPTH - 1);
-  localparam [6:0]        ING_DEPTH_W = 7'(ING_DEPTH);
+  localparam [ING_IDX_W-1:0] ING_LAST    = ING_IDX_W'(ING_DEPTH - 1);
+  localparam [ING_IDX_W-1:0] ING_IDX_ONE = {{(ING_IDX_W-1){1'b0}}, 1'b1};
+  localparam [ING_CNT_W-1:0] ING_DEPTH_W = ING_CNT_W'(ING_DEPTH);
+  localparam [ING_CNT_W-1:0] ING_CNT_ONE = {{(ING_CNT_W-1){1'b0}}, 1'b1};
   localparam [2:0]        MQ_DEPTH_W  = 3'(MQ_DEPTH);
   localparam [4:0]        ARB_AGE_W   = 5'(LOC_ARB_AGE);
   localparam [BUF_CNT_W-1:0] CNT_ONE  = {{(BUF_CNT_W-1){1'b0}}, 1'b1};
@@ -266,10 +270,10 @@ module net_ring #(
 
   // Ingress FIFO (data words only; framing lives in the meta queue)
   logic [31:0] fifo_mem [0:ING_DEPTH-1];
-  logic [5:0]  fifo_wp, fifo_rp;
-  logic [6:0]  fifo_cnt;
+  logic [ING_IDX_W-1:0] fifo_wp, fifo_rp;
+  logic [ING_CNT_W-1:0] fifo_cnt;
   wire         fifo_full  = (fifo_cnt == ING_DEPTH_W);
-  wire         fifo_empty = (fifo_cnt == 7'd0);
+  wire         fifo_empty = (fifo_cnt == '0);
   wire [31:0]  fifo_rdata = fifo_mem[fifo_rp];
 
   // Packet being assembled (from pushes)
@@ -418,14 +422,14 @@ module net_ring #(
 
   wire [BUF_CNT_W-1:0] cp_tcnt = t_cnt[core_id];
 
-  always_ff @(posedge clk or negedge rst_n) begin
+  always_ff @(posedge clk) begin
     if (!rst_n) begin
       t_sync <= 2'b00;      t_last <= 1'b0;      cdc_ack <= 1'b0;
       ce_sync <= 2'b00;     ce_last <= 1'b0;
       cfg_rank <= 16'hFFFF; cfg_n <= 16'd0;      net_enable <= 1'b0;
       cnt_drops <= 8'd0;    cnt_crc <= 8'd0;     cnt_undeliv <= 8'd0;
       ring_ok <= 1'b0;
-      fifo_wp <= 6'd0;      fifo_rp <= 6'd0;     fifo_cnt <= 7'd0;
+      fifo_wp <= '0;        fifo_rp <= '0;       fifo_cnt <= '0;
       p_in <= 1'b0;         p_lost <= 1'b0;      p_len <= 10'd0;
       p_dst <= 16'd0;       p_src <= 16'd0;      p_msk <= 4'h0;
       p_pushed <= 11'd0;
@@ -473,7 +477,7 @@ module net_ring #(
         if (ev_full) p_lost <= 1'b1;
         if (ev_push_i) begin
           fifo_mem[fifo_wp] <= df_word;
-          fifo_wp <= (fifo_wp == ING_LAST) ? 6'd0 : fifo_wp + 6'd1;
+          fifo_wp <= (fifo_wp == ING_LAST) ? '0 : fifo_wp + ING_IDX_ONE;
         end
 
         // disposition at packet completion -> meta queue
@@ -684,9 +688,9 @@ module net_ring #(
 
       // FIFO pointer/count (push and pop may coincide)
       fifo_rp <= (drain_rd || ser_rd) ?
-                 ((fifo_rp == ING_LAST) ? 6'd0 : fifo_rp + 6'd1) : fifo_rp;
-      fifo_cnt <= fifo_cnt + (ev_push_i ? 7'd1 : 7'd0) -
-                  (((drain_rd || ser_rd) ? 7'd1 : 7'd0));
+                 ((fifo_rp == ING_LAST) ? '0 : fifo_rp + ING_IDX_ONE) : fifo_rp;
+      fifo_cnt <= fifo_cnt + (ev_push_i ? ING_CNT_ONE : '0) -
+                  (((drain_rd || ser_rd) ? ING_CNT_ONE : '0));
 
       // meta queue: advance the read pointer when the head is consumed
       // (serializer taking a FWD head, or the drain finishing a DRAIN

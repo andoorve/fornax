@@ -32,6 +32,14 @@ if { [llength $icg_pin] > 0 } {
     create_generated_clock -name clk_cpu -source [lindex $port_args 0] -divide_by 2 $icg_pin
 }
 
+set main_clocks [all_clocks]
+set net_rx_strb_pin [get_pins -quiet {bidir[45].pad/Y}]
+if { [llength $net_rx_strb_pin] > 0 } {
+    puts "\[INFO] Creating asynchronous clock net_rx_strb on [get_full_name $net_rx_strb_pin]…"
+    create_clock -name net_rx_strb -period $::env(CLOCK_PERIOD) $net_rx_strb_pin
+    set_clock_groups -asynchronous -group $main_clocks -group [get_clocks net_rx_strb]
+}
+
 set input_delay_value [expr $::env(CLOCK_PERIOD) * $::env(IO_DELAY_CONSTRAINT) / 100]
 set output_delay_value [expr $::env(CLOCK_PERIOD) * $::env(IO_DELAY_CONSTRAINT) / 100]
 puts "\[INFO] Setting output delay to: $output_delay_value"
@@ -56,6 +64,13 @@ set_input_delay -min 0 -clock $clocks $clk_core_inout_ports
 set_input_delay -max $input_delay_value -clock $clocks $clk_core_inout_ports
 set_output_delay $output_delay_value -clock $clocks $clk_core_inout_ports
 
+# NET ring RX data (bidir_PAD[44:43]) is sampled by asynchronous net_rx_strb (bidir_PAD[45])
+if { [llength [get_clocks -quiet net_rx_strb]] > 0 } {
+    set net_rx_data_ports [get_ports {bidir_PAD[43] bidir_PAD[44]}]
+    set_input_delay -min 0 -clock [get_clocks net_rx_strb] $net_rx_data_ports
+    set_input_delay -max $input_delay_value -clock [get_clocks net_rx_strb] $net_rx_data_ports
+}
+
 # Input-only pads
 set clk_core_input_ports [get_ports { 
     input_PAD[*]
@@ -64,8 +79,12 @@ set clk_core_input_ports [get_ports {
 set_input_delay -min 0 -clock $clocks $clk_core_input_ports
 set_input_delay -max $input_delay_value -clock $clocks $clk_core_input_ports
 
-# Forwarded SDRAM clock output pad (driven by ~clk)
+# Forwarded SDRAM clock and NET TX strobe output pads (both driven by ~clk)
 set_false_path -to [get_ports {bidir_PAD[38]}]
+set net_tx_strb_port [get_ports -quiet {bidir_PAD[48]}]
+if { [llength $net_tx_strb_port] > 0 } {
+    set_false_path -to $net_tx_strb_port
+}
 
 # Internal SDRAM DQ output-enable to read-input loopback arc inside bidirectional I/O pads:
 # sdram_dq_oe drives bidir[0..15].pad/IE on rising edge, while dq_negedge samples bidir[0..15].pad/Y

@@ -422,7 +422,7 @@ module chip_core #(
       end
 
       net_ring #(
-          .MAX_PAYLOAD_WORDS(30)
+          .MAX_PAYLOAD_WORDS(4)
       ) u_net_ring (
           .clk         (clk),
           .rst_n       (rst_n_sdram),

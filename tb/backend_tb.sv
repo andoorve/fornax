@@ -330,8 +330,10 @@ module backend_tb;
     // Multi-cycle ops
     fpu_run({7'h00, 5'd9, 5'd8, 3'h0, 5'd10, `OP_FP}, 2, "fadd_2cyc");  // 1.5+2.0 = 3.5
     rdback(5'd10, 32'h40600000, "fadd result");
+`ifdef FPU_HW_MUL
     fpu_run({7'h08, 5'd9, 5'd8, 3'h0, 5'd26, `OP_FP}, 5, "fmul_5cyc");  // 1.5*2.0 = 3.0
     rdback(5'd26, 32'h40400000, "fmul result");
+`endif
     fpu_run({7'h68, 5'd0, 5'd13, 3'h0, 5'd14, `OP_FP}, 2, "fcvt_s_w");  // 5 -> 5.0f
     rdback(5'd14, 32'h40A00000, "fcvt.s.w result");
     fpu_run({7'h60, 5'd0, 5'd11, 3'h0, 5'd15, `OP_FP}, 2, "fcvt_w_s");  // 3.75 -> 4

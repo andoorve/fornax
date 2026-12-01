@@ -197,6 +197,17 @@
 `define FP_I2FWU             11'h681
 `define FP_CANON_NAN         32'h7FC00000
 
+// FMUL.S hardware policy: define FPU_HW_MUL to build the chunked 24x24
+// multiplier into each core's FPU (fmul = 5-cycle HW op). If undefined,
+// FMUL.S decodes as an illegal no-op and all FPU instances are built
+// without a multiplier (ENABLE_MUL=0, ~50k um2/core smaller).
+`define FPU_HW_MUL
+`ifdef FPU_HW_MUL
+  `define FPU_ENABLE_MUL 1
+`else
+  `define FPU_ENABLE_MUL 0
+`endif
+
 //-----------------------------------------------------------------------------
 // Writeback mux select (ctlpath.sv / backend.sv)
 //-----------------------------------------------------------------------------

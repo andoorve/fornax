@@ -120,7 +120,7 @@ module backend (
 
   // Zfinx FP unit: operands are raw bit patterns from the integer regfile
   logic [31:0] fpu_result;
-  fpu u_fpu (
+  fpu #(.ENABLE_MUL(`FPU_ENABLE_MUL)) u_fpu (
       .clk    (clk),
       .rst_n  (rst_n),
       .start  (inst_vld & is_fpu),

@@ -169,7 +169,7 @@ module decode (
         fpu_op = {funct7, funct3,
                   ((funct7 == `F7_FP_F2I) || (funct7 == `F7_FP_I2F)) && instr[20]};
         case (fpu_op)
-          `FP_ADD, `FP_SUB, `FP_MUL, `FP_SGNJ, `FP_SGNJN, `FP_SGNJX,
+          `FP_ADD, `FP_SUB, `ifdef FPU_HW_MUL `FP_MUL, `endif `FP_SGNJ, `FP_SGNJN, `FP_SGNJX,
           `FP_MIN, `FP_MAX, `FP_FLE, `FP_FLT, `FP_FEQ,
           `FP_F2IW, `FP_F2IWU, `FP_I2FW, `FP_I2FWU: begin  // all have rs2[0] masked to 0
             is_fpu  = 1'b1;

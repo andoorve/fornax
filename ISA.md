@@ -68,12 +68,15 @@ Semantics (fixed, documented):
 - **Canonical NaN** `0x7FC00000` (positive) for all NaN results; no `fflags`.
 - `x0` = `+0.0` as an FP pattern; writes to `x0` discarded.
 - Illegal FP encodings decode as no-ops (no writeback).
+- `fmul.s` is hardware only when `FPU_HW_MUL` is defined (`core_defines.svh`);
+  otherwise it decodes as an illegal no-op (same as the line above) and the
+  FPU is synthesized without the multiplier.
 
 | funct7 | funct3 | Mnemonic | Semantics | Cycles |
 |---|---|---|---|---|
 | 0x00 | 000 | `fadd.s rd, rs1, rs2` | FP add | 2 |
 | 0x04 | 000 | `fsub.s rd, rs1, rs2` | FP subtract | 2 |
-| 0x08 | 000 | `fmul.s rd, rs1, rs2` | FP multiply | 3 |
+| 0x08 | 000 | `fmul.s rd, rs1, rs2` | FP multiply | 5 |
 | 0x10 | 000 | `fsgnj.s rd, rs1, rs2` | `rd = {rs2[31], rs1[30:0]}` | 1 |
 | 0x10 | 001 | `fsgnjn.s rd, rs1, rs2` | `rd = {~rs2[31], rs1[30:0]}` | 1 |
 | 0x10 | 010 | `fsgnjx.s rd, rs1, rs2` | `rd = {rs1[31]^rs2[31], rs1[30:0]}` | 1 |

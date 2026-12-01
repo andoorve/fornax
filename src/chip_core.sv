@@ -421,6 +421,7 @@ module chip_core #(
         net_rdata_1x <= net_rdata_hold;
       end
 
+`ifdef NET_RING_EN
       net_ring #(
           .MAX_PAYLOAD_WORDS(6)
       ) u_net_ring (
@@ -445,6 +446,22 @@ module chip_core #(
           .cfg_rdata   (net_cfg_rdata),
           .ctrl_rdata  (net_ctrl_rdata)
       );
+`else
+      // No NI: NET-window accesses complete immediately with 0 (same
+      // contract as legacy no-hostif slots); HALT quiescence is instant;
+      // ring pads go dead.
+      assign nr_core_ready  = 1'b1;
+      assign nr_core_rdata  = 32'h0;
+      assign net_quiescent  = 1'b1;
+      assign net_tx_data_w  = 2'b00;
+      assign net_tx_strb_w  = 1'b0;
+      assign net_cfg_rdata  = 32'h0;
+      assign net_ctrl_rdata = 32'h0;
+      wire _unused_net_ring = &{1'b0, mb_net_we, mb_net_sel, mb_net_wdata,
+                                net_tx_data_w, net_tx_strb_w, net_cleanup_q,
+                                net_req_core_2x, net_req_we_2x, net_req_addr_2x,
+                                net_req_wdata_2x};
+`endif
 
       assign mux_valid   = mb_busy ? mb_sd_valid : (req_valid_2x && !req_done_2x);
       assign mux_addr    = mb_busy ? mb_sd_addr  : req_addr_2x;
@@ -519,8 +536,12 @@ module chip_core #(
       bidir_oe[45]    = 1'b0;       // net_rx_strb: input
       bidir_oe[44:43] = 2'b00;      // net_rx_data: input
       bidir_oe[49]    = 1'b0;       // spare: input
+`ifdef NET_RING_EN
       bidir_out[48]   = net_tx_strb_w;
       bidir_out[47:46] = net_tx_data_w;
+`else
+      bidir_oe[48:46] = 3'b000;     // ring gated out: pads 46-48 dead inputs
+`endif
       bidir_pu[49]    = 1'b1;       // pull-up on the spare pad
     end
   end

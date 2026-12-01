@@ -202,6 +202,13 @@
 // FMUL.S decodes as an illegal no-op and all FPU instances are built
 // without a multiplier (ENABLE_MUL=0, ~50k um2/core smaller).
 `define FPU_HW_MUL
+
+// Net ring hardware policy: define NET_RING_EN to instantiate the
+// chip-to-chip ring network interface (NET_RING.md, pads 43-48). If
+// undefined, the NI is not built (NET-window accesses complete immediately
+// with 0, same contract as legacy no-hostif slots; HALT quiescence is
+// instant) and the ring pads become dead inputs.
+`define NET_RING_EN
 `ifdef FPU_HW_MUL
   `define FPU_ENABLE_MUL 1
 `else

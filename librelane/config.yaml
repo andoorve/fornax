@@ -179,6 +179,11 @@ PL_TARGET_DENSITY_PCT: 70
 # re-stranding detailed placement (GPL-0078/0079 spiral). GRT congestion is
 # the lesser risk; GRT_ALLOW_CONGESTION is already enabled.
 PL_ROUTABILITY_DRIVEN: false
+
+# Post-CTS legalization failed with 86 violations / 44 overlaps: CTS clustered
+# 1354 new clock buffers at sink-cluster sites inside packed/blocked regions.
+# Keep buffers off macro/blockage areas so post-CTS DPL can legalize.
+CTS_OBSTRUCTION_AWARE: true
 GRT_ALLOW_CONGESTION: true
 
 # Allow a larger Y displacement

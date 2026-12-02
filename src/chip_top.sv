@@ -44,7 +44,8 @@ module chip_top #(
     // Signal pads
     parameter NUM_INPUT_PADS = `NUM_INPUT_PADS,
     parameter NUM_BIDIR_PADS = `NUM_BIDIR_PADS,
-    parameter integer SDRAM_CLK_FREQ = 50  // MHz; must be slowest SDRAM clock ever run (see sdram_ctrl comment)
+    parameter integer SDRAM_CLK_FREQ     = 40,  // MHz max SDRAM clock (min-wait timings)
+    parameter integer SDRAM_MIN_CLK_FREQ = 20   // MHz min SDRAM clock (refresh interval)
     )(
     `ifdef USE_POWER_PINS
     inout  wire VDD,
@@ -216,9 +217,10 @@ module chip_top #(
     // Core design
 
     chip_core #(
-        .NUM_INPUT_PADS  (NUM_INPUT_PADS),
-        .NUM_BIDIR_PADS  (NUM_BIDIR_PADS),
-        .SDRAM_CLK_FREQ  (SDRAM_CLK_FREQ)
+        .NUM_INPUT_PADS     (NUM_INPUT_PADS),
+        .NUM_BIDIR_PADS     (NUM_BIDIR_PADS),
+        .SDRAM_CLK_FREQ     (SDRAM_CLK_FREQ),
+        .SDRAM_MIN_CLK_FREQ (SDRAM_MIN_CLK_FREQ)
     ) i_chip_core (
         `ifdef USE_POWER_PINS
         .VDD        (VDD),

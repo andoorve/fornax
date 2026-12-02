@@ -22,10 +22,11 @@
 
 module sdram_ctrl #(
 
-    parameter integer SDRAM_CLK_FREQ = 50,  // MHz. Must be the SLOWEST clock the SDRAM interface
-                                            // will ever run at: tREFI is derived from this. Setting
-                                            // it below the nominal clock only over-refreshes (safe);
-                                            // setting it above underclocks breaks refresh (data loss).
+    parameter integer SDRAM_CLK_FREQ     = 40,  // MHz: FASTEST clock the SDRAM interface will run at
+                                                // (sizes min-wait timings: WAIT_200US, tRP, tRCD, tRFC, tMRD).
+    parameter integer SDRAM_MIN_CLK_FREQ = 20,  // MHz: SLOWEST clock the SDRAM interface will run at
+                                                // (sizes max refresh interval tREFI; over-refreshing at
+                                                // higher clocks is safe, under-refreshing loses data).
 
     parameter integer       TRP_NS   = 15,    // Verified
     parameter integer       TRCD_NS  = 15,    // Verified
@@ -105,7 +106,8 @@ module sdram_ctrl #(
   localparam integer TRFC_CYC_DFLT = ns2cyc(TRFC_NS, SDRAM_CLK_FREQ);
   localparam integer TWR_CYC_DFLT = 2;  // Modified as datasheet uses cyc instead of ns
   localparam integer TDAL_CYC_DFLT = TWR_CYC_DFLT + TRP_CYC_DFLT;
-  localparam integer TREFI_CYC_DFLT = ns2cyc(TREFI_NS, SDRAM_CLK_FREQ);
+  // Floor division guarantees refresh interval <= TREFI_NS at SDRAM_MIN_CLK_FREQ
+  localparam integer TREFI_CYC_DFLT = (TREFI_NS * SDRAM_MIN_CLK_FREQ) / 1000;
 
   localparam logic [2:0] BURST_LENGTH = 3'b001;  // A[2:0]
   localparam logic ACCESS_TYPE = 1'b0;  // A[3:3]
@@ -123,7 +125,8 @@ module sdram_ctrl #(
 
   initial begin
     $display("====================================================");
-    $display("SDR SDRAM controller @%0d MHz (runtime configurable)", SDRAM_CLK_FREQ);
+    $display("SDR SDRAM controller @%0d..%0d MHz (runtime configurable)", SDRAM_MIN_CLK_FREQ,
+             SDRAM_CLK_FREQ);
     $display("Power-up wait               : %0d cycles (200 us)", WAIT_200US);
 
     $display("--- Default timing (ns -> cycles) -----------------");

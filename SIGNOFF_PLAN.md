@@ -342,3 +342,46 @@ Keep total runtime compact (~2,000–5,000 CPU cycles) so it also finishes quick
 - Do **not** add new ISA instructions, CSRs, traps, or pipelining unless Phase 0 STA forces a specific timing cut.
 - Do **not** wire `sdram_ctrl` `cfg_*` registers to the mailbox (keeping them tied off is simpler and already verified).
 - Do **not** use `force` in `tb/chip_e2e_tb.sv` or `tb/chip_gls_tb.sv`.
+
+
+---
+
+## IMPLEMENTATION STATUS (2026-12-02 session)
+
+**Phase 0 — DONE.** Hold clean (0 violations, WS +0.354ns all 9 corners — the
+global clk_PAD→clk_cpu hold multicycle is tool-validated and kept; SDF GLS
+re-validates empirically). Setup: nom_tt WNS −0.504ns (16 paths, decode/execute
+cluster), max_tt −3.405ns (1861), SS excluded from the resizer by design.
+Decision: rebuild after the RTL fixes and re-measure before any CLOCK_PERIOD
+change (if nom_tt still violates: 25→28ns + SDRAM_CLK_FREQ→35, over-refresh-safe).
+
+**Phase 1 — DONE, committed (7c75ca2).** All RTL fixes + the unit-TB upgrades.
+`make lint` clean; `scripts/test.sh` 17/17 PASS. Fixed: 4 fpu bugs (verified by
+the 8443-vector golden model, scripts/gen_fpu_vecs.py); 3 mailbox bugs (the
+FIFO push+pop race, the NOP-abort pointer desync, the reset gaps); the
+spi_slave CDC (3-FF sync); the collective op-mismatch deadlock; the datapath
+NET-arbiter priority bug; the scratchpad TDM write-garbage hold capture
+(**a real back-to-back SWS→LWS data-corruption bug, parity-dependent — found
+by the new TDM_DUAL=1 lsu_tb, fixed with the we_d2 qualifier + 3 SPWAIT
+cycles**); decode illegal-opcode no-ops; dead-code pruning (net_ring).
+
+**Phase 2 — PARTIAL (a93c7e5).**
+- 2A (spi_mport ↔ net_ni): the TB found 3 real schedule bugs in the spi_mport
+  draft (the MISO capture one engine edge late; the MOSI drive one edge late;
+  the write header fed into the NI's bubble slot). spi_mport.sv rewritten with
+  an NI-aligned timeline; residual word-alignment failures remain — OPEN,
+  excluded from the gate (off-chip switch code; the chip-side NI is verified
+  by spi_net_engine_tb).
+- 2B (chip e2e): the TB passes the whole SPI boot path (MEM_RDY, ID, program
+  stream, RUN, DONE, HALT). **FOUND A REAL CHIP INTEGRATION BUG**: the
+  mailbox's SDRAM writes drain (err==0) but never reach the SDRAM pins (the
+  sdram-wr monitor shows only the 16 init PRE/MRS commands, zero data
+  writes); the cores execute from unwritten SDRAM and the readback returns Z.
+  #1 tapeout blocker — root-cause with a waveform (suspects: the chip_core
+  SDRAM-port mux vs the datapath bridge ready_hold handshake, or the
+  mailbox sd_valid/sd_ready wiring through g_hostif). Excluded from the gate
+  until green.
+
+**Phase 3 — NOT STARTED.** Blocked on the 2B root-cause (the GLS would verify
+the same broken integration). After the 2B fix: the SDC fixes (Phase 0 list) →
+`make librelane` → the zero-delay + SDF GLS per the plan.

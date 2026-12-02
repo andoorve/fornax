@@ -142,20 +142,29 @@ module mailbox_tb;
 
   integer errors = 0;
   integer i;
-  integer dbg = 0;
+  integer fdone_cnt = 0;
+  integer net_we_cnt = 0;
+  logic        last_net_sel = 1'b0;
+  logic [31:0] last_net_wdata = 32'h0;
+  logic        saw_push_pop = 1'b0;
+  logic        miso_oe_bad = 1'b0;
+
   always @(posedge clk) begin
-    if (dbg && u_mailbox.err_q != 8'h00)
-      $display("[dbg] t=%0t err_q=%02h core_rst_n=%b state=%0d sd_valid=%b fifo_cnt=%0d",
-               $time, u_mailbox.err_q, core_rst_n, u_mailbox.state, u_mailbox.sd_valid,
-               u_mailbox.fifo_cnt);
+    if (rst_n) begin
+      if (mb_frame_done) fdone_cnt <= fdone_cnt + 1;
+      if (mb_net_we) begin
+        net_we_cnt     <= net_we_cnt + 1;
+        last_net_sel   <= mb_net_sel;
+        last_net_wdata <= mb_net_wdata;
+      end
+      if (u_mailbox.fifo_push && u_mailbox.fifo_pop) saw_push_pop <= 1'b1;
+      if (cs_n && mb_miso_oe && u_spi.csn_q[2]) miso_oe_bad <= 1'b1;
+    end
   end
 
   // One 40-bit frame. Returns the data field shifted in from miso.
-  // Timing contract (HOST_IF.md §2): the sclk low phase must span >= 3
-  // chip clocks (60 ns at 50 MHz) — the chip needs up to that long to
-  // react to a falling edge (2-FF sync + edge detect + shift) before the
-  // next rising edge, and to load tx for the first data bit after the
-  // command byte. Here: mosi setup 40, high 62, low 120 ns.
+  // Timing contract (HOST_IF.md §2): with 3-FF sync, sclk low phase >= 4
+  // chip clocks (80 ns at 50 MHz). Here: mosi setup 40, high 62, low 120 ns.
   task automatic spi_frame(
       input  logic        rnw,
       input  logic [ 6:0] addr,
@@ -163,18 +172,22 @@ module mailbox_tb;
       output logic [31:0] rdata
   );
     logic [39:0] bits;
-    int i;
+    int k;
     begin
       bits = {rnw, addr, wdata};
       @(negedge clk);
       cs_n = 1'b0;
-      #80;           // cs setup: chip detects cs fall within <= 3 clk
-      for (i = 39; i >= 0; i--) begin
-        mosi = bits[i];
+      #80;           // cs setup
+      for (k = 39; k >= 0; k--) begin
+        mosi = bits[k];
         #40;
         sclk = 1'b1;   // rising edge: chip samples mosi / host samples miso
         #2;
-        if (i < 32) rdata = {rdata[30:0], miso};
+        if (k < 32) begin
+          rdata = {rdata[30:0], miso};
+          if (rnw && !mb_miso_oe) miso_oe_bad = 1'b1;
+          if (!rnw && mb_miso_oe) miso_oe_bad = 1'b1;
+        end
         #60;
         sclk = 1'b0;   // falling edge: chip shifts miso
         #80;
@@ -418,41 +431,44 @@ module mailbox_tb;
     check(mem[32'h80] == 32'hF00D_0000 && mem[32'h87] == 32'hF00D_0007,
           "15a: all 8 FIFO words written to exact addresses");
 
-    // 15b. Simultaneous push + pop: stall SDRAM with words queued, release on
-    // the frame_done of the next word -> no phantom write, exact contents.
+    // 15b. Simultaneous push + pop on the EXACT same clk cycle:
+    // Queue 2 words behind a stalled in-flight SDRAM write, then release
+    // sd_stall on the exact cycle bit 39's sclk_rise fires (so sd_valid clears
+    // on the same edge frame_done_o goes high -> fifo_push && fifo_pop == 1!).
     sd_lat = 0;
+    saw_push_pop = 1'b0;
     wr_reg(REG_ARG0, 32'h90);
     wr_reg(REG_ARG1, 32'd4);
     wr_reg(REG_CMD,  32'h02);
     sd_stall = 1'b1;
-    wr_reg(REG_DATA, 32'hCAFE_0000);
-    wr_reg(REG_DATA, 32'hCAFE_0001);
+    wr_reg(REG_DATA, 32'hCAFE_0000);  // pops into sd_valid (stalled)
+    wr_reg(REG_DATA, 32'hCAFE_0001);  // sits in FIFO (fifo_cnt=1)
     check(mb_busy == 1'b1, "15b: BUSY while SDRAM stalled with FIFO queued");
-    // release the stall right as the 3rd DATA frame commits (push+pop race)
-    begin
-      logic [31:0] dummy;
-      frame_bits = {1'b0, REG_DATA, 32'hCAFE_0002};
-      @(negedge clk);
-      cs_n = 1'b0;
-      #80;
-      for (i = 39; i >= 0; i--) begin
-        mosi = frame_bits[i];
-        #40;
-        sclk = 1'b1;
-        #2;
-        if (i == 8) sd_stall = 1'b0;  // release mid-frame
-        #60;
-        sclk = 1'b0;
-        #80;
-      end
-      cs_n = 1'b1; mosi = 1'b0;
-      #100;
+    begin : push_pop_race
+      integer tx_before;
+      tx_before = sd_tx_count;
+      fork
+        begin
+          wr_reg(REG_DATA, 32'hCAFE_0002);
+        end
+        begin
+          // Release stall right before the posedge where bit 39's sclk_rise
+          // is sampled: at that posedge sd_ready clears sd_valid<=0 AND
+          // frame_done_o<=1 simultaneously -> next posedge has fifo_push && fifo_pop!
+          @(negedge clk);
+          while (!(u_spi.sclk_rise && u_spi.bit_cnt == 6'd39)) @(negedge clk);
+          sd_stall = 1'b0;
+        end
+      join
+      wr_reg(REG_DATA, 32'hCAFE_0003);
+      repeat (10) @(negedge clk);
+      check(saw_push_pop == 1'b1, "15b: actually hit simultaneous fifo_push && fifo_pop");
+      check(mb_busy == 1'b0, "15b: WRITE completed after push+pop race");
+      check(sd_tx_count == tx_before + 3, "15b: no phantom extra SDRAM write");
+      check(mem[32'h90] == 32'hCAFE_0000 && mem[32'h91] == 32'hCAFE_0001 &&
+            mem[32'h92] == 32'hCAFE_0002 && mem[32'h93] == 32'hCAFE_0003,
+            "15b: exact words at exact addresses after push+pop race");
     end
-    wr_reg(REG_DATA, 32'hCAFE_0003);
-    check(mb_busy == 1'b0, "15b: WRITE completed after push+pop race");
-    check(mem[32'h90] == 32'hCAFE_0000 && mem[32'h91] == 32'hCAFE_0001 &&
-          mem[32'h92] == 32'hCAFE_0002 && mem[32'h93] == 32'hCAFE_0003,
-          "15b: exact words at exact addresses after push+pop race");
 
     // 15c. ERR_FIFO overflow: stall, stream 10 words (1 pops in-flight, 8
     // fill the FIFO, the 10th overflows)
@@ -515,17 +531,22 @@ module mailbox_tb;
     sd_lat = 0;
     wr_reg(REG_CMD, 32'h01);
 
-    // 15f. REG_NETCFG / REG_NETCTL sideband
+    // 15f. REG_NETCFG / REG_NETCTL sideband (verify 1-clk pulse, sel, wdata, rdata)
+    net_we_cnt = 0;
     wr_reg(7'h20, 32'h1234_5678);
-    check(mb_net_we == 1'b0, "15f: net_we is a 1-clk pulse (low after frame)");
+    check(net_we_cnt == 1 && last_net_sel == 1'b0 && last_net_wdata == 32'h1234_5678,
+          "15f: NETCFG write pulse + sel=0 + wdata");
+    wr_reg(7'h24, 32'h0000_0001);
+    check(net_we_cnt == 2 && last_net_sel == 1'b1 && last_net_wdata == 32'h0000_0001,
+          "15f: NETCTL write pulse + sel=1 + wdata");
     rd_reg(7'h20, rval);
     check(rval == 32'hA5A5_0001, "15f: NETCFG readback driven");
     rd_reg(7'h24, rval);
     check(rval == 32'hA5A5_0002, "15f: NETCTL readback driven");
 
-    // 15g. miso_oe only during read data phase
+    // 15g. miso_oe checked throughout all read/write/idle phases
     rd_reg(REG_ID, rval);
-    check(mb_miso_oe == 1'b0, "15g: miso_oe low when cs_n high");
+    check(mb_miso_oe == 1'b0 && !miso_oe_bad, "15g: miso_oe high only on read data phase");
     wr_reg(REG_ARG0, 32'hD0);
     wr_reg(REG_ARG1, 32'd1);
     wr_reg(REG_CMD,  32'h03);
@@ -533,7 +554,8 @@ module mailbox_tb;
     check(rval == 32'h1234_5678, "15g: prefetched word served after drain");
     wr_reg(REG_CMD, 32'h01);
 
-    // 15h. overlong (48-clock) frame: must not corrupt mailbox state
+    // 15h. overlong (48-clock) frame: frame_done_o MUST pulse exactly ONCE
+    fdone_cnt = 0;
     @(negedge clk); cs_n = 1'b0;
     #80;
     for (i = 47; i >= 0; i--) begin
@@ -542,7 +564,33 @@ module mailbox_tb;
     end
     cs_n = 1'b1; mosi = 1'b0;
     #100;
+    check(fdone_cnt == 1, $sformatf("15h: 48-clk frame fires frame_done once (got %0d)", fdone_cnt));
     check(mb_busy == 1'b0, "15h: overlong 48-clock frame leaves mailbox idle");
+
+    // 15i. Async SCLK phase sweep across 0..18ns at 4-clk (80ns) low phase
+    for (int ph = 0; ph <= 18; ph = ph + 3) begin
+      logic [39:0] pbits;
+      logic [31:0] prd;
+      pbits = {1'b1, REG_ID, 32'h0};
+      prd   = 32'h0;
+      @(negedge clk);
+      #(ph);
+      cs_n = 1'b0;
+      #80;
+      for (int b = 39; b >= 0; b--) begin
+        mosi = pbits[b];
+        #20;
+        sclk = 1'b1;
+        #2;
+        if (b < 32) prd = {prd[30:0], miso};
+        #78;
+        sclk = 1'b0;
+        #80;  // 4 chip clocks low (80ns @ 50 MHz)
+      end
+      cs_n = 1'b1; mosi = 1'b0;
+      #100;
+      check(prd == ID_VAL, $sformatf("15i: phase=%0dns ID readback (got %h)", ph, prd));
+    end
 
     if (errors == 0) $display("mailbox_tb: ALL PASS");
     else begin

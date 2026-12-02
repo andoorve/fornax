@@ -175,14 +175,19 @@ module datapath #(
   logic [    DATA_WIDTH-1:0] sp_wdata       [0:NUM_CORES-1];
   logic [    DATA_WIDTH-1:0] sp_rdata       [0:NUM_CORES-1];
 
-  // Synchronize reset into 1x clk_cpu domain so 2x rst_n_datapath only drives 1 FF in clk_cpu
+  // Synchronize reset into 1x clk_cpu domain: single clk_PAD -> clk_cpu entry FF
+  // (rst_n_1x), fanned to rst_n_sync and per-core core_rst_n strictly inside clk_cpu
+  // so all 4 cores, icache, collective, and arbiters release on the exact same edge
+  // regardless of clk_PAD -> clk_cpu insertion skew.
   (* keep *)logic                      rst_n_1x;
+  (* keep *)logic                      rst_n_sync;
   always_ff @(posedge clk) begin
-    rst_n_1x <= rst_n;
+    rst_n_1x   <= rst_n;
+    rst_n_sync <= rst_n_1x;
   end
 
   logic sva_en;
-  always_ff @(posedge clk) sva_en <= (rst_n_1x === 1'b1);
+  always_ff @(posedge clk) sva_en <= (rst_n_sync === 1'b1);
 
   // -------------------------------------------------------------------------
   // 4 Compute Cores + Private 1 KB Scratchpads
@@ -192,7 +197,7 @@ module datapath #(
     for (c = 0; c < NUM_CORES; c++) begin : gen_core
       (* keep *) logic core_rst_n;
       always_ff @(posedge clk) begin
-        core_rst_n <= rst_n;
+        core_rst_n <= rst_n_1x;
       end
 
       // Halted-lane state: latched when the halt instruction retires (once
@@ -465,7 +470,7 @@ module datapath #(
   assign ic_addr = imem_addr[leader_q][CORE_MEM_W-1:0];
 
   always_ff @(posedge clk) begin
-    if (!rst_n_1x) begin
+    if (!rst_n_sync) begin
       leader_q     <= 2'd0;
       rr_ptr_q     <= 2'd0;
       quantum_q    <= 2'd0;
@@ -498,7 +503,7 @@ module datapath #(
       .clk_2x         (clk_2x),
       .clk_div_en     (1'b0),
       .hold_clk_div_en(1'b0),
-      .rst_n          (rst_n_1x),
+      .rst_n          (rst_n_sync),
       .rst_n_2x       (rst_n),
 `ifdef USE_POWER_PINS
       .VDD            (VDD),
@@ -602,7 +607,7 @@ module datapath #(
   generate
     for (gs = 0; gs < NUM_CORES; gs++) begin : gen_cohort_seq
       always_ff @(posedge clk) begin
-        if (!rst_n_1x) begin
+        if (!rst_n_sync) begin
           cohort_mask_q[gs*NUM_CORES +: NUM_CORES] <= {NUM_CORES{1'b1}};
           lane_done_q[gs] <= 1'b0;
         end else if (releasing_live[gs]) begin
@@ -661,7 +666,7 @@ module datapath #(
       .NUM_CORES(NUM_CORES)
   ) u_collective (
       .clk       (clk),
-      .rst_n     (rst_n_1x),
+      .rst_n     (rst_n_sync),
       .inst_vld  (inst_vld_exec),
       .is_coll   (is_coll),
       .coll_op   (coll_op),
@@ -741,19 +746,22 @@ module datapath #(
   logic [           3:0] sdram_wmask_q;
 
   // Rank = {escaped, !is_ic}; strictly-greater compare only, so equal ranks
-  // keep RR scan order (first valid port from rr_ptr wins). Scan indices wrap
-  // explicitly at NUM_ARB_PORTS (5) instead of power-of-2 masking.
+  // keep RR scan order (first valid port from rr_ptr wins). Use 4-bit sum so
+  // rr_ptr(4) + p(4) = 8 does not wrap in 3 bits and skip port 3! Read packed
+  // port_valid_bus so always_comb sensitivity is exact in all simulators.
   always_comb begin
     any_req   = 1'b0;
     pick_idx  = rr_ptr;
     pick_rank = '0;
     for (int p = 0; p < NUM_ARB_PORTS; p++) begin
+      logic [3:0] sum4;
       logic [2:0] idx;
       logic [1:0] esc_rank;
-      idx = rr_ptr + 3'(p);
-      if (idx >= 3'(NUM_ARB_PORTS)) idx = idx - 3'(NUM_ARB_PORTS);
-      esc_rank = {esc_wait[idx] >= ESC_THRESH, (idx != 3'd4)};
-      if (port_valid[idx]) begin
+      sum4 = {1'b0, rr_ptr} + 4'(p);
+      if (sum4 >= 4'(NUM_ARB_PORTS)) sum4 = sum4 - 4'(NUM_ARB_PORTS);
+      idx = sum4[2:0];
+      esc_rank = {esc_wait_bus[idx*ESC_W +: ESC_W] >= ESC_THRESH, (idx != 3'd4)};
+      if (port_valid_bus[idx]) begin
         if (!any_req || esc_rank > pick_rank) begin
           any_req   = 1'b1;
           pick_idx  = idx;
@@ -764,7 +772,7 @@ module datapath #(
   end
 
   always_ff @(posedge clk) begin
-    if (!rst_n_1x) begin
+    if (!rst_n_sync) begin
       arb_busy       <= 1'b0;
       arb_grant_q    <= 3'd0;
       arb_burst_cnt  <= 2'd0;
@@ -825,7 +833,7 @@ module datapath #(
   logic [1:0] net_rr_q;
 
   always_ff @(posedge clk) begin
-    if (!rst_n_1x) begin
+    if (!rst_n_sync) begin
       net_busy <= 1'b0;
       net_g    <= 2'd0;
       net_rr_q <= 2'd0;
@@ -891,7 +899,7 @@ module datapath #(
                      !(|lsu_sdram_valid_bus);
   end
   always_ff @(posedge clk) begin
-    if (!rst_n_1x) quiescent <= 1'b0;
+    if (!rst_n_sync) quiescent <= 1'b0;
     else quiescent <= quiescent_next;
   end
 

@@ -167,3 +167,32 @@ run-prog-sdram: ## Same as run-prog but through sdram_ctrl + W9825G6KH model
 	iverilog -g2012 -DT5CL2 -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv src/mailbox.sv src/spi_slave.sv tb/W9825G6KH.v tb/prog_sdram_tb.sv
 	vvp tb/prog_sdram_tb.vvp +HEX=$(if $(HEX),$(HEX),tb/prog.hex) $(PLUSARGS)
 .PHONY: run-prog-sdram
+
+e2e: ## Run full-chip un-forced RTL E2E testbench (SPI boot + SDRAM + FP/SMEM/coll + NET loopback)
+	python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex
+	iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $(SRC_FILES) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_e2e_tb.sv
+	vvp tb/chip_e2e_tb.vvp
+.PHONY: e2e
+
+PDK_LIBS_REF := $(PDK_ROOT)/ciel/gf180mcu/versions/$(PDK_COMMIT)/$(PDK)/libs.ref
+GLS_NL       ?= final/nl/chip_top.nl.v
+GLS_SDF      ?= final/sdf/nom_tt_025C_3v30/chip_top__nom_tt_025C_3v30.sdf
+GLS_PDK_SRCS := \
+	$(PDK_LIBS_REF)/gf180mcu_fd_sc_mcu7t5v0/verilog/primitives.v \
+	$(PDK_LIBS_REF)/gf180mcu_fd_sc_mcu7t5v0/verilog/gf180mcu_fd_sc_mcu7t5v0.v \
+	$(PDK_LIBS_REF)/gf180mcu_ocd_ip_sram/verilog/gf180mcu_ocd_ip_sram__sram256x8m8wm1.v \
+	$(PDK_LIBS_REF)/gf180mcu_ocd_ip_sram/verilog/gf180mcu_ocd_ip_sram__sram512x8m8wm1.v \
+	$(PDK_LIBS_REF)/gf180mcu_fd_io/verilog/gf180mcu_fd_io.v \
+	tb/ws_ip_stubs.v
+
+gls: ## Zero-delay post-PnR Gate-Level Sim of chip_top.nl.v (GLS_NL=<path>)
+	python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex
+	iverilog -g2012 -DT5CL2 -DFUNCTIONAL -Dfunctional -I src -I tb -I switch -s chip_gls_tb -o tb/chip_gls_tb.vvp $(GLS_PDK_SRCS) $(GLS_NL) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_gls_tb.sv
+	vvp tb/chip_gls_tb.vvp
+.PHONY: gls
+
+gls-sdf: ## SDF-annotated post-PnR Gate-Level Sim (GLS_NL=<path> GLS_SDF=<path>)
+	python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex
+	iverilog -g2012 -gspecify -DT5CL2 -DSDF_ANNOTATE -I src -I tb -I switch -s chip_gls_tb -o tb/chip_gls_sdf_tb.vvp $(GLS_PDK_SRCS) $(GLS_NL) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_gls_tb.sv
+	vvp tb/chip_gls_sdf_tb.vvp +SDF=$(GLS_SDF)
+.PHONY: gls-sdf

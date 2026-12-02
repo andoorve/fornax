@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 `default_nettype none
+`include "core_defines.svh"
 
 module chip_core #(
     parameter integer NUM_INPUT_PADS,
@@ -47,6 +48,8 @@ module chip_core #(
   logic        ctrl_mem_ready;
   logic        ready_hold;
   logic [31:0] dout_hold;
+  (* keep *)logic        ready_mid_q;
+  (* keep *)logic [31:0] dout_mid_q;
   logic        sdram_init_done;
   logic [31:0] cfg_rdata;
   logic        cfg_done;
@@ -186,6 +189,8 @@ module chip_core #(
       req_wmask_2x  <= 4'd0;
       ready_hold    <= 1'b0;
       dout_hold     <= 32'd0;
+      ready_mid_q   <= 1'b0;
+      dout_mid_q    <= 32'd0;
     end else begin
       req_valid_2x  <= dp_mem_valid;
       req_burst4_2x <= dp_mem_burst4;
@@ -195,16 +200,28 @@ module chip_core #(
       if (!dp_mem_valid || !req_valid_2x) begin
         req_done_2x <= 1'b0;
         ready_hold  <= 1'b0;
-      end else if (ctrl_mem_ready && !mb_busy) begin
-        // !mb_busy: only accept a ready that certifies OUR request. While the
-        // mailbox owns the SDRAM port (mb_busy), ctrl_mem_ready refers to a
-        // mailbox request; acking it here would hand the datapath a foreign
-        // response (HOST_IF.md §5).
-        req_done_2x <= 1'b1;
-        ready_hold  <= 1'b1;
-        dout_hold   <= ctrl_mem_dout;
-      end else if (clk_div_en) begin
-        ready_hold <= 1'b0;
+        if (!clk_div_en) ready_mid_q <= 1'b0;
+      end else begin
+        // Midpoint-only (clk_div_en==0) output staging into clk_cpu:
+        // ready_mid_q/dout_mid_q NEVER transition on the active clk_cpu edge
+        // (clk_div_en==1), eliminating clk_PAD->clk_cpu hold skew hazards.
+        if (!clk_div_en) begin
+          if (ctrl_mem_ready && !mb_busy) begin
+            req_done_2x <= 1'b1;
+            ready_mid_q <= 1'b1;
+            dout_mid_q  <= ctrl_mem_dout;
+            ready_hold  <= 1'b0;
+          end else begin
+            ready_mid_q <= ready_hold;
+            dout_mid_q  <= dout_hold;
+            ready_hold  <= 1'b0;
+          end
+        end else if (ctrl_mem_ready && !mb_busy) begin
+          // !mb_busy: only accept a ready that certifies OUR request.
+          req_done_2x <= 1'b1;
+          ready_hold  <= 1'b1;
+          dout_hold   <= ctrl_mem_dout;
+        end
       end
     end
   end
@@ -215,8 +232,8 @@ module chip_core #(
       dp_ready_1x <= 1'b0;
       dp_dout_1x  <= 32'd0;
     end else begin
-      dp_ready_1x <= ready_hold;
-      dp_dout_1x  <= dout_hold;
+      dp_ready_1x <= ready_mid_q;
+      dp_dout_1x  <= dout_mid_q;
     end
   end
 
@@ -326,9 +343,11 @@ module chip_core #(
       // after all lanes halt and their requests drain.
       logic dp_done_2x;
       logic net_req_valid_2x, net_req_done_2x, net_ready_hold;
+      (* keep *)logic        net_ready_mid_q;
+      (* keep *)logic [31:0] net_rdata_mid_q;
       wire net_quiescent;
-      wire bridges_idle = !req_valid_2x && !req_done_2x && !ready_hold &&
-                          !net_req_valid_2x && !net_req_done_2x && !net_ready_hold;
+      wire bridges_idle = !req_valid_2x && !req_done_2x && !ready_hold && !ready_mid_q &&
+                          !net_req_valid_2x && !net_req_done_2x && !net_ready_hold && !net_ready_mid_q;
       wire start_cleanup = mb_core_rst_n && dp_done_2x && bridges_idle;
       // Local deliveries drop only from the first completion until the next
       // RUN: pre-RUN bring-up traffic must still buffer for the first program
@@ -399,6 +418,8 @@ module chip_core #(
           net_req_wdata_2x <= 32'd0;
           net_ready_hold   <= 1'b0;
           net_rdata_hold   <= 32'd0;
+          net_ready_mid_q  <= 1'b0;
+          net_rdata_mid_q  <= 32'd0;
         end else begin
           net_req_valid_2x <= dp_net_req_valid;
           net_req_core_2x  <= dp_net_req_core;
@@ -408,12 +429,25 @@ module chip_core #(
           if (!dp_net_req_valid || !net_req_valid_2x) begin
             net_req_done_2x <= 1'b0;
             net_ready_hold  <= 1'b0;
-          end else if (nr_core_ready) begin
-            net_req_done_2x <= 1'b1;
-            net_ready_hold  <= 1'b1;
-            net_rdata_hold  <= nr_core_rdata;
-          end else if (clk_div_en) begin
-            net_ready_hold <= 1'b0;
+            if (!clk_div_en) net_ready_mid_q <= 1'b0;
+          end else begin
+            // Midpoint-only (clk_div_en==0) output staging into clk_cpu.
+            if (!clk_div_en) begin
+              if (nr_core_ready) begin
+                net_req_done_2x <= 1'b1;
+                net_ready_mid_q <= 1'b1;
+                net_rdata_mid_q <= nr_core_rdata;
+                net_ready_hold  <= 1'b0;
+              end else begin
+                net_ready_mid_q <= net_ready_hold;
+                net_rdata_mid_q <= net_rdata_hold;
+                net_ready_hold  <= 1'b0;
+              end
+            end else if (nr_core_ready) begin
+              net_req_done_2x <= 1'b1;
+              net_ready_hold  <= 1'b1;
+              net_rdata_hold  <= nr_core_rdata;
+            end
           end
         end
       end
@@ -423,8 +457,8 @@ module chip_core #(
           net_ready_1x <= 1'b0;
           net_rdata_1x <= 32'd0;
         end else begin
-          net_ready_1x <= net_ready_hold;
-          net_rdata_1x <= net_rdata_hold;
+          net_ready_1x <= net_ready_mid_q;
+          net_rdata_1x <= net_rdata_mid_q;
         end
       end
 

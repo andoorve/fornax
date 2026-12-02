@@ -314,9 +314,12 @@ module net_ni #(
   wire rd_start_now = wd_evt && (wd_idx == 8'd0) && !cs_sync[1] &&
                       (rx_word[1:0] == OP_READ) && tx_pick_v;
 
-  // quiescent: v2 contract + no frame in flight
+  // quiescent: v2 contract + no live TX OP_READ still shifting its CRC word.
+  // Ongoing switch OP_POLL / OP_CFG / s_null / discarded OP_WRITE frames must
+  // NOT flap quiescent_o (and STATUS.DONE) back to 0 while the host issues HALT.
   assign quiescent_o = quiesce_i && cleanup_done_q && !core_req && !cp_busy &&
-                       !(|t_queued) && !(|t_sending) && !op_active;
+                       !(|t_queued) && !(|t_sending) &&
+                       !(op_active && (op == OP_READ) && !s_null);
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin

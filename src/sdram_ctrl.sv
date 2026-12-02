@@ -149,7 +149,7 @@ module sdram_ctrl #(
     $display("chip = addr[27:25] (8 chips, 256 MB total)");
     $display("bank = addr[22:21]");
     $display("row  = {addr[24:23], addr[20:10]}");
-    $display("col  = {addr[10:2], A0=0} (BL=2)");
+    $display("col  = {addr[9:2], A0=0} (BL=2)");
     $display("====================================================");
   end
 
@@ -784,7 +784,7 @@ module sdram_ctrl #(
         ba_nxt = cur_bank_w;
         cs_id_nxt = cur_chip_w;
         saddr_nxt = {
-          2'b00, 1'b0, (!pol_keep_open && (cmd_beat_cnt == 2'd3)), addr[9:4], cmd_beat_cnt, 1'b0
+          2'b00, (!pol_keep_open && (cmd_beat_cnt == 2'd3)), 1'b0, addr[9:4], cmd_beat_cnt, 1'b0
         };
         cmd_phase_nxt = 1'b0;
         cmd_beat_cnt_nxt = cmd_beat_cnt + 2'd1;

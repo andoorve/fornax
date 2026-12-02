@@ -32,6 +32,7 @@ module backend_tb;
   logic        inst_vld = 1'b0;
   logic        is_fpu;
   logic        fpu_busy, fpu_done;
+  logic        is_halt;
 
   backend u_dut (
       .clk          (clk),
@@ -60,6 +61,7 @@ module backend_tb;
       .fpu_busy     (fpu_busy),
       .fpu_done     (fpu_done),
       .alu_zero     (alu_zero),
+      .is_halt      (is_halt),
       .branch_target(branch_target),
       .lsu_addr     (lsu_addr),
       .lsu_wdata    (lsu_wdata)
@@ -75,7 +77,7 @@ module backend_tb;
       end
     end
   endtask
-  // fpu_run: present an FP inst with inst_vld, expect done only after ncyc-1 edges
+  // fpu_run: present an FP inst with inst_vld, gate reg_wen on fpu_done (as ctlpath does)
   task automatic fpu_run(input logic [31:0] i, input integer ncyc,
                            input logic [8*24:1] name);
       begin
@@ -83,7 +85,7 @@ module backend_tb;
         inst = i;
         inst_vld = 1'b1;
         wb_sel = `WB_SEL_FPU;
-        reg_wen = 1'b1;
+        reg_wen = (ncyc == 1);
         #1;
         if (ncyc == 1) begin
           if (fpu_done !== 1'b1) begin
@@ -96,6 +98,8 @@ module backend_tb;
             errors = errors + 1;
           end
           repeat (ncyc - 1) @(posedge clk);
+          @(negedge clk);
+          reg_wen = 1'b1;
           #1;
           if (fpu_done !== 1'b1) begin
             $display("FAIL %0s: fpu_done not asserted after %0d cycles", name, ncyc);
@@ -105,6 +109,7 @@ module backend_tb;
         @(posedge clk);
         #1;
         inst_vld = 1'b0;
+        reg_wen  = 1'b0;
       end
     endtask
 
@@ -345,6 +350,32 @@ module backend_tb;
     fpu_run({7'h00, 5'd9, 5'd8, 3'h0, 5'd28, `OP_FP}, 2, "dep1");     // x28 = 3.5
     fpu_run({7'h00, 5'd28, 5'd28, 3'h0, 5'd28, `OP_FP}, 2, "dep2");   // x28 = 7.0
     rdback(5'd28, 32'h40E00000, "dependent fadd chain");
+    // FSUB 1.5 - 2.0 = -0.5
+    fpu_run({7'h04, 5'd9, 5'd8, 3'h0, 5'd29, `OP_FP}, 2, "fsub_neg");
+    rdback(5'd29, 32'hBF000000, "fsub 1.5-2.0=-0.5");
+
+    // 11. Not-taken branch + AUIPC + JAL + HALT target checks
+    @(negedge clk);
+    pc   = 32'h200;
+    inst = {1'b0, 6'h0, 5'd6, 5'd1, `F3_BRANCH_BEQ, 5'h0, `OP_BRANCH};  // x1 != x6 -> not taken
+    #1;
+    if (alu_zero !== 1'b1) begin
+      $display("FAIL BEQ not-taken: alu_zero=%b", alu_zero);
+      errors = errors + 1;
+    end
+    inst = {20'h00010, 5'd30, `OP_AUIPC};  // pc(0x200) + 0x10000 = 0x10200
+    #1;
+    check32(lsu_addr, 32'h0001_0200, "AUIPC pc+imm");
+    inst = {1'b0, 10'd8, 1'b0, 8'd0, 5'd30, `OP_JAL};  // JAL +16 -> 0x210
+    #1;
+    check32(branch_target, 32'h0000_0210, "JAL branch_target");
+    inst = 32'h0000_007B;  // HALT parks target at pc (0x200)
+    #1;
+    check32(branch_target, 32'h0000_0200, "HALT parks at PC");
+    if (is_halt !== 1'b1) begin
+      $display("FAIL HALT is_halt=%b", is_halt);
+      errors = errors + 1;
+    end
 
     if (errors == 0) $display("backend_tb: ALL PASS");
     else begin

@@ -92,11 +92,20 @@ set_false_path -through [get_pins -quiet *pad/IE] -through [get_pins -quiet *pad
 # Asynchronous external reset pad (synchronized inside chip_core)
 set_false_path -from [get_ports rst_n_PAD]
 
-# TDM Phase-1 (Odd Core) paths from 2x-clocked SRAMs/tag_q/valid_q to 1x clk_cpu:
-# Odd cores only launch on the midpoint clk_PAD rising edge (t = T_clk_PAD) when clk_div_en=0,
-# and capture on the clk_cpu rising edge (t = 2*T_clk_PAD). They never launch at t = 0, so a
-# 0-cycle hold check at t = 0 is a false hold check that causes massive hold buffer insertion
-# on the 1x setup path. Using -hold -end 1 shifts the hold check to the active midpoint launch edge.
+# Asynchronous host SPI mailbox inputs (3-FF synchronized in spi_slave.sv)
+set_false_path -from [get_ports {input_PAD[0] input_PAD[1] bidir_PAD[50]}]
+
+# Spare unused inputs (pulled up inside chip_core)
+set_false_path -from [get_ports {bidir_PAD[47] bidir_PAD[48] bidir_PAD[49]}]
+
+# Midpoint-launched paths from 2x clk_PAD to 1x clk_cpu:
+#   - SDRAM & NET bridge outputs (ready_mid_q/dout_mid_q, net_ready_mid_q/net_rdata_mid_q)
+#     update strictly on the midpoint clk_PAD edge (clk_div_en == 0)
+#   - Scratchpad TDM rdata0_hold updates strictly on the midpoint edge (!hold_clk_div_en);
+#     rdata1_hold is only committed by regfile one full clk_cpu cycle later (S_RESP)
+#   - Core reset enters clk_cpu via single-FF rst_n_1x (quasi-static RUN/HALT)
+# None of these launch a live 0-cycle same-edge capture on clk_cpu, so -hold -end 1
+# shifts the hold check to the active midpoint launch edge without masking real hazards.
 if { [llength [get_clocks -quiet clk_cpu]] > 0 } {
     set_multicycle_path 1 -hold -end -from [get_clocks $clock_port] -to [get_clocks clk_cpu]
 }

@@ -19,13 +19,17 @@ declare -A SRC=(
   [arb_starve]="" # set below
   [mailbox]="src/mailbox.sv src/spi_slave.sv"
   [spi_net_engine]="src/net_ni.sv"
+  [spi_mport_ni]="src/net_ni.sv switch/spi_mport.sv"
   [sdram_ctrl]="src/sdram_ctrl.sv tb/W9825G6KH.v"
 )
 declare -A FLAGS=([sdram_ctrl]="-DT5CL2")
 SRCD="src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv"
 SRC[arb_starve]="$SRCD"
 
-order=(fpu alu register_file decode ctlpath backend fetch icache collective lsu datapath arb_starve mailbox spi_net_engine sdram_ctrl)
+# Generate deterministic IEEE-754 binary32 FTZ+RNE golden vectors for fpu_tb
+python3 scripts/gen_fpu_vecs.py >/dev/null
+
+order=(fpu alu register_file decode ctlpath backend fetch icache collective lsu datapath arb_starve mailbox spi_net_engine spi_mport_ni sdram_ctrl)
 failed=()
 
 for t in "${order[@]}"; do
@@ -58,6 +62,19 @@ else
 fi
 total=$((total + 1))
 
+# chip_e2e_tb: full-chip un-forced E2E (SPI boot + SDRAM + 4-core FP/SMEM/coll + net_ni<->spi_mport + HALT + restart)
+log=tb/chip_e2e_tb.log
+python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex >"$log" 2>&1 \
+  && iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $SRCD switch/spi_mport.sv tb/W9825G6KH.v tb/chip_e2e_tb.sv >>"$log" 2>&1 \
+  && vvp tb/chip_e2e_tb.vvp >>"$log" 2>&1
+if grep -q 'ALL PASS' "$log"; then
+  printf 'PASS chip-e2e\n'
+else
+  printf 'FAIL chip-e2e (see %s)\n' "$log"
+  failed+=(chip-e2e)
+fi
+total=$((total + 1))
+
 # halt_quiesce program through SDRAM chain (fatal() on failure; PASS marker on success)
 log=tb/halt_quiesce.log
 python3 scripts/asm.py tb/halt_quiesce.s -o tb/prog.hex >"$log" 2>&1 \
@@ -80,6 +97,7 @@ else
     log=tb/${t}_tb.log
     case $t in
       chip-quiescence)    log=tb/chip_quiescence_tb.log ;;
+      chip-e2e)           log=tb/chip_e2e_tb.log ;;
       halt-quiesce-sdram) log=tb/halt_quiesce.log ;;
     esac
     echo "--- $log ---"

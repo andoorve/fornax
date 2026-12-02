@@ -346,42 +346,27 @@ Keep total runtime compact (~2,000–5,000 CPU cycles) so it also finishes quick
 
 ---
 
-## IMPLEMENTATION STATUS (2026-12-02 session)
+## IMPLEMENTATION STATUS
 
-**Phase 0 — DONE.** Hold clean (0 violations, WS +0.354ns all 9 corners — the
-global clk_PAD→clk_cpu hold multicycle is tool-validated and kept; SDF GLS
-re-validates empirically). Setup: nom_tt WNS −0.504ns (16 paths, decode/execute
-cluster), max_tt −3.405ns (1861), SS excluded from the resizer by design.
-Decision: rebuild after the RTL fixes and re-measure before any CLOCK_PERIOD
-change (if nom_tt still violates: 25→28ns + SDRAM_CLK_FREQ→35, over-refresh-safe).
+**Phase 0 (STA/SDC Audit) — DONE.**
+- Audited `librelane/runs/RUN_2026-12-01_20-58-30`: 0 DRC (KLayout/Magic), 0 LVS, 0 XOR, 0 antenna, 0 density, 0 disconnected pins.
+- **Found & fixed real silicon clock-crossing hazard:** `clk_PAD` launches at `1.8ns` (FF) while `clk_cpu` captures at `6.6ns` (FF) (+4.8ns capture latency skew). Previously, `ready_hold`/`net_ready_hold` cleared on `clk_div_en == 1` (same edge as `clk_cpu`), creating a -4.3ns hold shoot-through masked by `chip_top.sdc`'s global `-hold -end 1`. Fixed architecturally in `src/chip_core.sv` (`ready_mid_q`/`dout_mid_q` & `net_ready_mid_q`/`net_rdata_mid_q` update strictly on midpoint `!clk_div_en`) and `src/datapath.sv` (single `clk_PAD->clk_cpu` reset entry FF `rst_n_1x` fanning strictly inside `clk_cpu` to `rst_n_sync` and `core_rst_n[0..3]`). Added async false paths on mailbox SPI & spare inputs in `librelane/chip_top.sdc`.
 
-**Phase 1 — DONE, committed (7c75ca2).** All RTL fixes + the unit-TB upgrades.
-`make lint` clean; `scripts/test.sh` 17/17 PASS. Fixed: 4 fpu bugs (verified by
-the 8443-vector golden model, scripts/gen_fpu_vecs.py); 3 mailbox bugs (the
-FIFO push+pop race, the NOP-abort pointer desync, the reset gaps); the
-spi_slave CDC (3-FF sync); the collective op-mismatch deadlock; the datapath
-NET-arbiter priority bug; the scratchpad TDM write-garbage hold capture
-(**a real back-to-back SWS→LWS data-corruption bug, parity-dependent — found
-by the new TDM_DUAL=1 lsu_tb, fixed with the we_d2 qualifier + 3 SPWAIT
-cycles**); decode illegal-opcode no-ops; dead-code pruning (net_ring).
+**Phase 1 (RTL Fixes + Unit TBs) — DONE (`make lint` 0 warnings, 19/19 `scripts/test.sh` PASS).**
+- `src/fpu.sv`: upgraded `fadd`/`fsub` to 3 guard bits (`big27`/`ali27`) — **0-ulp bit-exact** across all **10,326 vectors** from independent Python `fractions.Fraction` golden model (`scripts/gen_fpu_vecs.py`, auto-run by `scripts/test.sh`). Fixed negative-float compare/min/max, one-NaN min/max, equal-exp `|a|<|b|` sub, carry-out sticky, `fcvt.w.s` `[0.5, 1.0)` guard bit.
+- `src/scratchpad.sv` + `src/lsu.sv`: fixed 1-cycle `we_d` write-garbage guard (reverted broken `we_d2` and 4-cycle `S_SPWAIT` bloat back to clean 3-cycle SP loads). Verified in `tb/lsu_tb.sv` with dual-port `TDM_DUAL=1`, 0-gap `SWS->LWS` on both ports, and concurrent cross-port streaming `SWS` + `LWS`.
+- `src/mailbox.sv` + `src/spi_slave.sv`: single-writer FIFO count, `NOP`-abort pointer reset, 3-FF CDC with `bit_cnt < 40` clamp. Verified in `tb/mailbox_tb.sv` (true same-cycle `fifo_push && fifo_pop`, overflow, abort-restart, premature read, `miso_oe`, 48-clk single `frame_done`, 7-point SCLK phase sweep).
+- `src/sdram_ctrl.sv`: fixed `burst4` auto-precharge on `A[10]` (with `A[9] = 0`).
+- `src/icache.sv` / `tb/icache_tb.sv`: verified flush-during-refill (`fill_aborted_q`) on all 4 beats (`0..3`, including exact last-beat race).
+- `src/collective.sv`, `src/decode.sv`, `src/datapath.sv`, `src/net_ni.sv`, `tb/backend_tb.sv`, `tb/ctlpath_tb.sv`, `tb/collective_tb.sv`: all plan fixes verified.
 
-**Phase 2 — PARTIAL (a93c7e5).**
-- 2A (spi_mport ↔ net_ni): the TB found 3 real schedule bugs in the spi_mport
-  draft (the MISO capture one engine edge late; the MOSI drive one edge late;
-  the write header fed into the NI's bubble slot). spi_mport.sv rewritten with
-  an NI-aligned timeline; residual word-alignment failures remain — OPEN,
-  excluded from the gate (off-chip switch code; the chip-side NI is verified
-  by spi_net_engine_tb).
-- 2B (chip e2e): the TB passes the whole SPI boot path (MEM_RDY, ID, program
-  stream, RUN, DONE, HALT). **FOUND A REAL CHIP INTEGRATION BUG**: the
-  mailbox's SDRAM writes drain (err==0) but never reach the SDRAM pins (the
-  sdram-wr monitor shows only the 16 init PRE/MRS commands, zero data
-  writes); the cores execute from unwritten SDRAM and the readback returns Z.
-  #1 tapeout blocker — root-cause with a waveform (suspects: the chip_core
-  SDRAM-port mux vs the datapath bridge ready_hold handshake, or the
-  mailbox sd_valid/sd_ready wiring through g_hostif). Excluded from the gate
-  until green.
+**Phase 2 (Chip↔Switch + Full-Chip E2E) — DONE (both in `scripts/test.sh` and PASSING).**
+- **2A (`switch/spi_mport.sv` ↔ `src/net_ni.sv`):** fixed 1-edge MISO capture offset (`j >= 12'd1`) in `switch/spi_mport.sv`; `tb/spi_mport_ni_tb.sv` passes 100% across all 4 ops (`CFG`, `POLL`, `READ`, `WRITE`), `LEN=0/1/2/6`, CRC-16, RR, gating, detuned & slow clocks.
+- **2B (`tb/chip_e2e_tb.sv` + `tb/chip_e2e_env.svh` + `tb/e2e_prog.s`):** zero-force full-chip pad-level E2E (`chip_core` + 4× `W9825G6KH` + async SPI host BFM + verified `spi_mport` loopback). Caught & fixed **3 tapeout-blocking RTL bugs**:
+  1. `src/chip_core.sv` missing `` `include "core_defines.svh" `` (had silently stripped `u_net_ni` out of the LibreLane tapeout netlist!).
+  2. `src/datapath.sv` 3-bit overflow `rr_ptr(4) + 3'(4) = 0` in SDRAM arbiter (permanently deadlocked Core 3 when Cores 0..2 halted!).
+  3. `src/net_ni.sv` `quiescent_o` flapping on live switch `OP_POLL` (caused `CMD_HALT` to fail with `ERR_RUN`!).
+  - All 48/48 E2E checks pass (SPI boot, 200us SDRAM init, 4-core divergence, SMEM b2b+SBS, FPU, non-associative `coll.fadd`, real `net_ni`↔`spi_mport` CRC-16 loopback, `FENCE.I`, `HALT`, host readback, RUN 2 restart, 0 `W9825G6KH` timing errors, 0 output pad X-leaks).
 
-**Phase 3 — NOT STARTED.** Blocked on the 2B root-cause (the GLS would verify
-the same broken integration). After the 2B fix: the SDC fixes (Phase 0 list) →
-`make librelane` → the zero-delay + SDF GLS per the plan.
+**Phase 3 (PnR Rebuild + Gate-Level Sim) — IN PROGRESS.**
+- `tb/chip_gls_tb.sv`, `tb/ws_ip_stubs.v`, and `Makefile` `e2e`/`gls`/`gls-sdf` targets built and compile-verified against PDK Verilog models (`gf180mcuD`). Next: rebuild post-PnR netlist (`make librelane`) and run zero-delay + SDF GLS.

@@ -372,34 +372,31 @@ module icache_tb;
     end
 
     // =========================================================================
-    // 4b. Flush during refill (fill_aborted_q): the aborted refill must never
-    // set valid0 with pre-flush data, and the line must re-miss after.
+    // 4b. Flush during refill (fill_aborted_q): test beats 0, 1, 2, AND exact
+    // beat 3 (p0_last_beat && ram_ready_i). The aborted refill must never set
+    // valid0 with pre-flush data, and the line must re-miss after.
     // =========================================================================
     begin : flush_during_refill_tests
       integer f;
-      integer wait_beats;
-      for (f = 0; f < 2; f++) begin
-        wait_beats = (f == 0) ? 2 : 6;  // early vs late mid-refill flush
+      for (f = 0; f < 4; f++) begin
         ram_bad = 1'b1;
         @(negedge clk);
         cpu_addr_i = 32'h0000_0500 + (f << 6);
         wait (ram_valid_o === 1'b1);
-        repeat (wait_beats) @(posedge clk);
-        flush = 1'b1;
+        // Wait until the exact beat f completes (ram_ready_i high on beat f)
+        while (!(u_dut.fill_cnt == f[1:0] && ram_ready_i)) @(negedge clk);
+        flush   = 1'b1;
         ram_bad = 1'b0;  // backing RAM now holds the GOOD pattern
         @(posedge clk);
         @(negedge clk);
         flush = 1'b0;
         wait (ram_valid_o === 1'b0);
         repeat (4) @(posedge clk);
-        // the aborted line must NOT be valid: next access re-misses (4 beats)
-        // and returns the GOOD pattern (a stale BAD0 line would fail the data
-        // check inside icache_fetch)
         prev_cnt = ram_req_cnt;
         icache_fetch(32'h0000_0500 + (f << 6), 32'hC0DE_0500 + (f << 6),
                      "flush_during_refill");
         if (ram_req_cnt !== prev_cnt + 4) begin
-          $display("FAIL flush_during_refill (f=%0d): expected 4 refill beats, got %0d",
+          $display("FAIL flush_during_refill (beat=%0d): expected 4 refill beats, got %0d",
                    f, ram_req_cnt - prev_cnt);
           errors = errors + 1;
         end

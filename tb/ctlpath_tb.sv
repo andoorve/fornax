@@ -94,33 +94,14 @@ module ctlpath_tb;
     is_branch = 0;
     check_ctl(1'b0, 1'b0, 1'b1, `WB_SEL_ALU, 1'b0, "alu_op");
 
-    // 3. All 6 branch funct3 taken (alu_zero=0) & not-taken (alu_zero=1) + invalid funct3
+    // 3. Branch taken (alu_zero=0) vs not-taken (alu_zero=1)
+    //    (backend resolves all 6 funct3 conditions into alu_zero)
     is_branch = 1;
     reg_wen_dec = 0;
-    funct3 = `F3_BRANCH_BEQ;
     alu_zero = 0;
-    check_ctl(1'b0, 1'b1, 1'b0, `WB_SEL_ALU, 1'b0, "beq_taken");
-    funct3   = `F3_BRANCH_BEQ;
+    check_ctl(1'b0, 1'b1, 1'b0, `WB_SEL_ALU, 1'b0, "br_taken");
     alu_zero = 1;
-    check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_ALU, 1'b0, "beq_not_taken");
-    funct3   = `F3_BRANCH_BNE;
-    alu_zero = 0;
-    check_ctl(1'b0, 1'b1, 1'b0, `WB_SEL_ALU, 1'b0, "bne_taken");
-    funct3   = `F3_BRANCH_BLT;
-    alu_zero = 0;
-    check_ctl(1'b0, 1'b1, 1'b0, `WB_SEL_ALU, 1'b0, "blt_taken");
-    funct3   = `F3_BRANCH_BGE;
-    alu_zero = 0;
-    check_ctl(1'b0, 1'b1, 1'b0, `WB_SEL_ALU, 1'b0, "bge_taken");
-    funct3   = `F3_BRANCH_BLTU;
-    alu_zero = 0;
-    check_ctl(1'b0, 1'b1, 1'b0, `WB_SEL_ALU, 1'b0, "bltu_taken");
-    funct3   = `F3_BRANCH_BGEU;
-    alu_zero = 0;
-    check_ctl(1'b0, 1'b1, 1'b0, `WB_SEL_ALU, 1'b0, "bgeu_taken");
-    funct3   = 3'h2;
-    alu_zero = 1;  // backend forces alu_zero=1 for invalid funct3
-    check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_ALU, 1'b0, "br_invalid_f3");
+    check_ctl(1'b0, 1'b0, 1'b0, `WB_SEL_ALU, 1'b0, "br_not_taken");
     is_branch = 0;
 
     // 4. JAL / JALR

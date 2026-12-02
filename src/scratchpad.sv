@@ -75,23 +75,14 @@ module scratchpad #(
         end
       end
 
-      // Hold-register write-garbage guard: the SRAM Q bus carries undefined
-      // data for one half after a write op. The hold regs sample the shared Q
-      // every half; qualify each capture with the captured op's write flag
-      // (sram_we delayed 2 clk_2x = the we of the op whose Q is on the bus),
-      // so hold regs only ever take READ results and keep their previous
-      // value through write cycles. Without this, a back-to-back store->load
-      // could let the writeback sample the write's undefined Q (parity-
-      // dependent stale/X data into the register file).
-      logic we_d, we_d2;
+      // Hold-register write-garbage guard: the SRAM Q bus is undefined for
+      // 1 clk_2x cycle after a write op. Delay sram_we by 1 clk_2x (matching
+      // SRAM read/write Q latency) so hold regs only capture READ results and
+      // never latch write-cycle X/garbage or block the peer port's read.
+      logic we_d;
       always_ff @(posedge clk_2x) begin
-        if (!rst_n) begin
-          we_d  <= 1'b0;
-          we_d2 <= 1'b0;
-        end else begin
-          we_d  <= sram_we;
-          we_d2 <= we_d;
-        end
+        if (!rst_n) we_d <= 1'b0;
+        else        we_d <= sram_we;
       end
 
       always_ff @(posedge clk_2x) begin
@@ -99,9 +90,9 @@ module scratchpad #(
           rdata0_hold <= {DATA_WIDTH{1'b0}};
           rdata1_hold <= {DATA_WIDTH{1'b0}};
         end else if (!hold_clk_div_en) begin
-          if (!we_d2) rdata0_hold <= sram_rdata;
+          if (!we_d) rdata0_hold <= sram_rdata;
         end else begin
-          if (!we_d2) rdata1_hold <= sram_rdata;
+          if (!we_d) rdata1_hold <= sram_rdata;
         end
       end
 

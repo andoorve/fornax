@@ -13,11 +13,8 @@
 //   * done is high exactly one cycle; reg_wen fires and the core unstalls that cycle.
 //     The core is non-pipelined, so a result written at the done edge is visible to
 //     the next instruction without forwarding.
-//
-// shortcut: subtraction compresses the smaller operand's shifted-out bits into a
-// single sticky bit (2 guard bits). In the equal-exponent borrow corner
-// (big - (big-aligned-small)) the result can be off by <1 ulp. Upgrade to 3 guard
-// bits if bit-exact fsub is ever required.
+//   * fadd/fsub uses 3 guard bits (G, R, S: 27-bit aligned mantissa) so all
+//     add/sub/cancellation/borrow corners are 0-ulp bit-exact IEEE-754 RNE.
 
 `default_nettype none
 `include "core_defines.svh"
@@ -75,14 +72,14 @@ module fpu #(parameter ENABLE_MUL = 1) (
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
-  function automatic logic [4:0] clz26(input logic [25:0] v);
+  function automatic logic [4:0] clz27(input logic [26:0] v);
     logic [4:0] n;
     begin
-      n = 5'd25;
-      for (int i = 0; i <= 25; i++) begin
-        if (v[i]) n = 5'd25 - i[4:0];
+      n = 5'd26;
+      for (int i = 0; i <= 26; i++) begin
+        if (v[i]) n = 5'd26 - i[4:0];
       end
-      clz26 = n;  // v == 0 -> 25 (caller guards against zero)
+      clz27 = n;  // v == 0 -> 26 (caller guards against zero)
     end
   endfunction
 
@@ -138,31 +135,30 @@ module fpu #(parameter ENABLE_MUL = 1) (
   // IEEE pattern order == signed integer order (except +-0 and NaN, handled specially)
   assign cmp_lt = !a_nan && !b_nan && !both_zero && (a_key < b_key);
 
-  // --- fadd/fsub stage A: align + add/sub ---
-  // 26-bit mantissa field, hidden at bit25, value = mant26 x 2^(exp-152);
-  // sum27 bit26 = carry; two's-comp subtraction result can go negative.
+  // --- fadd/fsub stage A: align + add/sub (3 guard bits: G, R, S) ---
+  // 27-bit mantissa field, hidden at bit26, value = mant27 x 2^(exp-153);
+  // sum28 bit27 = carry; s_ge ensures big27 >= ali27 so add_diff >= 0 always.
   logic        s_ge;
   logic [8:0]  ediff;
   logic [4:0]  shift;
-  logic [25:0] big26, ali;
+  logic [26:0] big27, small27_raw, ali27;
   logic        ali_sticky;
-  logic [26:0] add_sum;
+  logic [27:0] add_sum;
 
-  assign s_ge  = (e1 > e2) || ((e1 == e2) && (m1 >= m2));
-  assign ediff = s_ge ? ({1'b0, e1} - {1'b0, e2}) : ({1'b0, e2} - {1'b0, e1});
-  assign shift = (ediff > 9'd26) ? 5'd26 : ediff[4:0];
-  assign big26 = s_ge ? {m1, 2'b00} : {m2, 2'b00};
-  assign ali   = (s_ge ? {m2, 2'b00} : {m1, 2'b00}) >> shift;
-  assign ali_sticky = shift == 5'd0 ? 1'b0
-                    : |((s_ge ? {m2, 2'b00} : {m1, 2'b00}) & ((26'd1 << shift) - 1));
-  logic [26:0] add_same, add_diff;
-  assign add_same = {1'b0, big26} + {1'b0, ali};
-  // s_ge guarantees big26 >= ali (value(b) <= value(a) by construction), so the
-  // difference is never negative; ali_sticky marks the true-value tail below
-  // ali's LSB. No sticky folding into the subtraction: S_A subtracts the tail
-  // exactly (T_int = sum - sticky) before normalizing, which is bit-exact
-  // whenever the aligned difference is >= 2 units.
-  assign add_diff = {1'b0, big26} - ({1'b0, ali} | {26'b0, ali_sticky});
+  assign s_ge        = (e1 > e2) || ((e1 == e2) && (m1 >= m2));
+  assign ediff       = s_ge ? ({1'b0, e1} - {1'b0, e2}) : ({1'b0, e2} - {1'b0, e1});
+  assign shift       = (ediff > 9'd27) ? 5'd27 : ediff[4:0];
+  assign big27       = s_ge ? {m1, 3'b000} : {m2, 3'b000};
+  assign small27_raw = s_ge ? {m2, 3'b000} : {m1, 3'b000};
+  assign ali27       = small27_raw >> shift;
+  assign ali_sticky  = (ediff >= 9'd27) ? (|small27_raw)
+                     : (shift == 5'd0)  ? 1'b0
+                     : |(small27_raw & ((27'd1 << shift) - 27'd1));
+  logic [27:0] add_same, add_diff;
+  assign add_same = {1'b0, big27} + {1'b0, ali27};
+  // Exact subtraction: big27 - (ali27 + eps) = (big27 - ali27 - ali_sticky) + (1 - eps)
+  // when ali_sticky=1, with (1 - eps) in (0,1) captured by add_sticky_q = ali_sticky.
+  assign add_diff = {1'b0, big27} - {1'b0, ali27} - {27'b0, ali_sticky};
   assign add_sum  = diff_sign ? add_diff : add_same;
 
   // ------------------------------------------------------------------
@@ -170,10 +166,9 @@ module fpu #(parameter ENABLE_MUL = 1) (
   // ------------------------------------------------------------------
   logic [1:0]  add_kind_q;
   logic        add_sign_q;
-  logic        add_diff_q;     // latched diff_sign (subtraction path)
   logic [7:0]  add_exp_q;
-  logic [26:0] add_sum_q;
-  logic        add_sticky_q;  // same-sign path only (diff path carries sticky in sum LSB)
+  logic [27:0] add_sum_q;
+  logic        add_sticky_q;
   logic [1:0]  mul_kind_q;
   logic        mul_sign_q;
   logic [8:0]  f_exp_q;       // latched e1+e2
@@ -294,9 +289,8 @@ module fpu #(parameter ENABLE_MUL = 1) (
       is_i2f_q     <= 1'b0;
       add_kind_q   <= K_NORM;
       add_sign_q   <= 1'b0;
-      add_diff_q   <= 1'b0;
       add_exp_q    <= 8'd0;
-      add_sum_q    <= 27'd0;
+      add_sum_q    <= 28'd0;
       add_sticky_q <= 1'b0;
       mul_kind_q   <= K_NORM;
       mul_sign_q   <= 1'b0;
@@ -345,21 +339,20 @@ module fpu #(parameter ENABLE_MUL = 1) (
           add_kind_q   <= K_NORM;
           add_sign_q   <= sb;
           add_exp_q    <= e2;
-          add_sum_q    <= {1'b0, m2, 2'b00};
+          add_sum_q    <= {1'b0, m2, 3'b000};
           add_sticky_q <= 1'b0;
         end else if (b_z) begin
           add_kind_q   <= K_NORM;
           add_sign_q   <= s1;
           add_exp_q    <= e1;
-          add_sum_q    <= {1'b0, m1, 2'b00};
+          add_sum_q    <= {1'b0, m1, 3'b000};
           add_sticky_q <= 1'b0;
         end else begin
           add_kind_q   <= K_NORM;
-          // Sign of the larger-magnitude operand (s_ge picked big26 = that operand)
+          // Sign of the larger-magnitude operand (s_ge picked big27 = that operand)
           add_sign_q   <= s_ge ? s1 : sb;
           add_exp_q    <= s_ge ? e1 : e2;
           add_sum_q    <= add_sum;
-          add_diff_q   <= diff_sign;
           add_sticky_q <= ali_sticky;
         end
       end else if (is_mul) begin
@@ -464,32 +457,28 @@ module fpu #(parameter ENABLE_MUL = 1) (
   // ------------------------------------------------------------------
   // Completion-cycle results
   // ------------------------------------------------------------------
-  // fadd/fsub S_A: subtract the ali tail (exact for differences >= 2 units;
-  // below that the tail magnitude is unknowable and the result is <1 ulp off,
-  // see file-header shortcut), then normalize and round.
-  logic [25:0] mant26;
+  // fadd/fsub S_A: normalize the latched 28-bit sum and round (0-ulp exact)
+  logic [26:0] mant27;
+  logic [4:0]  add_lzc;
   logic signed [9:0] add_nexp;
   logic [23:0] add_frac;
   logic        add_g, add_r, add_s;
   logic [31:0] add_res;
-  logic [26:0] sum_adj;
 
+  assign add_lzc = clz27(add_sum_q[26:0]);
   always_comb begin
-    sum_adj = add_diff_q ? (add_sum_q - {{26{1'b0}}, add_sticky_q}) : add_sum_q;
-    if (sum_adj[26]) begin
-      mant26   = sum_adj[26:1];
+    if (add_sum_q[27]) begin
+      mant27   = add_sum_q[27:1];
       add_nexp = $signed({1'b0, add_exp_q}) + 10'sd1;
     end else begin
-      mant26   = sum_adj[25:0] << clz26(sum_adj[25:0]);
-      add_nexp = $signed({1'b0, add_exp_q}) - $signed({5'b0, clz26(sum_adj[25:0])});
+      mant27   = add_sum_q[26:0] << add_lzc;
+      add_nexp = $signed({1'b0, add_exp_q}) - $signed({5'b0, add_lzc});
     end
   end
-  assign add_frac = mant26[25:2];
-  assign add_g    = mant26[1];
-  assign add_r    = mant26[0];
-  // Carry case (same-sign path): mant26 = sum[26:1] drops sum[0], which is the
-  // r-position bit of the pre-shift sum -> fold into sticky.
-  assign add_s    = add_sticky_q | (sum_adj[26] & sum_adj[0]);
+  assign add_frac = mant27[26:3];
+  assign add_g    = mant27[2];
+  assign add_r    = mant27[1];
+  assign add_s    = mant27[0] | add_sticky_q | (add_sum_q[27] & add_sum_q[0]);
   assign add_res  = round_pack(add_sign_q, add_nexp, add_frac, add_g, add_r, add_s);
 
   // fmul S_B / i2f S_A: round the shared normalized record
@@ -519,7 +508,7 @@ module fpu #(parameter ENABLE_MUL = 1) (
         stage_res = (add_kind_q == K_NAN)  ? {add_sign_q, 31'h7FC00000}
                   : (add_kind_q == K_INF)  ? {add_sign_q, 8'hFF, 23'b0}
                   : (add_kind_q == K_ZERO) ? {add_sign_q, 31'b0}
-                  : ((add_sum_q == 27'd0) ? 32'b0  // exact cancel -> +0 (RN)
+                  : ((add_sum_q == 28'd0) ? 32'b0  // exact cancel -> +0 (RN)
                                           : add_res);
       end
     end

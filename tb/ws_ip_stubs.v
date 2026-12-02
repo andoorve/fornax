@@ -1,0 +1,6 @@
+// Layout-only wafer.space macro stubs for gate-level simulation of chip_top.nl.v
+module gf180mcu_ws_ip__qrcode_id (); endmodule
+module gf180mcu_ws_ip__shuttle_id (); endmodule
+module gf180mcu_ws_ip__project_id (); endmodule
+module gf180mcu_ws_ip__marker (); endmodule
+module gf180mcu_ws_ip__logo (); endmodule

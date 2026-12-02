@@ -96,9 +96,9 @@ module spi_slave (
           end else begin
             data_sr <= {data_sr[30:0], mosi_q[1]};
           end
-          if (bit_cnt < 6'd39) bit_cnt <= bit_cnt + 6'd1;
-          if (bit_cnt == 6'd7)               byte8_o     <= 1'b1;
-          if (bit_cnt == 6'd39) frame_done_o <= 1'b1;
+          if (bit_cnt < CNT_W'(FRAME_BITS)) bit_cnt <= bit_cnt + 6'd1;
+          if (bit_cnt == 6'd7)               byte8_o      <= 1'b1;
+          if (bit_cnt == 6'd39)              frame_done_o <= 1'b1;
         end
         // Shift MISO out on the detected sclk fall. The fall of the last
         // command byte bit (bit_cnt==8 then) must not shift: the host has

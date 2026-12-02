@@ -368,5 +368,12 @@ Keep total runtime compact (~2,000–5,000 CPU cycles) so it also finishes quick
   3. `src/net_ni.sv` `quiescent_o` flapping on live switch `OP_POLL` (caused `CMD_HALT` to fail with `ERR_RUN`!).
   - All 48/48 E2E checks pass (SPI boot, 200us SDRAM init, 4-core divergence, SMEM b2b+SBS, FPU, non-associative `coll.fadd`, real `net_ni`↔`spi_mport` CRC-16 loopback, `FENCE.I`, `HALT`, host readback, RUN 2 restart, 0 `W9825G6KH` timing errors, 0 output pad X-leaks).
 
-**Phase 3 (PnR Rebuild + Gate-Level Sim) — IN PROGRESS.**
-- `tb/chip_gls_tb.sv`, `tb/ws_ip_stubs.v`, and `Makefile` `e2e`/`gls`/`gls-sdf` targets built and compile-verified against PDK Verilog models (`gf180mcuD`). Next: rebuild post-PnR netlist (`make librelane`) and run zero-delay + SDF GLS.
+**Phase 3 (PnR Rebuild + Gate-Level Sim) — DONE (`RUN_2026-12-02_03-31-23`).**
+- **Post-PnR physical signoff (`librelane/runs/RUN_2026-12-02_03-31-23/`):**
+  - `u_net_ni` verified present in post-PnR netlist (`10,267` net/cell references vs `0` in prior run!).
+  - **0 KLayout DRC, 0 Magic DRC, 0 LVS, 0 XOR, 0 KLayout Antenna, 0 KLayout Density, 0 Disconnected Pins, 0 Illegal Overlap, 0 Hold Violations across all 9 corners** (`+0.305ns` min hold slack at `max_ff_n40C_3v60`, `+0.835ns` at `nom_tt_025C_3v30`).
+  - Setup Fmax at 3.3V TT (with `u_net_ni` included at 82.5% utilization): `nom_tt_025C_3v30` WNS `-7.21ns` on `clk_cpu` (`57.2ns` cycle → **34.9 MHz `clk_PAD` / 17.5 MHz `clk_cpu`**); `max_tt_025C_3v30` WNS `-11.53ns` (**32.5 MHz `clk_PAD` / 16.2 MHz `clk_cpu`**); `nom_ff_n40C_3v60` WNS `+7.46ns` (>40 MHz). Note: `CLOCK_PERIOD` in `config.yaml` is still 25ns (40 MHz); bump to 30–32ns (or adjust `SDRAM_CLK_FREQ` to 30 MHz) if zero STA setup violations at `nom_tt`/`max_tt` are required for precheck.
+- **Post-PnR Gate-Level Simulation (`tb/chip_gls_tb.sv` on `RUN_2026-12-02_03-31-23/final/nl/chip_top.nl.v`, zero `force`s):**
+  - **Zero-delay functional GLS (`-DFUNCTIONAL -Dfunctional`, 25ns):** **48/48 checks PASS** (full 200us SDRAM init, SPI boot, all 14 GF180 SRAM macros, hard ICG + TDM FFs, 4-core SMEM/FPU/collectives/`net_ni`↔`spi_mport` CRC-16 loopback, RUN 1 + RUN 2 restart, 0 `W9825G6KH` AC errors, 0 output pad X-leaks).
+  - **SDF-annotated GLS (`nom_ff_n40C_3v60` clock-tree + ICG + SRAM SDF, 40ns):** **48/48 checks PASS**, 0 X-leaks, 0 SDRAM AC errors.
+  - **SDF-annotated GLS (`nom_tt_025C_3v30` clock-tree + ICG + SRAM SDF, 40ns):** **48/48 checks PASS**, 0 X-leaks, 0 SDRAM AC errors.

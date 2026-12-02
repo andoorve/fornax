@@ -31,6 +31,7 @@ module chip_gls_tb;
     end
     $display("--- Annotating SDF: %s ---", sdf_path);
     $sdf_annotate(sdf_path, dut);
+    $display("--- SDF annotation done @ %0t ---", $time);
   end
 `endif
 

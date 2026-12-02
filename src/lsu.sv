@@ -30,6 +30,7 @@ module lsu #(
     // SDRAM controller interface
     output logic [MEM_ADDR_W-1:0] sdram_addr,
     output logic                  sdram_valid,
+    output logic                  sdram_is_net,
     output logic [DATA_WIDTH-1:0] sdram_din,
     output logic [           3:0] sdram_wmask,
     input  logic [DATA_WIDTH-1:0] sdram_dout,
@@ -52,6 +53,7 @@ module lsu #(
   logic                  op_store;
   logic                  op_scratchpad;
   logic                  op_sd_valid;
+  logic                  op_is_net;
   logic [           2:0] op_ldtype;
   logic [ADDR_WIDTH-1:0] op_addr;
   logic [           3:0] op_wmask;
@@ -90,10 +92,11 @@ module lsu #(
   end
 
   // SDRAM interface signals (registered flip-flop outputs)
-  assign sdram_valid = op_sd_valid;
-  assign sdram_addr  = op_addr[MEM_ADDR_W-1:0];
-  assign sdram_wmask = op_wmask;
-  assign sdram_din   = op_wdata;
+  assign sdram_valid  = op_sd_valid;
+  assign sdram_is_net = op_is_net;
+  assign sdram_addr   = op_addr[MEM_ADDR_W-1:0];
+  assign sdram_wmask  = op_wmask;
+  assign sdram_din    = op_wdata;
 
   // Scratchpad interface signals:
   //   - 1-cycle store: driven in S_IDLE and committed via TDM input regs
@@ -154,6 +157,7 @@ module lsu #(
       op_store      <= 1'b0;
       op_scratchpad <= 1'b0;
       op_sd_valid   <= 1'b0;
+      op_is_net     <= 1'b0;
       op_ldtype     <= 3'd0;
       op_addr       <= {ADDR_WIDTH{1'b0}};
       op_wmask      <= 4'b0000;
@@ -166,6 +170,7 @@ module lsu #(
             op_store      <= req_store;
             op_scratchpad <= req_scratchpad;
             op_sd_valid   <= !req_scratchpad;
+            op_is_net     <= !req_scratchpad && (req_addr[31:28] == 4'hF);
             op_ldtype     <= req_ldtype;
             op_addr       <= req_addr;
             op_wmask      <= req_store ? req_store_wmask : 4'b0000;

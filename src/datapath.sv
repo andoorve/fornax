@@ -126,6 +126,7 @@ module datapath #(
 
   logic [    CORE_MEM_W-1:0] lsu_sdram_addr [0:NUM_CORES-1];
   logic                      lsu_sdram_valid[0:NUM_CORES-1];
+  logic                      lsu_sdram_is_net[0:NUM_CORES-1];
   logic [    DATA_WIDTH-1:0] lsu_sdram_din  [0:NUM_CORES-1];
   logic [               3:0] lsu_sdram_wmask[0:NUM_CORES-1];
   logic [    DATA_WIDTH-1:0] lsu_sdram_dout [0:NUM_CORES-1];
@@ -307,6 +308,7 @@ module datapath #(
           .busy          (lsu_busy[c]),
           .sdram_addr    (lsu_sdram_addr[c]),
           .sdram_valid   (lsu_sdram_valid[c]),
+          .sdram_is_net  (lsu_sdram_is_net[c]),
           .sdram_din     (lsu_sdram_din[c]),
           .sdram_wmask   (lsu_sdram_wmask[c]),
           .sdram_dout    (lsu_sdram_dout[c]),
@@ -839,7 +841,7 @@ module datapath #(
 
   always_comb begin
     for (int ci = 0; ci < NUM_CORES; ci++) begin
-      is_net[ci] = lsu_sdram_valid[ci] && (lsu_addr[ci][31:28] == 4'hF);
+      is_net[ci] = lsu_sdram_valid[ci] && lsu_sdram_is_net[ci];
     end
   end
 

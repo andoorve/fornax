@@ -50,6 +50,7 @@ module lsu_tb;
   // fake sdram backend
   logic   [25:0] sd_addr;
   logic          sd_valid;
+  logic          sd_is_net;
   logic   [31:0] sd_din;
   logic   [ 3:0] sd_wmask;
   logic   [31:0] sd_dout = 32'd0;
@@ -98,6 +99,7 @@ module lsu_tb;
       .busy          (busy),
       .sdram_addr    (sd_addr),
       .sdram_valid   (sd_valid),
+      .sdram_is_net  (sd_is_net),
       .sdram_din     (sd_din),
       .sdram_wmask   (sd_wmask),
       .sdram_dout    (sd_dout),
@@ -274,6 +276,19 @@ module lsu_tb;
     do_load_sp(3'h2, 32'd20, 32'h00AA_0000);
     do_store_sp(3'h1, 32'd22, 32'hCAFE_BABE);
     do_load_sp(3'h2, 32'd20, 32'hBABE_0000);
+
+    $display("--- NET MMIO window flag (sdram_is_net) ---");
+    mem[8] = 32'hCAFE_1234;
+    do_load(3'h2, 32'hF000_0020, 32'hCAFE_1234);
+    if (sd_is_net !== 1'b1) begin
+      $display("FAIL sdram_is_net expected 1 for 0xF000_0020");
+      errors = errors + 1;
+    end
+    do_load(3'h2, 32'd32, 32'hCAFE_1234);
+    if (sd_is_net !== 1'b0) begin
+      $display("FAIL sdram_is_net expected 0 for 0x0000_0020");
+      errors = errors + 1;
+    end
 
     if (errors == 0) $display("ALL PASS");
     else $display("FAILURES: %0d", errors);

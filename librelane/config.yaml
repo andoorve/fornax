@@ -161,7 +161,12 @@ EXTRA_EXCLUDED_CELLS:
 - gf180mcu_fd_sc_mcu7t5v0__oai32_1
 - gf180mcu_fd_sc_mcu7t5v0__oai33_1
 
-MAX_FANOUT_CONSTRAINT: 8
+# Override PDK defaults (inv_1/buf_1 are excluded above, causing ABC to treat PI/FF Q pins as ideal)
+SYNTH_DRIVING_CELL: gf180mcu_fd_sc_mcu7t5v0__inv_2/ZN
+SYNTH_BUFFER_CELL: gf180mcu_fd_sc_mcu7t5v0__buf_4/I/Z
+
+# 8 -> 16: ABC `buffer -c -N 8` built 6-deep linear buf_3 daisy chains (9.7k cells, 11ns on inst_r)
+MAX_FANOUT_CONSTRAINT: 16
 
 CTS_CLK_BUFFERS:
 - gf180mcu_fd_sc_mcu7t5v0__clkbuf_4

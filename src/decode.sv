@@ -164,10 +164,14 @@ module decode (
         coll_op = {funct7[1:0], funct3};
       end
       `OP_FP: begin
-        // rs2[0] only carries the W/WU selector on fcvt; for other ops it is the
-        // register number's LSB and must read as 0
-        fpu_op = {funct7, funct3,
-                  ((funct7 == `F7_FP_F2I) || (funct7 == `F7_FP_I2F)) && instr[20]};
+        // rs2[0] only carries the W/WU selector on fcvt (and only with
+        // rs2[4:1] == 0); for other ops it is the register number's LSB and
+        // must read as 0. An fcvt with rs2[4:1] != 0 is an illegal encoding.
+        fpu_op = {funct7, funct3, 1'b0};
+        if ((funct7 == `F7_FP_F2I) || (funct7 == `F7_FP_I2F)) begin
+          if (instr[24:21] == 4'b0000) fpu_op[0] = instr[20];
+          else                         fpu_op = 11'h602;  // illegal fcvt alias -> no-op
+        end
         case (fpu_op)
           `FP_ADD, `FP_SUB, `ifdef FPU_HW_MUL `FP_MUL, `endif `FP_SGNJ, `FP_SGNJN, `FP_SGNJX,
           `FP_MIN, `FP_MAX, `FP_FLE, `FP_FLT, `FP_FEQ,
@@ -180,14 +184,17 @@ module decode (
       end
       `OP_HALT: begin
         // dedicated halt: exactly 0x0000007B stops the lane; any other
-        // custom-3 word keeps the legacy default (rd write, data word)
+        // custom-3 word is an illegal encoding (no-op, no writeback)
         if (instr == 32'h0000_007B) begin
           reg_wen = 1'b0;
           is_halt = 1'b1;
+        end else begin
+          reg_wen = 1'b0;
         end
       end
       default: begin
-        reg_wen = 1'b1;
+        // Illegal/unimplemented opcode: safe no-op (no architectural write)
+        reg_wen = 1'b0;
       end
     endcase
   end

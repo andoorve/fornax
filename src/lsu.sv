@@ -47,10 +47,19 @@ module lsu #(
   localparam logic [1:0] S_IDLE   = 2'd0;
   localparam logic [1:0] S_MEM    = 2'd1;
   localparam logic [1:0] S_RESP   = 2'd2;
-  localparam logic [1:0] S_SPWAIT = 2'd3;  // scratchpad loads: TDM input regs add 1 clk_cpu cycle
+  localparam logic [1:0] S_SPWAIT = 2'd3;  // scratchpad loads: 3 clk_cpu cycles
+                                           // Worst-case TDM path: input pipeline
+                                           // reg + macro access + hold-reg capture
+                                           // (skipping write-cycle Q garbage) land
+                                           // inside the window for BOTH clk_div_en
+                                           // parities and for zero-gap store->load
+                                           // back-to-back sequences. A shorter wait
+                                           // let the writeback sample a stale/undefined
+                                           // hold reg on one parity (sim + silicon).
 
   logic [           1:0] state;
   logic                  op_store;
+  logic [1:0]            spwait_2nd;
   logic                  op_scratchpad;
   logic                  op_sd_valid;
   logic                  op_is_net;
@@ -100,7 +109,7 @@ module lsu #(
 
   // Scratchpad interface signals:
   //   - 1-cycle store: driven in S_IDLE and committed via TDM input regs
-  //   - 3-cycle load:  sp_addr driven in S_IDLE (cycle 1) and held in S_SPWAIT/S_RESP
+  //   - 4-cycle load:  sp_addr driven in S_IDLE (cycle 1) and held in S_SPWAIT/S_RESP
   assign sp_addr     = (state == S_IDLE) ? req_addr[SP_ADDR_W+1:2] : op_addr[SP_ADDR_W+1:2];
   assign sp_we       = sp_store_1cyc;
   assign sp_wmask    = req_store_wmask;
@@ -163,9 +172,11 @@ module lsu #(
       op_wmask      <= 4'b0000;
       op_wdata      <= {DATA_WIDTH{1'b0}};
       rdata_q       <= {DATA_WIDTH{1'b0}};
+      spwait_2nd    <= 2'd0;
     end else begin
       case (state)
         S_IDLE: begin
+          spwait_2nd <= 2'd0;
           if (req_valid && !(req_scratchpad && req_store)) begin
             op_store      <= req_store;
             op_scratchpad <= req_scratchpad;
@@ -175,6 +186,7 @@ module lsu #(
             op_addr       <= req_addr;
             op_wmask      <= req_store ? req_store_wmask : 4'b0000;
             op_wdata      <= req_store ? req_store_wdata : {DATA_WIDTH{1'b0}};
+            spwait_2nd    <= 2'd0;
             state         <= req_scratchpad ? S_SPWAIT : S_MEM;
           end
         end
@@ -186,9 +198,9 @@ module lsu #(
           end
         end
         S_SPWAIT: begin
-          // scratchpad load: input pipeline register captures this cycle;
-          // macro samples the next TDM phase, rdata hold reg follows.
-          state <= S_RESP;
+          // 3-cycle wait: see the S_SPWAIT state-encoding note above.
+          if (spwait_2nd != 2'd3) spwait_2nd <= spwait_2nd + 2'd1;
+          else state <= S_RESP;
         end
         S_RESP: begin
           state <= S_IDLE;

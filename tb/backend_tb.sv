@@ -324,8 +324,8 @@ module backend_tb;
     rdback(5'd24, 32'd1, "flt result");
     fpu_run({7'h50, 5'd9, 5'd9, 3'h0, 5'd25, `OP_FP}, 1, "fle");  // 2.0 <= 2.0 -> 1
     rdback(5'd25, 32'd1, "fle result");
-    fpu_run({7'h14, 5'd9, 5'd18, 3'h0, 5'd19, `OP_FP}, 1, "fmin_nan");  // NaN -> canonical
-    rdback(5'd19, 32'h7FC00000, "fmin_nan result");
+    fpu_run({7'h14, 5'd9, 5'd18, 3'h0, 5'd19, `OP_FP}, 1, "fmin_nan");  // one NaN -> other operand (FP_PLAN 1.2)
+    rdback(5'd19, 32'h40000000, "fmin_nan result");
 
     // Multi-cycle ops
     fpu_run({7'h00, 5'd9, 5'd8, 3'h0, 5'd10, `OP_FP}, 2, "fadd_2cyc");  // 1.5+2.0 = 3.5

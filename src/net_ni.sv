@@ -417,7 +417,8 @@ module net_ni #(
                 w_msk <= rx_word[13:10];
                 if ((rx_word[31:30] == 2'b10) && (rx_word[9:0] <= MAXP_W)) begin
                   for (int c = 0; c < NUM_CORES; c++) begin
-                    if (rx_word[10 + c] && !quiesce_i) begin
+                    if (rx_word[10 + c] && net_enable && link_ok && !quiesce_i &&
+                        !q_full[c]) begin
                       q_buf[c][0] <= rx_word;
                     end
                   end
@@ -427,14 +428,16 @@ module net_ni #(
                 // words 1..LEN+1 -> q_buf indices 1..LEN+1. Final word
                 // (w_dcnt == LEN+2) is CRC: consumed, not stored.
                 for (int c = 0; c < NUM_CORES; c++) begin
-                  if (w_msk[c] && !quiesce_i) begin
+                  if (w_msk[c] && net_enable && link_ok && !quiesce_i &&
+                      !q_full[c]) begin
                     q_buf[c][BUF_IDX_W'(w_dcnt)] <= rx_word;
                   end
                 end
                 if (w_dcnt == 11'(w_len) + 11'd1) begin
                   w_committed <= 1'b1;
                   for (int c = 0; c < NUM_CORES; c++) begin
-                    if (w_msk[c] && net_enable && link_ok && !quiesce_i) begin
+                    if (w_msk[c] && net_enable && link_ok && !quiesce_i &&
+                        !q_full[c]) begin
                       q_full[c] <= 1'b1;
                       q_len[c]  <= BUF_CNT_W'(11'(w_len) + 11'd2);
                       if (q_rem[c] == '0)   // over-read desync persists (§6)

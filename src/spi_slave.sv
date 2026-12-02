@@ -40,27 +40,33 @@ module spi_slave (
   localparam int CNT_W      = $clog2(FRAME_BITS + 1);
 
   // --------------------------------------------------------------------
-  // 2-FF synchronizers + edge detection (chip-clk domain)
+  // 3-FF synchronizers (chip-clk domain). Edges are detected ONLY on the
+  // synchronized stages (q[1] vs q[2]) — detecting on q[0] would fan a
+  // potentially metastable bit into the frame logic. mosi_q[1] is
+  // time-aligned with the sclk_q[1] sampling stage.
+  // Host contract (HOST_IF.md §2): sclk low phase >= 4 chip clocks so a
+  // fall is acted on before the next rising edge (3 sync FFs + 1 action
+  // cycle); the first data bit is sampled >= 5 chip clocks after the 8th
+  // rising edge (3 sync + byte8 decode + tx load).
   // --------------------------------------------------------------------
-  logic [1:0] sclk_q, mosi_q, csn_q;
+  logic [2:0] sclk_q, csn_q;
+  logic [1:0] mosi_q;   // sample stage [1] is time-aligned with sclk_q[1]
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      sclk_q <= 2'b00; mosi_q <= 2'b00; csn_q <= 2'b11;
+      sclk_q <= 3'b000; mosi_q <= 2'b00; csn_q <= 3'b111;
     end else begin
-      sclk_q <= {sclk_q[0], sclk_i};
+      sclk_q <= {sclk_q[1:0], sclk_i};
       mosi_q <= {mosi_q[0], mosi_i};
-      csn_q  <= {csn_q[0], cs_n_i};
+      csn_q  <= {csn_q[1:0], cs_n_i};
     end
   end
 
-  // Edge detect on the (q0,q1) sync pair: reacts one chip-clock earlier
-  // than a separate prev register would. The host must still keep the
-  // sclk low phase >= 3 chip clocks so a fall is acted on before the
-  // next rising edge (HOST_IF.md §2).
-  wire sclk_rise =  sclk_q[0] & ~sclk_q[1];
-  wire sclk_fall = ~sclk_q[0] &  sclk_q[1];
-  wire csn_fall  =  csn_q[0] & ~csn_q[1];
+  // Edge detect on the synchronized pair (q[1],q[2]): reacts three chip
+  // clocks after the physical edge.
+  wire sclk_rise  =  sclk_q[1] & ~sclk_q[2];
+  wire sclk_fall  = ~sclk_q[1] &  sclk_q[2];
+  wire csn_rise   =  csn_q[1]  & ~csn_q[2];   // frame end (cs_n deasserted)
   wire csn_active = ~csn_q[1];
 
   // --------------------------------------------------------------------
@@ -81,7 +87,7 @@ module spi_slave (
       byte8_o     <= 1'b0;
       frame_done_o <= 1'b0;
 
-      if (csn_fall) begin
+      if (csn_rise) begin
         cmd_sr <= 8'h00; data_sr <= 32'h0; bit_cnt <= '0; tx_active <= 1'b0;
       end else if (csn_active) begin
         if (sclk_rise) begin
@@ -90,7 +96,7 @@ module spi_slave (
           end else begin
             data_sr <= {data_sr[30:0], mosi_q[1]};
           end
-          bit_cnt <= bit_cnt + 6'd1;
+          if (bit_cnt < 6'd39) bit_cnt <= bit_cnt + 6'd1;
           if (bit_cnt == 6'd7)               byte8_o     <= 1'b1;
           if (bit_cnt == 6'd39) frame_done_o <= 1'b1;
         end

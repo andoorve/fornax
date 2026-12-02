@@ -630,18 +630,18 @@ module datapath #(
       for (int ci = 0; ci < NUM_CORES; ci++) begin
         if (lane_complete_now[ci] && !cohort_release[ci] && !halted_next[ci] &&
             core_br_taken[ci]) begin
-          $display("ASSERT-FAIL t=%0t: lane_done set on lane %0d with branch_taken", $time, ci);
+          $fatal(1, "ASSERT-FAIL t=%0t: lane_done set on lane %0d with branch_taken", $time, ci);
         end
         for (int k = 0; k < NUM_CORES; k++) begin
           if (cohort_mask_q[ci*NUM_CORES + k]) begin
             if (!cohort_mask_q[k*NUM_CORES + ci]) begin
-              $display("ASSERT-FAIL t=%0t: mask not symmetric (%0d,%0d) ldq=%b rel=%b collrdy=%b halt=%b pc=%h", $time, ci, k, lane_done_q, releasing_live, {coll_ready[0],coll_ready[1],coll_ready[2],coll_ready[3]}, halted_next, pc[ci]);
+              $fatal(1, "ASSERT-FAIL t=%0t: mask not symmetric (%0d,%0d) ldq=%b rel=%b collrdy=%b halt=%b pc=%h", $time, ci, k, lane_done_q, releasing_live, {coll_ready[0],coll_ready[1],coll_ready[2],coll_ready[3]}, halted_next, pc[ci]);
             end
             if (cores_halted[k])
-              $display("ASSERT-FAIL t=%0t: halted lane %0d in mask of lane %0d", $time, k, ci);
+              $fatal(1, "ASSERT-FAIL t=%0t: halted lane %0d in mask of lane %0d", $time, k, ci);
             if ((inst_vld[ci] != inst_vld[k]) || (pc[ci] != pc[k]) ||
                 (imem_addr[ci] != imem_addr[k]))
-              $display("ASSERT-FAIL c=%0d: lanes %0d/%0d diverged vld=%b pc=%h/%h addr=%h/%h stall=%b rel=%b cj=%b mask=%b/%b coll=%b br=%b",
+              $fatal(1, "ASSERT-FAIL c=%0d: lanes %0d/%0d diverged vld=%b pc=%h/%h addr=%h/%h stall=%b rel=%b cj=%b mask=%b/%b coll=%b br=%b",
                 $time, ci, k, {inst_vld[ci],inst_vld[k]}, pc[ci], pc[k], imem_addr[ci], imem_addr[k],
                 {stall[ci],stall[k]}, {releasing_live[ci],releasing_live[k]},
                 {cross_join[ci],cross_join[k]},
@@ -818,21 +818,35 @@ module datapath #(
   assign sdram_din    = sdram_din_q;
   assign sdram_wmask  = sdram_wmask_q;
 
-  // NET window arbiter: grant one core at a time; the request is held
+  // NET window arbiter: round-robin between cores; the request is held
   // until the fixed-latency NI response pulse.
   logic       net_busy;
   logic [1:0] net_g;
+  logic [1:0] net_rr_q;
 
   always_ff @(posedge clk) begin
     if (!rst_n_1x) begin
       net_busy <= 1'b0;
       net_g    <= 2'd0;
+      net_rr_q <= 2'd0;
     end else if (!net_busy) begin
-      for (int ci = 0; ci < NUM_CORES; ci++) begin
-        if (!net_busy && is_net[ci]) begin
-          net_busy <= 1'b1;
-          net_g    <= ci[1:0];
-        end
+      // Round-robin scan starting at net_rr_q (2-bit adds wrap naturally).
+      if (is_net[net_rr_q]) begin
+        net_busy <= 1'b1;
+        net_g    <= net_rr_q;
+        net_rr_q <= net_rr_q + 2'd1;
+      end else if (is_net[net_rr_q + 2'd1]) begin
+        net_busy <= 1'b1;
+        net_g    <= net_rr_q + 2'd1;
+        net_rr_q <= net_rr_q + 2'd2;
+      end else if (is_net[net_rr_q + 2'd2]) begin
+        net_busy <= 1'b1;
+        net_g    <= net_rr_q + 2'd2;
+        net_rr_q <= net_rr_q + 2'd3;
+      end else if (is_net[net_rr_q + 2'd3]) begin
+        net_busy <= 1'b1;
+        net_g    <= net_rr_q + 2'd3;
+        net_rr_q <= net_rr_q + 2'd0;  // +4 wraps
       end
     end else if (net_resp) begin
       net_busy <= 1'b0;

@@ -44,7 +44,16 @@ module datapath_tb;
       .sdram_valid (sdram_valid),
       .sdram_burst4(sdram_burst4),
       .sdram_dout  (sdram_dout),
-      .sdram_ready (sdram_ready)
+      .sdram_ready (sdram_ready),
+      .net_req_valid(),
+      .net_req_core(),
+      .net_req_we   (),
+      .net_req_addr (),
+      .net_req_wdata(),
+      .net_resp     (1'b0),
+      .net_rdata    (32'h0),
+      .cores_halted(),
+      .quiescent    ()
   );
 
   // Per-core SDRAM bank model:
@@ -381,6 +390,12 @@ module datapath_tb;
       $fatal(1);
     end
     $finish;
+  end
+
+  initial begin
+    #20_000_000;
+    $display("[FAIL] datapath_tb timeout");
+    $fatal(1);
   end
 endmodule
 `default_nettype wire

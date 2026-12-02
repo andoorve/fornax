@@ -114,9 +114,6 @@
 `define F7_FP_I2F        7'h68    // FCVT.S.W / FCVT.S.WU (rs2[0] selects)
 //
 // SYSTEM:
-`define F3_SYS_ECALL     3'h0    // ECALL / EBREAK (see imm)
-`define F3_SYS_CSRR       3'h2    // CSRRW / CSRRS / CSRRC
-`define F3_SYS_CSRI       3'h2    // CSRRWI / CSRRSI / CSRRCI
 //
 // FENCE (OP_FENCE):
 `define F3_FENCE         3'h0    // FENCE
@@ -130,33 +127,6 @@
 `define F7_SRAI          7'h20    // SRAI
 `define F7_SLLI_RV32     7'h00    // SLLI in RV32 (imm[5] must be 0)
 `define F7_SRLI          7'h00
-
-//-----------------------------------------------------------------------------
-// SYSTEM: imm[31:20] — csr select (all 0 => ECALL/EBREAK)
-//-----------------------------------------------------------------------------
-`define SYS_IMM_NONE     12'h000  // ECALL / EBREAK
-`define SYS_IMM_ECALL    12'h000
-`define SYS_IMM_EBREAK   12'h000
-`define SYS_IMM_CSRRW    12'h001  // csr[1:0] select CSRRW vs CSRRWI
-`define SYS_IMM_CSRRS    12'h002
-`define SYS_IMM_CSRRC    12'h003
-`define SYS_IMM_CSRRWI   12'h005
-`define SYS_IMM_CSRRSI   12'h006
-`define SYS_IMM_CSRRCI   12'h007
-
-//-----------------------------------------------------------------------------
-// Convenience: {funct7, funct3} pair for R-type decode (10 bits)
-//-----------------------------------------------------------------------------
-`define RTYPE_ADD      {`F7_ZERO,    `F3_OP_ADD}
-`define RTYPE_SUB      {`F7_SUB_SRA, `F3_OP_ADD}
-`define RTYPE_SLL      {`F7_ZERO,    `F3_OP_SLL}
-`define RTYPE_SLT      {`F7_ZERO,    `F3_OP_SLT}
-`define RTYPE_SLTU     {`F7_ZERO,    `F3_OP_SLTU}
-`define RTYPE_XOR      {`F7_ZERO,    `F3_OP_XOR}
-`define RTYPE_SRL      {`F7_ZERO,    `F3_OP_SR}
-`define RTYPE_SRA      {`F7_SUB_SRA, `F3_OP_SR}
-`define RTYPE_OR       {`F7_ZERO,    `F3_OP_OR}
-`define RTYPE_AND      {`F7_ZERO,    `F3_OP_AND}
 
 //-----------------------------------------------------------------------------
 // ALU CTRL: ALU Control
@@ -176,9 +146,11 @@
 `define ALU_CTRL_LUI              4'hB
 
 //-----------------------------------------------------------------------------
-// FP control: fpu_op = {funct7[5:0], funct3, rs2[0]} (rs2[0] picks W vs WU in fcvt;
+// FP control: fpu_op = {funct7[6:0], funct3, rs2[0]} (rs2[0] picks W vs WU in fcvt;
 // funct7[5] needed to separate FMIN 0x14 from FCMP 0x50)
 //-----------------------------------------------------------------------------
+// fpu_op = {funct7[6:0], funct3, rs2[0]} (rs2[0] picks W vs WU in fcvt and
+// must be 0 elsewhere; funct7[5] separates FMIN 0x14 from FCMP 0x50)
 `define FP_OP_WIDTH          11
 `define FP_ADD               11'h000
 `define FP_SUB               11'h040

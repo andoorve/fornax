@@ -123,8 +123,20 @@ module fpu #(parameter ENABLE_MUL = 1) (
   assign e1 = a_z ? 8'd0 : ea;
   assign e2 = b_z ? 8'd0 : eb;
   assign diff_sign = s1 != sb;
+  // Sign-magnitude total order (matches collective.sv fp_key): negatives -> ~x,
+  // positives -> x | sign-bit. Subnormal inputs are flushed to signed zero first
+  // (FTZ, FP_PLAN.md §1.1). ±0.0 compare equal (FLT/FLE/FEQ); FMIN/FMAX order
+  // them deterministically by key (-0.0 < +0.0).
+  logic [31:0] a_ftz, b_ftz, a_key, b_key;
+  logic        both_zero, cmp_eq;
+  assign a_ftz   = a_z ? {a[31], 31'b0} : a;
+  assign b_ftz   = b_z ? {b[31], 31'b0} : b;
+  assign a_key   = a_ftz[31] ? ~a_ftz : (a_ftz | 32'h8000_0000);
+  assign b_key   = b_ftz[31] ? ~b_ftz : (b_ftz | 32'h8000_0000);
+  assign both_zero = a_z && b_z;
+  assign cmp_eq  = !a_nan && !b_nan && (both_zero || (a_ftz == b_ftz));
   // IEEE pattern order == signed integer order (except +-0 and NaN, handled specially)
-  assign cmp_lt = $signed(a) < $signed(b);
+  assign cmp_lt = !a_nan && !b_nan && !both_zero && (a_key < b_key);
 
   // --- fadd/fsub stage A: align + add/sub ---
   // 26-bit mantissa field, hidden at bit25, value = mant26 x 2^(exp-152);
@@ -135,7 +147,6 @@ module fpu #(parameter ENABLE_MUL = 1) (
   logic [25:0] big26, ali;
   logic        ali_sticky;
   logic [26:0] add_sum;
-  logic        add_neg;
 
   assign s_ge  = (e1 > e2) || ((e1 == e2) && (m1 >= m2));
   assign ediff = s_ge ? ({1'b0, e1} - {1'b0, e2}) : ({1'b0, e2} - {1'b0, e1});
@@ -146,15 +157,20 @@ module fpu #(parameter ENABLE_MUL = 1) (
                     : |((s_ge ? {m2, 2'b00} : {m1, 2'b00}) & ((26'd1 << shift) - 1));
   logic [26:0] add_same, add_diff;
   assign add_same = {1'b0, big26} + {1'b0, ali};
+  // s_ge guarantees big26 >= ali (value(b) <= value(a) by construction), so the
+  // difference is never negative; ali_sticky marks the true-value tail below
+  // ali's LSB. No sticky folding into the subtraction: S_A subtracts the tail
+  // exactly (T_int = sum - sticky) before normalizing, which is bit-exact
+  // whenever the aligned difference is >= 2 units.
   assign add_diff = {1'b0, big26} - ({1'b0, ali} | {26'b0, ali_sticky});
   assign add_sum  = diff_sign ? add_diff : add_same;
-  assign add_neg  = diff_sign & (e1 == e2) & (m1 < m2);  // only the equal-exp case can go negative
 
   // ------------------------------------------------------------------
   // State registers (latched at the issue cycle)
   // ------------------------------------------------------------------
   logic [1:0]  add_kind_q;
   logic        add_sign_q;
+  logic        add_diff_q;     // latched diff_sign (subtraction path)
   logic [7:0]  add_exp_q;
   logic [26:0] add_sum_q;
   logic        add_sticky_q;  // same-sign path only (diff path carries sticky in sum LSB)
@@ -250,13 +266,19 @@ module fpu #(parameter ENABLE_MUL = 1) (
       `FP_SGNJ:  single_res = {b[31], a[30:0]};
       `FP_SGNJN: single_res = {~b[31], a[30:0]};
       `FP_SGNJX: single_res = {a[31] ^ b[31], a[30:0]};
-      `FP_MIN:   single_res = (a_nan || b_nan) ? `FP_CANON_NAN : (cmp_lt ? a : b);
-      `FP_MAX:   single_res = (a_nan || b_nan) ? `FP_CANON_NAN : (cmp_lt ? b : a);
-      `FP_FLE:   single_res = (a_nan || b_nan) ? 32'b0 : {31'b0, !($signed(b) < $signed(a))};
+      `FP_MIN:   single_res = (a_nan && b_nan) ? `FP_CANON_NAN
+                               : a_nan         ? b_ftz
+                               : b_nan         ? a_ftz
+                               : both_zero     ? 32'b0  // +-0 tie: +0 wins
+                               : (cmp_lt ? a_ftz : b_ftz);
+      `FP_MAX:   single_res = (a_nan && b_nan) ? `FP_CANON_NAN
+                               : a_nan         ? b_ftz
+                               : b_nan         ? a_ftz
+                               : both_zero     ? 32'b0  // +-0 tie: +0 wins
+                               : (cmp_lt ? b_ftz : a_ftz);
+      `FP_FLE:   single_res = (a_nan || b_nan) ? 32'b0 : {31'b0, cmp_lt | cmp_eq};
       `FP_FLT:   single_res = (a_nan || b_nan) ? 32'b0 : {31'b0, cmp_lt};
-      `FP_FEQ:   single_res = (a_nan || b_nan)
-                                 ? 32'b0
-                                 : {31'b0, (a == b) || ((a[30:0] == 0) && (b[30:0] == 0))};
+      `FP_FEQ:   single_res = (a_nan || b_nan) ? 32'b0 : {31'b0, cmp_eq};
       default:   single_res = 32'b0;
     endcase
   end
@@ -272,6 +294,7 @@ module fpu #(parameter ENABLE_MUL = 1) (
       is_i2f_q     <= 1'b0;
       add_kind_q   <= K_NORM;
       add_sign_q   <= 1'b0;
+      add_diff_q   <= 1'b0;
       add_exp_q    <= 8'd0;
       add_sum_q    <= 27'd0;
       add_sticky_q <= 1'b0;
@@ -332,10 +355,12 @@ module fpu #(parameter ENABLE_MUL = 1) (
           add_sticky_q <= 1'b0;
         end else begin
           add_kind_q   <= K_NORM;
-          add_sign_q   <= add_neg ? sb : (s_ge ? s1 : sb);
+          // Sign of the larger-magnitude operand (s_ge picked big26 = that operand)
+          add_sign_q   <= s_ge ? s1 : sb;
           add_exp_q    <= s_ge ? e1 : e2;
-          add_sum_q    <= add_neg ? (~add_sum + 27'd1) : add_sum;
-          add_sticky_q <= diff_sign ? 1'b0 : ali_sticky;
+          add_sum_q    <= add_sum;
+          add_diff_q   <= diff_sign;
+          add_sticky_q <= ali_sticky;
         end
       end else if (is_mul) begin
         if (a_nan || b_nan || (a_inf && b_z) || (b_inf && a_z)) begin
@@ -398,7 +423,9 @@ module fpu #(parameter ENABLE_MUL = 1) (
             f2i_st_q  <= 1'b0;
           end else if (f2i_shr <= 8'd24) begin
             f2i_mag_q <= f2i_m >> f2i_shr[4:0];
-            f2i_g_q   <= a[f2i_shr[4:0] - 5'd1];
+            // Guard bit indexes f2i_m (includes the hidden bit): for f2i_shr == 24
+            // the guard is the hidden bit itself (a[23] is exponent LSB, not data).
+            f2i_g_q   <= f2i_m[f2i_shr[4:0] - 5'd1];
             f2i_r_q   <= (f2i_shr >= 8'd2) && a[f2i_shr[4:0] - 5'd2];
             f2i_st_q  <= (f2i_shr >= 8'd3) &&
                          |({10'b0, 1'b1, a[22:0]} & ((34'd1 << (f2i_shr - 8'd2)) - 34'd1));
@@ -412,7 +439,7 @@ module fpu #(parameter ENABLE_MUL = 1) (
         end
       end
     end
-    if (state_q == S_A && is_mul_q && rst_n) begin
+    if (state_q == S_A && is_mul_q) begin
       // fmul: extract normalized fields from the latched product
       n_sign_q <= mul_sign_q;
       n_exp_q  <= mul_exp;
@@ -437,26 +464,32 @@ module fpu #(parameter ENABLE_MUL = 1) (
   // ------------------------------------------------------------------
   // Completion-cycle results
   // ------------------------------------------------------------------
-  // fadd/fsub S_A: normalize the latched sum then round
+  // fadd/fsub S_A: subtract the ali tail (exact for differences >= 2 units;
+  // below that the tail magnitude is unknowable and the result is <1 ulp off,
+  // see file-header shortcut), then normalize and round.
   logic [25:0] mant26;
   logic signed [9:0] add_nexp;
   logic [23:0] add_frac;
   logic        add_g, add_r, add_s;
   logic [31:0] add_res;
+  logic [26:0] sum_adj;
 
   always_comb begin
-    if (add_sum_q[26]) begin
-      mant26   = add_sum_q[26:1];
+    sum_adj = add_diff_q ? (add_sum_q - {{26{1'b0}}, add_sticky_q}) : add_sum_q;
+    if (sum_adj[26]) begin
+      mant26   = sum_adj[26:1];
       add_nexp = $signed({1'b0, add_exp_q}) + 10'sd1;
     end else begin
-      mant26   = add_sum_q[25:0] << clz26(add_sum_q[25:0]);
-      add_nexp = $signed({1'b0, add_exp_q}) - $signed({5'b0, clz26(add_sum_q[25:0])});
+      mant26   = sum_adj[25:0] << clz26(sum_adj[25:0]);
+      add_nexp = $signed({1'b0, add_exp_q}) - $signed({5'b0, clz26(sum_adj[25:0])});
     end
   end
   assign add_frac = mant26[25:2];
   assign add_g    = mant26[1];
   assign add_r    = mant26[0];
-  assign add_s    = add_sticky_q;
+  // Carry case (same-sign path): mant26 = sum[26:1] drops sum[0], which is the
+  // r-position bit of the pre-shift sum -> fold into sticky.
+  assign add_s    = add_sticky_q | (sum_adj[26] & sum_adj[0]);
   assign add_res  = round_pack(add_sign_q, add_nexp, add_frac, add_g, add_r, add_s);
 
   // fmul S_B / i2f S_A: round the shared normalized record
@@ -493,9 +526,6 @@ module fpu #(parameter ENABLE_MUL = 1) (
   end
 
   assign result = (state_q == S_IDLE) ? single_res : stage_res;
-
-  logic _unused_ok;
-  assign _unused_ok = &{1'b0, rst_n};
 
 endmodule
 

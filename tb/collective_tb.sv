@@ -270,10 +270,31 @@ module collective_tb;
     exp[1] = 32'h40400000;
     run(4'b0011, "fadd_mask");
 
-    // fadd determinism: same data, staggered arrival orders -> identical results
-    set_data(32'h3F800000, 32'h40400000, 32'hC0A00000, 32'h41C80000);  // 1 3 -1.25 25
+    // fmax/fmin on negative floats (sign-magnitude ordering regression)
+    set_data(32'hC0000000, 32'hBF800000, 32'hC0200000, 32'hBF000000);  // -2 -1 -2.5 -0.5
+    set_all(`COLL_FMAX, 4'b0000);
+    set_exp(32'hBF000000, 32'hBF000000, 32'hBF000000, 32'hBF000000);  // -0.5
+    run(4'b1111, "fmax_negatives");
+    set_all(`COLL_FMIN, 4'b0000);
+    set_exp(32'hC0200000, 32'hC0200000, 32'hC0200000, 32'hC0200000);  // -2.5
+    run(4'b1111, "fmin_negatives");
+
+    // concurrent disjoint groups: FADD {0,1} + integer ADD {2,3} at once
+    set_data(32'h3F800000, 32'h40000000, 32'd10, 32'd20);
+    coll_op   = {`COLL_ADD, `COLL_ADD, `COLL_FADD, `COLL_FADD};
+    coll_meta = {6'b00_1100, 6'b00_1100, 6'b00_0011, 6'b00_0011};
+    exp[0] = 32'h40400000;  // 1+2 = 3
+    exp[1] = 32'h40400000;
+    exp[2] = 32'd30;
+    exp[3] = 32'd30;
+    run(4'b1111, "concurrent_fadd_add");
+
+    // fadd determinism: NON-ASSOCIATIVE data — fixed tree (d0+d1)+(d2+d3) gives
+    // a different result than any sequential order, so an order-dependent
+    // implementation fails these checks
+    set_data(32'h4B189680, 32'hCB189680, 32'h3F800000, 32'h3F800000);  // 1e7 -1e7 1 1
     set_all(`COLL_FADD, 4'b0000);
-    set_exp(32'h41C00000, 32'h41C00000, 32'h41C00000, 32'h41C00000);  // 1+3-5+25 = 24
+    set_exp(32'h40000000, 32'h40000000, 32'h40000000, 32'h40000000);  // (1e7-1e7)+(1+1) = 2
     run(4'b1111, "fadd_det_all_at_once");
     @(negedge clk);
     inst_vld = 4'b1000;  // core 3 arrives first

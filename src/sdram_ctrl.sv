@@ -116,8 +116,10 @@ module sdram_ctrl #(
 
   logic [12:0] col_ap;
   logic [12:0] col_ko;
-  assign col_ap = {3'b001, addr[10:2], 1'b0};
-  assign col_ko = {3'b000, addr[10:2], 1'b0};
+  // Column address: A[9] is unused on 9-bit-column parts (W9825G6KH) and must
+  // not mirror row bit addr[10]; keep it 0 so 10-bit-column parts also work.
+  assign col_ap = {3'b001, 1'b0, addr[9:2], 1'b0};
+  assign col_ko = {3'b000, 1'b0, addr[9:2], 1'b0};
 
   initial begin
     $display("====================================================");
@@ -660,7 +662,7 @@ module sdram_ctrl #(
         dqm_nxt = 2'b00;
         ba_nxt = cur_bank_w;
         cs_id_nxt = cur_chip_w;
-        saddr_nxt = burst4 ? {3'b000, addr[10:4], 3'b000} : (pol_keep_open ? col_ko : col_ap);
+        saddr_nxt = burst4 ? {3'b000, 1'b0, addr[9:4], 3'b000} : (pol_keep_open ? col_ko : col_ap);
         rd_beat_cnt_nxt = 2'd0;
         cmd_beat_cnt_nxt = burst4 ? 2'd1 : 2'd0;
         cmd_phase_nxt = 1'b0;
@@ -719,6 +721,8 @@ module sdram_ctrl #(
       end
 
       PRE_BANK: begin
+        // Unreachable (row-conflict precharge is fused into IDLE/WAIT_STATE);
+        // kept as a safety landing state.
         command_nxt   = CMD_PRE;
         saddr_nxt[10] = 1'b0;
         cs_id_nxt     = cur_chip_w;
@@ -780,7 +784,7 @@ module sdram_ctrl #(
         ba_nxt = cur_bank_w;
         cs_id_nxt = cur_chip_w;
         saddr_nxt = {
-          2'b00, (!pol_keep_open && (cmd_beat_cnt == 2'd3)), addr[10:4], cmd_beat_cnt, 1'b0
+          2'b00, 1'b0, (!pol_keep_open && (cmd_beat_cnt == 2'd3)), addr[9:4], cmd_beat_cnt, 1'b0
         };
         cmd_phase_nxt = 1'b0;
         cmd_beat_cnt_nxt = cmd_beat_cnt + 2'd1;

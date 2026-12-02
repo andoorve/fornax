@@ -419,8 +419,13 @@ module chip_core #(
       end
 
       always_ff @(posedge clk_cpu) begin
-        net_ready_1x <= net_ready_hold;
-        net_rdata_1x <= net_rdata_hold;
+        if (!rst_n_cpu) begin
+          net_ready_1x <= 1'b0;
+          net_rdata_1x <= 32'd0;
+        end else begin
+          net_ready_1x <= net_ready_hold;
+          net_rdata_1x <= net_rdata_hold;
+        end
       end
 
 `ifdef NET_RING_EN
@@ -545,6 +550,7 @@ module chip_core #(
       bidir_oe[48:47] = 2'b00;      // pads 47-48: spare inputs
       bidir_oe[49]    = 1'b0;       // spare: input
       bidir_out[48:45] = 4'b0;
+      bidir_pu[50]    = 1'b1;         // pull-up on mailbox spi_cs_n (active-low)
       bidir_pu[49:43] = 7'b111_1111; // pull-ups on link (idle-high) + spare pads 47-49
     end
   end

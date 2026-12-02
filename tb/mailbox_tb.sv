@@ -21,7 +21,7 @@ module mailbox_tb;
   logic cs_n = 1'b1;
   wire  miso;
 
-  // ---- SDRAM port (behavioral responder) ----
+  // ---- SDRAM port (behavioral responder, programmable latency + stall) ----
   wire        sd_valid;
   wire [27:0] sd_addr;
   wire [31:0] sd_din;
@@ -29,11 +29,37 @@ module mailbox_tb;
   wire        sd_burst4;
   reg  [31:0] mem [0:16*1024];
 
-  // 1-cycle-accepted slave: ready pulses while valid; read data is
-  // combinational from the model array. The mailbox emits byte addresses
-  // (word addr << 2, HOST_IF.md §5); index the model by word.
+  // The mailbox emits byte addresses (word addr << 2, HOST_IF.md §5).
+  // Registered-accept responder: ready fires exactly once, sd_lat cycles
+  // after the request is registered; sd_stall holds it off indefinitely.
+  integer sd_lat = 0;        // programmed service latency in clk cycles
+  logic   sd_stall = 1'b0;   // manual hold (stimulus-controlled)
+  logic   sd_accept_q = 1'b0;
+  integer sd_cnt = 0;
+  integer sd_tx_count = 0;   // accepted requests (transaction counter)
+
   wire [31:0] sd_dout = mem[sd_addr[27:2]];
-  wire        sd_ready = sd_valid;
+  wire        sd_ready = sd_accept_q && (sd_cnt == sd_lat) && !sd_stall;
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      sd_accept_q <= 1'b0;
+      sd_cnt      <= 0;
+      sd_tx_count <= 0;
+    end else begin
+      if (!sd_accept_q) begin
+        if (sd_valid) sd_tx_count <= sd_tx_count + 1;
+        sd_accept_q <= sd_valid;   // register the request (never same-cycle)
+        sd_cnt      <= 0;
+      end else if (sd_stall) begin
+        // hold: no countdown while stalled
+      end else if (sd_cnt < sd_lat) begin
+        sd_cnt <= sd_cnt + 1;
+      end else begin
+        sd_accept_q <= 1'b0;       // ready fired this cycle; 1-clk pulse
+      end
+    end
+  end
 
   always @(posedge clk) begin
     if (rst_n && sd_valid && sd_ready && sd_wmask != 4'h0) begin
@@ -48,7 +74,12 @@ module mailbox_tb;
   wire        core_rst_n, mb_busy;
   wire [ 7:0] mb_err;
   wire [31:0] entry_pc;
+  wire        mb_net_we, mb_net_sel, mb_miso_oe;
+  wire [31:0] mb_net_wdata;
   reg         dp_done_wr = 1'b0;
+
+  wire [31:0] mb_net_cfg_rdata  = 32'hA5A5_0001;
+  wire [31:0] mb_net_ctrl_rdata = 32'hA5A5_0002;
 
   spi_slave u_spi (
       .clk         (clk),
@@ -59,7 +90,7 @@ module mailbox_tb;
       .tx_data_i   (mb_tx_data),
       .tx_load_i   (mb_tx_load),
       .miso_o      (miso),
-      .miso_oe_o   (),
+      .miso_oe_o   (mb_miso_oe),
       .byte8_o     (mb_byte8),
       .frame_done_o(mb_frame_done),
       .cmd_rnw_o   (mb_rnw),
@@ -87,6 +118,11 @@ module mailbox_tb;
       .sd_ready    (sd_ready),
       .sd_dout     (sd_dout),
       .mem_rdy_i   (1'b1),
+      .net_we      (mb_net_we),
+      .net_sel     (mb_net_sel),
+      .net_wdata   (mb_net_wdata),
+      .net_cfg_rdata(mb_net_cfg_rdata),
+      .net_ctrl_rdata(mb_net_ctrl_rdata),
       .done_i      (dp_done_wr),
       .core_rst_n  (core_rst_n),
       .entry_pc    (entry_pc),
@@ -105,6 +141,14 @@ module mailbox_tb;
   localparam logic [6:0] REG_DATA   = 7'h14;
 
   integer errors = 0;
+  integer i;
+  integer dbg = 0;
+  always @(posedge clk) begin
+    if (dbg && u_mailbox.err_q != 8'h00)
+      $display("[dbg] t=%0t err_q=%02h core_rst_n=%b state=%0d sd_valid=%b fifo_cnt=%0d",
+               $time, u_mailbox.err_q, core_rst_n, u_mailbox.state, u_mailbox.sd_valid,
+               u_mailbox.fifo_cnt);
+  end
 
   // One 40-bit frame. Returns the data field shifted in from miso.
   // Timing contract (HOST_IF.md §2): the sclk low phase must span >= 3
@@ -164,6 +208,7 @@ module mailbox_tb;
   // ------------------------------------------------------------------
   logic [31:0] rval;
   logic [31:0] w0, w1, w2;
+  logic [39:0] frame_bits;  // module-scope frame for inline hand-built frames
 
   initial begin
     $dumpfile("tb/mailbox_tb.vcd");
@@ -357,8 +402,153 @@ module mailbox_tb;
     rd_reg(REG_STATUS, rval);
     check(rval[3] == 1'b0, "STATUS.DONE clear once lanes are un-halted");
 
+    // ----------------------------------------------------------------
+    // 15. Stalled-SDRAM FIFO tests (programmable-latency responder)
+    // ----------------------------------------------------------------
+    wr_reg(REG_CMD, 32'h06);  // ACK: clear sticky err from test 14
+    // 15a. FIFO fill & drain: latency 20 clks, stream 8 words -> all land
+    sd_lat = 20;
+    wr_reg(REG_ARG0, 32'h80);
+    wr_reg(REG_ARG1, 32'd8);
+    wr_reg(REG_CMD,  32'h02);
+    for (i = 0; i < 8; i++) wr_reg(REG_DATA, 32'hF00D_0000 + i);
+    // drain: 8 words x (20-cycle latency + handshake) at 10ns/clk
+    repeat (300) @(negedge clk);
+    check(mb_busy == 1'b0, "15a: WRITE with latency 20 completed (FIFO drained)");
+    check(mem[32'h80] == 32'hF00D_0000 && mem[32'h87] == 32'hF00D_0007,
+          "15a: all 8 FIFO words written to exact addresses");
+
+    // 15b. Simultaneous push + pop: stall SDRAM with words queued, release on
+    // the frame_done of the next word -> no phantom write, exact contents.
+    sd_lat = 0;
+    wr_reg(REG_ARG0, 32'h90);
+    wr_reg(REG_ARG1, 32'd4);
+    wr_reg(REG_CMD,  32'h02);
+    sd_stall = 1'b1;
+    wr_reg(REG_DATA, 32'hCAFE_0000);
+    wr_reg(REG_DATA, 32'hCAFE_0001);
+    check(mb_busy == 1'b1, "15b: BUSY while SDRAM stalled with FIFO queued");
+    // release the stall right as the 3rd DATA frame commits (push+pop race)
+    begin
+      logic [31:0] dummy;
+      frame_bits = {1'b0, REG_DATA, 32'hCAFE_0002};
+      @(negedge clk);
+      cs_n = 1'b0;
+      #80;
+      for (i = 39; i >= 0; i--) begin
+        mosi = frame_bits[i];
+        #40;
+        sclk = 1'b1;
+        #2;
+        if (i == 8) sd_stall = 1'b0;  // release mid-frame
+        #60;
+        sclk = 1'b0;
+        #80;
+      end
+      cs_n = 1'b1; mosi = 1'b0;
+      #100;
+    end
+    wr_reg(REG_DATA, 32'hCAFE_0003);
+    check(mb_busy == 1'b0, "15b: WRITE completed after push+pop race");
+    check(mem[32'h90] == 32'hCAFE_0000 && mem[32'h91] == 32'hCAFE_0001 &&
+          mem[32'h92] == 32'hCAFE_0002 && mem[32'h93] == 32'hCAFE_0003,
+          "15b: exact words at exact addresses after push+pop race");
+
+    // 15c. ERR_FIFO overflow: stall, stream 10 words (1 pops in-flight, 8
+    // fill the FIFO, the 10th overflows)
+    sd_stall = 1'b1;
+    wr_reg(REG_ARG0, 32'hA0);
+    wr_reg(REG_ARG1, 32'd10);
+    wr_reg(REG_CMD,  32'h02);
+    for (i = 0; i < 9; i++) wr_reg(REG_DATA, 32'hBEEF_0000 + i);
+    wr_reg(REG_DATA, 32'hBEEF_0009);  // 10th word: FIFO full
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h05, $sformatf("15c: ERR=0x05 FIFO overflow (got %h)", rval[15:8]));
+    wr_reg(REG_CMD,  32'h01);  // NOP abort discards the transfer + queue
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h02, "15c: NOP abort while busy -> ERR_CMD_BUSY");
+    sd_stall = 1'b0;
+    repeat (20) @(negedge clk);
+    check(mb_busy == 1'b0, "15c: idle after abort");
+
+    // 15d. NOP abort with non-empty FIFO, then a fresh WRITE (rp/wp desync
+    // regression: stale FIFO entries must never be re-written)
+    sd_stall = 1'b1;
+    wr_reg(REG_ARG0, 32'hB0);
+    wr_reg(REG_ARG1, 32'd3);
+    wr_reg(REG_CMD,  32'h02);
+    wr_reg(REG_DATA, 32'hDEAD_1001);
+    wr_reg(REG_DATA, 32'hDEAD_1002);
+    wr_reg(REG_DATA, 32'hDEAD_1003);
+    check(mb_busy == 1'b1, "15d: BUSY with 3 words queued against stalled SDRAM");
+    wr_reg(REG_CMD,  32'h01);  // NOP abort -> queue discarded, pointers reset
+    sd_stall = 1'b0;
+    repeat (20) @(negedge clk);
+    check(mb_busy == 1'b0, "15d: idle after abort with queued words");
+    wr_reg(REG_ARG0, 32'hC0);
+    wr_reg(REG_ARG1, 32'd2);
+    wr_reg(REG_CMD,  32'h02);
+    wr_reg(REG_DATA, 32'hC0DE_0001);
+    wr_reg(REG_DATA, 32'hC0DE_0002);
+    check(mb_busy == 1'b0, "15d: fresh WRITE after abort completes");
+    check(mem[32'hC0] == 32'hC0DE_0001 && mem[32'hC1] == 32'hC0DE_0002,
+          "15d: fresh words at NEW addresses (no stale FIFO replay)");
+    // The in-flight word 1 of the aborted transfer legitimately completes at
+    // the old address (sd_valid stays up until the SDRAM handshake returns,
+    // HOST_IF.md §4); queued words 2..3 must NOT be written.
+    check(mem[32'hB1] === 32'hx || mem[32'hB1] == 32'h0,
+          "15d: aborted queued word 2 not stored at old address");
+    check(mem[32'hB2] === 32'hx || mem[32'hB2] == 32'h0,
+          "15d: aborted queued word 3 not stored at old address");
+
+    // 15e. S_R_PRIME premature DATA read -> ERR_DIR (latency > one SPI frame
+    // so the prefetch is still in flight when the DATA frame's byte8 lands)
+    sd_lat = 300;
+    mem[32'hD0] = 32'h1234_5678;
+    wr_reg(REG_ARG0, 32'hD0);
+    wr_reg(REG_ARG1, 32'd1);
+    wr_reg(REG_CMD,  32'h03);
+    rd_reg(REG_DATA, rval);  // read before prefetch lands
+    check(rval === 32'h0, "15e: premature DATA read returns 0");
+    rd_reg(REG_STATUS, rval);
+    check(rval[15:8] == 8'h03, "15e: ERR=0x03 premature DATA read");
+    sd_lat = 0;
+    wr_reg(REG_CMD, 32'h01);
+
+    // 15f. REG_NETCFG / REG_NETCTL sideband
+    wr_reg(7'h20, 32'h1234_5678);
+    check(mb_net_we == 1'b0, "15f: net_we is a 1-clk pulse (low after frame)");
+    rd_reg(7'h20, rval);
+    check(rval == 32'hA5A5_0001, "15f: NETCFG readback driven");
+    rd_reg(7'h24, rval);
+    check(rval == 32'hA5A5_0002, "15f: NETCTL readback driven");
+
+    // 15g. miso_oe only during read data phase
+    rd_reg(REG_ID, rval);
+    check(mb_miso_oe == 1'b0, "15g: miso_oe low when cs_n high");
+    wr_reg(REG_ARG0, 32'hD0);
+    wr_reg(REG_ARG1, 32'd1);
+    wr_reg(REG_CMD,  32'h03);
+    rd_reg(REG_DATA, rval);
+    check(rval == 32'h1234_5678, "15g: prefetched word served after drain");
+    wr_reg(REG_CMD, 32'h01);
+
+    // 15h. overlong (48-clock) frame: must not corrupt mailbox state
+    @(negedge clk); cs_n = 1'b0;
+    #80;
+    for (i = 47; i >= 0; i--) begin
+      mosi = 1'b0;
+      #40; sclk = 1'b1; #60; sclk = 1'b0; #80;
+    end
+    cs_n = 1'b1; mosi = 1'b0;
+    #100;
+    check(mb_busy == 1'b0, "15h: overlong 48-clock frame leaves mailbox idle");
+
     if (errors == 0) $display("mailbox_tb: ALL PASS");
-    else $display("mailbox_tb: FAILURES = %0d", errors);
+    else begin
+      $display("mailbox_tb: FAILURES = %0d", errors);
+      $fatal(1);
+    end
     $finish;
   end
 

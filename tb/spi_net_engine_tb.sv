@@ -537,9 +537,35 @@ module spi_net_engine_tb;
     quiesce = 1'b0;
     repeat (5) @(posedge clk);
 
+    // ------------------------------------------------------------------
+    // 16. CRC-16/CCITT-FALSE known-answer check (independently computed with
+    // a byte-serial reference: poly 0x1021, init 0xFFFF, MSB-first — the same
+    // bit order the NI's word-serial crc_step32 implements over the 4 bytes
+    // of each wire word, big-endian):
+    //   CRC16-CCITT-FALSE("1234")       = 0x5349
+    //   CRC16-CCITT-FALSE("12345678")   = 0xA12B
+    //   CRC16-CCITT-FALSE(deadbeefcafebabe) = 0x07BA
+    //   (byte-serial NIST vector "123456789" -> 0x29B1 is not word-aligned;
+    //   the NI CRCs whole 32-bit words only)
+    // ------------------------------------------------------------------
+    begin
+      reg [15:0] k;
+      k = 16'hFFFF;  k = crc_step32(k, 32'h31323334);
+      chk("crc16 KAT (1234 -> 0x5349)", {16'h0, k}, 32'h5349);
+      k = 16'hFFFF;  k = crc_step32(k, 32'h31323334);
+      k = crc_step32(k, 32'h35363738);
+      chk("crc16 KAT (12345678 -> 0xA12B)", {16'h0, k}, 32'hA12B);
+      k = 16'hFFFF;  k = crc_step32(k, 32'hDEADBEEF);
+      k = crc_step32(k, 32'hCAFEBABE);
+      chk("crc16 KAT (deadbeefcafebabe -> 0x07BA)", {16'h0, k}, 32'h07BA);
+    end
+
     $display("spi_net_engine_tb: %0d errors", errors);
     if (errors == 0) $display("spi_net_engine_tb: ALL PASS");
-    else             $display("spi_net_engine_tb: FAILURES = %0d", errors);
+    else begin
+      $display("spi_net_engine_tb: FAILURES = %0d", errors);
+      $fatal(1);
+    end
     $finish;
   end
 

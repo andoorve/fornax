@@ -145,17 +145,35 @@ module decode_tb;
     check_dec({12'h0F0, 5'd4, `F3_IMM_AND, 5'd5, `OP_OPIMM}, `ALU_CTRL_AND_ANDI, 32'h0000_00F0,
               1'b1, 1'b0, 1'b1, 6'b000000, "ANDI");
 
-    // Load (SDRAM & Scratchpad): LW x6, 20(x1) & LWS x6, -4(x1)
+    // Load (SDRAM & Scratchpad): all width encodings
     check_dec({12'd20, 5'd1, `F3_LOAD_W, 5'd6, `OP_LOAD}, `ALU_CTRL_ADD_ADDI, 32'd20, 1'b1, 1'b0,
               1'b1, 6'b000100, "LW");
+    check_dec({12'd20, 5'd1, `F3_LOAD_B, 5'd6, `OP_LOAD}, `ALU_CTRL_ADD_ADDI, 32'd20, 1'b1, 1'b0,
+              1'b1, 6'b000100, "LB");
+    check_dec({12'd20, 5'd1, `F3_LOAD_H, 5'd6, `OP_LOAD}, `ALU_CTRL_ADD_ADDI, 32'd20, 1'b1, 1'b0,
+              1'b1, 6'b000100, "LH");
+    check_dec({12'd20, 5'd1, `F3_LOAD_BU, 5'd6, `OP_LOAD}, `ALU_CTRL_ADD_ADDI, 32'd20, 1'b1, 1'b0,
+              1'b1, 6'b000100, "LBU");
+    check_dec({12'd20, 5'd1, `F3_LOAD_HU, 5'd6, `OP_LOAD}, `ALU_CTRL_ADD_ADDI, 32'd20, 1'b1, 1'b0,
+              1'b1, 6'b000100, "LHU");
     check_dec({12'hFFC, 5'd1, `F3_LOAD_W, 5'd6, `OP_LOAD_S}, `ALU_CTRL_ADD_ADDI, 32'hFFFF_FFFC,
               1'b1, 1'b0, 1'b1, 6'b000101, "LWS");
+    check_dec({12'hFFC, 5'd1, `F3_LOAD_B, 5'd6, `OP_LOAD_S}, `ALU_CTRL_ADD_ADDI, 32'hFFFF_FFFC,
+              1'b1, 1'b0, 1'b1, 6'b000101, "LBS");
+    check_dec({12'hFFC, 5'd1, `F3_LOAD_HU, 5'd6, `OP_LOAD_S}, `ALU_CTRL_ADD_ADDI, 32'hFFFF_FFFC,
+              1'b1, 1'b0, 1'b1, 6'b000101, "LHUS");
 
     // Store (SDRAM & Scratchpad): SW x2, -8(x1) & SWS x2, 16(x1)
     check_dec({7'h7F, 5'd2, 5'd1, `F3_STORE_W, 5'h18, `OP_STORE}, `ALU_CTRL_ADD_ADDI, 32'hFFFF_FFF8,
               1'b0, 1'b0, 1'b1, 6'b000010, "SW");
+    check_dec({7'h7F, 5'd2, 5'd1, `F3_STORE_B, 5'h18, `OP_STORE}, `ALU_CTRL_ADD_ADDI, 32'hFFFF_FFF8,
+              1'b0, 1'b0, 1'b1, 6'b000010, "SB");
+    check_dec({7'h7F, 5'd2, 5'd1, `F3_STORE_H, 5'h18, `OP_STORE}, `ALU_CTRL_ADD_ADDI, 32'hFFFF_FFF8,
+              1'b0, 1'b0, 1'b1, 6'b000010, "SH");
     check_dec({7'h00, 5'd2, 5'd1, `F3_STORE_W, 5'h10, `OP_STORE_S}, `ALU_CTRL_ADD_ADDI, 32'd16,
               1'b0, 1'b0, 1'b1, 6'b000011, "SWS");
+    check_dec({7'h00, 5'd2, 5'd1, `F3_STORE_B, 5'h10, `OP_STORE_S}, `ALU_CTRL_ADD_ADDI, 32'd16,
+              1'b0, 1'b0, 1'b1, 6'b000011, "SBS");
 
     // Branch: all 6 RV32I branch operations + default funct3
     check_dec({1'b1, 6'h3F, 5'd2, 5'd1, `F3_BRANCH_BEQ, 4'hE, 1'b1, `OP_BRANCH}, `ALU_CTRL_ADD_ADDI,
@@ -196,8 +214,8 @@ module decode_tb;
       $display("FAIL FENCE_I: is_fence_i=%b exp 1", is_fence_i);
       errors = errors + 1;
     end
-    check_dec({12'd0, 5'd0, 3'd0, 5'd0, 7'h7F}, `ALU_CTRL_ADD_ADDI, 32'd0, 1'b1, 1'b0, 1'b0,
-              6'b000000, "DEFAULT_OP");
+    check_dec({12'd0, 5'd0, 3'd0, 5'd0, 7'h7F}, `ALU_CTRL_ADD_ADDI, 32'd0, 1'b0, 1'b0, 1'b0,
+              6'b000000, "DEFAULT_OP");  // illegal opcode -> safe no-op (reg_wen=0)
 
     // Collective instructions (OP_COLL = 7'h5B): all 14 operations
     check_coll(`COLL_BARRIER, "COLL_BARRIER");
@@ -241,6 +259,20 @@ module decode_tb;
     check_fp_illegal(7'h0C, 3'h0, "F DIV not implemented");   // FDIV funct7 -> no-op
     check_fp_illegal(7'h14, 3'h2, "FMIN bad funct3");         // FMIN funct7, f3=2 -> no-op
     check_fp_illegal(7'h68, 3'h1, "FCVT bad rm");             // FCVT rm != RNE -> no-op
+    // fcvt with rs2[4:1] != 0: illegal alias -> no-op (reg_wen=0)
+    instr = {7'h60, 5'd2, 5'd1, 3'h0, 5'd3, `OP_FP};  // fcvt.w.s with rs2=2
+    #1;
+    if (is_fpu !== 1'b0 || reg_wen !== 1'b0) begin
+      $display("FAIL fcvt rs2 alias: is_fpu=%b wen=%b (expected no-op)", is_fpu, reg_wen);
+      errors = errors + 1;
+    end
+    // non-fcvt FP op with rs2[0]=1: rs2[0] must be masked to 0 in fpu_op
+    instr = {7'h00, 5'd9, 5'd8, 3'h0, 5'd3, `OP_FP};  // fadd with rs2=9 (rs2[0]=1)
+    #1;
+    if (is_fpu !== 1'b1 || fpu_op !== {7'h00, 3'h0, 1'b0} || reg_wen !== 1'b1) begin
+      $display("FAIL fadd rs2[0] mask: is_fpu=%b fpu_op=%h wen=%b", is_fpu, fpu_op, reg_wen);
+      errors = errors + 1;
+    end
 
     // Halt (OP_HALT = 7'h7B): exact 0x0000007B only; other custom-3 words keep default
     instr = 32'h0000_007B;
@@ -249,9 +281,9 @@ module decode_tb;
       $display("FAIL HALT decode: is_halt=%b reg_wen=%b is_branch=%b", is_halt, reg_wen, is_branch);
       errors = errors + 1;
     end
-    instr = 32'h0000_00FB;  // OP_HALT with rd=1 -> not halt
+    instr = 32'h0000_00FB;  // OP_HALT with rd=1 -> illegal encoding, no-op
     #1;
-    if (is_halt !== 1'b0 || reg_wen !== 1'b1) begin
+    if (is_halt !== 1'b0 || reg_wen !== 1'b0) begin
       $display("FAIL non-HALT OP_HALT decode: is_halt=%b reg_wen=%b", is_halt, reg_wen);
       errors = errors + 1;
     end

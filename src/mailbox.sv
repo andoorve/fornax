@@ -119,7 +119,6 @@ module mailbox #(
   logic [ 3:0] fifo_cnt;
   logic [ 2:0] fifo_wp, fifo_rp;
   wire         fifo_full = (fifo_cnt == 4'd8);
-
   // ARG0 is a word address (HOST_IF.md §5); the SDRAM controller port is
   // byte-addressed (chip=addr[27:25], bank=addr[22:21], col=addr[10:2])
   wire [27:0] arg0_byte = {arg0[25:0], 2'b00};
@@ -134,8 +133,19 @@ module mailbox #(
   logic        core_rst_n_q;
   logic [25:0] entry_w;
 
+  // Single-writer FIFO bookkeeping: push (WRITE DATA frame) and pop (SDRAM
+  // port free) can fire on the same cycle; fifo_cnt must have exactly ONE
+  // update site, and a CMD_NOP abort must reset wp/rp together with cnt.
+  wire cmd_frame  = frame_done_i && !cmd_rnw_i && (cmd_addr_i == REG_CMD);
+  wire data_frame = frame_done_i && !cmd_rnw_i && (cmd_addr_i == REG_DATA);
+
   // busy while a transfer is in flight or SDRAM traffic is outstanding
   wire busy_c = (state != S_IDLE) || sd_valid || (fifo_cnt != 4'd0);
+
+  wire nop_abort  = cmd_frame && busy_c && (rx_data_i[7:0] == CMD_NOP);
+  wire fifo_push  = data_frame && (state == S_W_WAIT) && !fifo_full && !nop_abort;
+  wire fifo_pop   = (fifo_cnt != 4'd0) && !sd_valid && !nop_abort;
+
   assign busy = busy_c;
   assign err  = err_q;
   assign core_rst_n = core_rst_n_q;
@@ -183,6 +193,9 @@ module mailbox #(
       sd_addr      <= 28'h0;
       sd_din       <= 32'h0;
       sd_wmask     <= 4'h0;
+      net_we_q     <= 1'b0;
+      net_sel_q    <= 1'b0;
+      net_wdata_q  <= 32'h0;
     end else begin
       net_we_q <= 1'b0;   // NET_CFG/NET_CTRL writes are single-cycle pulses
 
@@ -198,13 +211,12 @@ module mailbox #(
       end
 
       // Pop the next queued WRITE word when the SDRAM port is free
-      if (fifo_cnt != 4'd0 && !sd_valid) begin
+      if (fifo_pop) begin
         sd_valid <= 1'b1;
         sd_addr  <= fifo_q[fifo_rp][59:32];   // already byte address
         sd_din   <= fifo_q[fifo_rp][31:0];
         sd_wmask <= 4'hF;
         fifo_rp  <= fifo_rp + 3'd1;
-        fifo_cnt <= fifo_cnt - 4'd1;
       end
 
       // --------------------------------------------------------------
@@ -236,9 +248,9 @@ module mailbox #(
                 // transfer (an incomplete word frame stored nothing anyway)
                 // and flags ERR_CMD_BUSY; sd_valid stays up until the SDRAM
                 // handshake returns so an outstanding request is not dropped.
-                state    <= S_IDLE;
-                fifo_cnt <= 4'h0;   // discard queued words of the aborted transfer
-                err_q    <= ERR_CMD_BUSY;
+                // fifo_cnt/wp/rp are cleared by the nop_abort block below.
+                state <= S_IDLE;
+                err_q <= ERR_CMD_BUSY;
               end else if (busy_c) begin
                 err_q <= ERR_CMD_BUSY;
               end else begin
@@ -315,10 +327,9 @@ module mailbox #(
                   // host outpaced the SDRAM drain: word lost, host must
                   // NOP-abort and re-issue the remaining transfer (§6)
                   err_q <= ERR_FIFO;
-                end else begin
+                end else if (fifo_push) begin
                   fifo_q[fifo_wp] <= {arg0_byte, rx_data_i};
                   fifo_wp  <= fifo_wp + 3'd1;
-                  fifo_cnt <= fifo_cnt + 4'd1;
                 end
                 arg0  <= arg0 + 28'd1;
                 count <= count - 32'd1;
@@ -352,6 +363,17 @@ module mailbox #(
             // prefetch landed); err already set at byte8, no advance.
           end
         end
+      end
+
+      // ------------------------------------------------------------
+      // FIFO count: exactly one update site (push/pop/abort)
+      // ------------------------------------------------------------
+      if (nop_abort) begin
+        fifo_cnt <= 4'd0;
+        fifo_wp  <= 3'd0;
+        fifo_rp  <= 3'd0;
+      end else begin
+        fifo_cnt <= fifo_cnt + {3'b0, fifo_push} - {3'b0, fifo_pop};
       end
     end
   end

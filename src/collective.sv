@@ -133,7 +133,10 @@ module collective #(
     for (int i = 0; i < NUM_CORES; i++) begin
       if (coll_op[i] == `COLL_CORE_ID) begin
         coll_ready[i] = 1'b1;
-      end else if (coll_op[i] == `COLL_FADD) begin
+      end else if (coll_op_q == `COLL_FADD) begin
+        // Gate on the LATCHED group op: a member whose local op mismatches the
+        // lead's (software error) must not deadlock waiting for an FP FSM that
+        // never started, nor retire early with an integer result.
         coll_ready[i] = coll_done_q[i] && (fp_state_q == FP_DONE);
       end else begin
         coll_ready[i] = coll_done_q[i];
@@ -294,8 +297,13 @@ module collective #(
       s = coll_src_q[i];
       case (coll_op[i])
         `COLL_CORE_ID: coll_rdata[i] = {30'd0, i[1:0]};
-        `COLL_SHUFFLE: coll_rdata[i] = coll_data_q[s];
-        `COLL_SCATTER_B: coll_rdata[i] = {24'd0, coll_data_q[s][i*8+:8]};
+        // Shuffle/scatter route only when the latched group op matches; a
+        // mismatched-op member falls through to the group result.
+        `COLL_SHUFFLE: coll_rdata[i] = (coll_op_q == `COLL_SHUFFLE) ? coll_data_q[s]
+                                                                    : coll_shared_res;
+        `COLL_SCATTER_B: coll_rdata[i] = (coll_op_q == `COLL_SCATTER_B)
+                                           ? {24'd0, coll_data_q[s][i*8+:8]}
+                                           : coll_shared_res;
         default: coll_rdata[i] = coll_shared_res;
       endcase
     end

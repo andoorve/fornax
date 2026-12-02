@@ -218,7 +218,10 @@ module arb_starve_tb;
     end
 
     if (errors == 0) $display("arb_starve_tb: ALL PASS (escape valve fired %0d times)", escapes);
-    else             $display("arb_starve_tb: FAILURES = %0d", errors);
+    else begin
+      $display("arb_starve_tb: FAILURES = %0d", errors);
+      $fatal(1);
+    end
     $finish;
   end
 

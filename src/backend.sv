@@ -190,9 +190,6 @@ module backend (
     endcase
   end
 
-  logic _unused_ok;
-  assign _unused_ok = &{1'b0, rst_n};
-
 endmodule
 
 `default_nettype wire

@@ -67,7 +67,10 @@ module icache_tb;
       .ram1_ready_i   (1'b0)
   );
 
-  // Backing RAM model for DUT 0: 2-cycle latency on ram_valid_o
+  // Backing RAM model for DUT 0: 2-cycle latency on ram_valid_o.
+  // ram_bad: when set, the model returns a distinguishable stale pattern so
+  // flush-during-refill tests can prove the aborted line is never served.
+  logic ram_bad = 1'b0;
   integer ram_req_cnt = 0;
   logic [1:0] ram_wait = 2'd0;
   always_ff @(posedge clk) begin
@@ -80,7 +83,7 @@ module icache_tb;
       if (ram_valid_o && !ram_ready_i) begin
         if (ram_wait == 2'd2) begin
           ram_ready_i <= 1'b1;
-          ram_rdata_i <= 32'hC0DE_0000 ^ ram_addr_o;
+          ram_rdata_i <= (ram_bad ? 32'hBAD0_0000 : 32'hC0DE_0000) ^ ram_addr_o;
           ram_req_cnt <= ram_req_cnt + 1;
           ram_wait    <= 2'd0;
         end else begin
@@ -366,6 +369,41 @@ module icache_tb;
     if (ram_req_cnt !== prev_cnt + 4) begin
       $display("FAIL post-flush access did not miss");
       errors = errors + 1;
+    end
+
+    // =========================================================================
+    // 4b. Flush during refill (fill_aborted_q): the aborted refill must never
+    // set valid0 with pre-flush data, and the line must re-miss after.
+    // =========================================================================
+    begin : flush_during_refill_tests
+      integer f;
+      integer wait_beats;
+      for (f = 0; f < 2; f++) begin
+        wait_beats = (f == 0) ? 2 : 6;  // early vs late mid-refill flush
+        ram_bad = 1'b1;
+        @(negedge clk);
+        cpu_addr_i = 32'h0000_0500 + (f << 6);
+        wait (ram_valid_o === 1'b1);
+        repeat (wait_beats) @(posedge clk);
+        flush = 1'b1;
+        ram_bad = 1'b0;  // backing RAM now holds the GOOD pattern
+        @(posedge clk);
+        @(negedge clk);
+        flush = 1'b0;
+        wait (ram_valid_o === 1'b0);
+        repeat (4) @(posedge clk);
+        // the aborted line must NOT be valid: next access re-misses (4 beats)
+        // and returns the GOOD pattern (a stale BAD0 line would fail the data
+        // check inside icache_fetch)
+        prev_cnt = ram_req_cnt;
+        icache_fetch(32'h0000_0500 + (f << 6), 32'hC0DE_0500 + (f << 6),
+                     "flush_during_refill");
+        if (ram_req_cnt !== prev_cnt + 4) begin
+          $display("FAIL flush_during_refill (f=%0d): expected 4 refill beats, got %0d",
+                   f, ram_req_cnt - prev_cnt);
+          errors = errors + 1;
+        end
+      end
     end
 
     // =========================================================================

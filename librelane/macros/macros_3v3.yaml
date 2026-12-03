@@ -95,31 +95,31 @@ MACROS:
       "*_ss_125C_*":
         - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram512x8m8wm1__ss_125C_3v00.lib
     instances:
-      # Cluster 0 (Left): Shared SMEM0 for Cores 0-1 at Y=1721 (flush to PDN core-ring halo (top 2042.9, ring inner 2058))
+      # Cluster 0 (Left): Shared SMEM0 for Cores 0-1 at Y=1721 (313.3um pitch = 12um gaps; 38um from left core edge)
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
-        location: [480, 1721]
+        location: [480.0, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[1].u_tile.u_prim":
-        location: [810, 1721]
+        location: [793.3, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[2].u_tile.u_prim":
-        location: [1140, 1721]
+        location: [1106.6, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
-        location: [1470, 1721]
+        location: [1419.9, 1721]
         orientation: N
-      # Cluster 1 (Right): Shared SMEM1 for Cores 2-3 at Y=1721 (flush to PDN core-ring halo (top 2042.9, ring inner 2058))
+      # Cluster 1 (Right): Shared SMEM1 for Cores 2-3 at Y=1721 (exact mirror: 38um from right core edge; 489.6um center channel)
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
-        location: [2070, 1721]
+        location: [2210.8, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[1].u_tile.u_prim":
-        location: [2400, 1721]
+        location: [2524.1, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[2].u_tile.u_prim":
-        location: [2730, 1721]
+        location: [2837.4, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
-        location: [3060, 1721]
+        location: [3150.7, 1721]
         orientation: N
 
   # 3.3V SRAM (256x8) - 1x 1KB shared 1x-clocked I$ (6 instances)
@@ -139,25 +139,25 @@ MACROS:
       "*_ss_125C_*":
         - pdk_dir::libs.ref/gf180mcu_ocd_ip_sram/lib/gf180mcu_ocd_ip_sram__sram256x8m8wm1__ss_125C_3v00.lib
     instances:
-      # Single shared I$ (6 lanes: 1 row of 6, horizontally centered,
-      # same 28.7um intra-row gaps; sea above/below stays contiguous)
+      # Single shared I$ (6 lanes: 1 row of 6, horizontally centered around X=1966,
+      # 313.3um pitch = 12um intra-row gaps; 590.1um open sea on both left & right)
       "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[0].u_tile.u_prim":
-        location: [990.35, 535]
+        location: [1032.1, 535]
         orientation: N
       "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[1].u_tile.u_prim":
-        location: [1320.35, 535]
+        location: [1345.4, 535]
         orientation: N
       "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[2].u_tile.u_prim":
-        location: [1650.35, 535]
+        location: [1658.7, 535]
         orientation: N
       "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[3].u_tile.u_prim":
-        location: [1980.35, 535]
+        location: [1972.0, 535]
         orientation: N
       "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[4].u_tile.u_prim":
-        location: [2310.35, 535]
+        location: [2285.3, 535]
         orientation: N
       "i_chip_core.u_datapath.u_icache.cache_I.u_mem_way0.gen_bank[0].gen_lane[5].u_tile.u_prim":
-        location: [2640.35, 535]
+        location: [2598.6, 535]
         orientation: N
 
 

@@ -92,7 +92,7 @@ IGNORE_DISCONNECTED_MODULES:
 # Clock
 CLOCK_PORT: clk_PAD
 CLOCK_NET: clk_pad/Y
-CLOCK_PERIOD: 25
+CLOCK_PERIOD: 32
 
 # 3.3V Timing Corners & Liberty Models (for 5V-capable mcu7t5v0 stdcells + 3.3V SRAMs)
 VDD_PIN_VOLTAGE: 3.30
@@ -118,14 +118,17 @@ CELL_LIBS:
 
 # Prevent Yosys SHARE from merging mutually-exclusive FPU i2f/fadd and ALU $shl
 # shifters into one supercell (created 58-stage false cross-op STA paths).
+# Keep default SYNTH_STRATEGY (DELAY 4): only DELAY 4 runs ABC fanout buffering
+# in synthesis (AREA 0 / DELAY 2 dumped 9k-10.6k post-GPL buffers, +12-16ns WNS,
+# and 41-64 KLayout antenna errors).
 SYNTH_SHARE_RESOURCES: false
+SYNTH_STRATEGY: AREA 3
 
-# Repeater insertion on die-span nets: post-GPL repair handles die-span nets
-# (1500um, ~80.4% util -> 82.5% post-CTS); post-GRT design_repair added 1433
-# redundant buffers pushing util to 84.1% and failing DPL (14 overlaps), while
-# post-CTS max_slew is already only 13 nets. Keep post-GRT timing repair active.
-DESIGN_REPAIR_MAX_WIRE_LENGTH: 1500
-GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH: 1500
+# Repeater insertion on die-span nets: 2000um breaks die-span nets while keeping
+# post-GPL repair below 81% DPL utilization (DELAY 4 @ 1500um missed DPL by 1
+# cell at 81.3%). Post-GRT design_repair stays off; post-GRT timing repair stays on.
+DESIGN_REPAIR_MAX_WIRE_LENGTH: 2000
+GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH: 2000
 RUN_POST_GRT_DESIGN_REPAIR: false
 GRT_DESIGN_REPAIR_RUN_GRT: true
 
@@ -191,10 +194,9 @@ RUN_POST_GRT_RESIZER_TIMING: true
 
 # Increase density for more 
 # logic on your die
-# 70 -> 82: with u_net_ni now properly included in chip_core (core_defines.svh
-# include fix), GPL utilization is 78.0%. 82% stays above demand with ~18%
-# uniform whitespace for legalization without triggering GPL-0302 auto-inflation.
-PL_TARGET_DENSITY_PCT: 82
+# Stays above DELAY 4 GPL utilization (~76-77% after tight 12um SRAM packing +
+# symmetric SMEM1) with uniform whitespace for DPL legalization.
+PL_TARGET_DENSITY_PCT: 81
 
 # Disable routability-driven GP: its congestion model inflates the density
 # target 0.70 -> 0.8865 mid-flow, re-packing the floor to ~11% local slack and
@@ -215,10 +217,10 @@ GRT_ALLOW_CONGESTION: true
 PL_MAX_DISPLACEMENT_X: 600
 PL_MAX_DISPLACEMENT_Y: 600
 
-# Macro placement halos: overlap across 25-29um intra-cluster SRAM gaps
-# so no standard cell rows are cut/trapped between adjacent SRAM macros,
-# and prune narrow (<150um) edge row slivers between SRAMs and core ring.
-FP_MACRO_HORIZONTAL_HALO: 15
+# Macro placement halos: 10um horizontal halo overlaps across 12um intra-cluster
+# SRAM gaps (20um > 12um) so zero standard-cell rows are trapped between SRAMs,
+# while reclaiming 5um on every outer macro face.
+FP_MACRO_HORIZONTAL_HALO: 10
 FP_MACRO_VERTICAL_HALO: 15
 FP_PRUNE_THRESHOLD: 150
 

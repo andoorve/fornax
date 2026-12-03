@@ -339,8 +339,17 @@
   logic [31:0] rval, rword;
   logic [31:0] exp_fpu [0:3];
   integer sdram_terr;
+  string  vcd_file;
+  logic   vcd_en = 1'b0;
 
   initial begin
+    if ($value$plusargs("VCD=%s", vcd_file)) begin
+      vcd_en = 1'b1;
+      $dumpfile(vcd_file);
+      $dumpvars(0);
+      // Skip the 200us SDRAM power-up wait unless +VCD_FULL is passed
+      if (!$test$plusargs("VCD_FULL")) $dumpoff;
+    end
     exp_fpu[0] = 32'hBF00_0000;  // -0.5f
     exp_fpu[1] = 32'h3F80_0000;  //  1.0f
     exp_fpu[2] = 32'h4020_0000;  //  2.5f
@@ -408,6 +417,7 @@
     chk("SPI boot: prog[last] readback", rword, prog[prog_words - 1]);
 
     // 5. Bring up NET link via verified spi_mport (OP_CFG) + host ENABLE=1
+    if (vcd_en) $dumpon;
     net_loop_en = 1'b1;
     polls = 0;
     while (!net_cfg_done && polls < 5000) begin

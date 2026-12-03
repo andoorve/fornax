@@ -171,7 +171,7 @@ run-prog-sdram: ## Same as run-prog but through sdram_ctrl + W9825G6KH model
 e2e: ## Run full-chip un-forced RTL E2E testbench (SPI boot + SDRAM + FP/SMEM/coll + NET loopback)
 	python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex
 	iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $(SRC_FILES) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_e2e_tb.sv
-	vvp tb/chip_e2e_tb.vvp
+	vvp tb/chip_e2e_tb.vvp $(PLUSARGS)
 .PHONY: e2e
 
 PDK_LIBS_REF := $(PDK_ROOT)/ciel/gf180mcu/versions/$(PDK_COMMIT)/$(PDK)/libs.ref

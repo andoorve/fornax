@@ -2,7 +2,7 @@
 //
 // chip_e2e_tb: Full-chip RTL end-to-end testbench (zero forces).
 // Binds src/chip_core.sv to the pad-level harness in tb/chip_e2e_env.svh
-// (4x W9825G6KH SDRAMs + async SPI mailbox host BFM + verified spi_mport
+// (2x W9825G6KH SDRAMs + async SPI mailbox host BFM + verified spi_mport
 // NET loopback on pads 43..46).
 
 `define E2E_RTL_REGS

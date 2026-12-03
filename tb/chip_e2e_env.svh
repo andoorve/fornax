@@ -1,7 +1,7 @@
 // Reusable pad-level full-chip E2E verification environment.
 // Included by both tb/chip_e2e_tb.sv (RTL chip_core) and tb/chip_gls_tb.sv
 // (post-PnR chip_top.nl.v). Drives and observes ONLY chip external pads:
-//   - 4x Winbond W9825G6KH vendor SDRAM models behind a 3-to-8 CS decoder
+//   - 2x Winbond W9825G6KH vendor SDRAM models (chips 0-1) behind a 3-to-8 CS decoder
 //   - Async host SPI mailbox BFM on input_PAD[1:0] + bidir_PAD[51:50]
 //   - Verified switch/spi_mport.sv loopback master on bidir_PAD[46:43]
 // Zero `force` statements, zero internal signal dependencies.
@@ -54,9 +54,11 @@
 
   wire [7:0] sdram_chip_csn = sdram_csn ? 8'hFF : ~(8'b0000_0001 << sdram_cs_id);
 
+  localparam integer      NUM_SDRAM_CHIPS = 2;
+
   genvar g_sd;
   generate
-    for (g_sd = 0; g_sd < 4; g_sd++) begin : gen_sdram
+    for (g_sd = 0; g_sd < NUM_SDRAM_CHIPS; g_sd++) begin : gen_sdram
       W9825G6KH u_sdram (
           .Dq    (bidir_pad[15:0]),
           .Addr  (sdram_addr),
@@ -334,7 +336,7 @@
 
   // Program storage loaded from tb/e2e_prog.hex (default regression) or +HEX=<file>
   logic [31:0] prog [0:MAX_PROG-1];
-  logic [31:0] mem_snap [0:3][0:3][0:MAX_PROG-1];
+  logic [31:0] mem_snap [0:NUM_SDRAM_CHIPS-1][0:3][0:MAX_PROG-1];
   integer prog_words, dump_words, max_polls;
   integer i, cc, b_idx, polls, found_diff;
   logic [31:0] rval, rword;
@@ -346,23 +348,15 @@
 
   task automatic rd_sdram_half(input integer ch, input integer bk, input integer idx,
                                output logic [15:0] val);
-    case ({ch[1:0], bk[1:0]})
-      4'b0000: val = gen_sdram[0].u_sdram.Bank0[idx];
-      4'b0001: val = gen_sdram[0].u_sdram.Bank1[idx];
-      4'b0010: val = gen_sdram[0].u_sdram.Bank2[idx];
-      4'b0011: val = gen_sdram[0].u_sdram.Bank3[idx];
-      4'b0100: val = gen_sdram[1].u_sdram.Bank0[idx];
-      4'b0101: val = gen_sdram[1].u_sdram.Bank1[idx];
-      4'b0110: val = gen_sdram[1].u_sdram.Bank2[idx];
-      4'b0111: val = gen_sdram[1].u_sdram.Bank3[idx];
-      4'b1000: val = gen_sdram[2].u_sdram.Bank0[idx];
-      4'b1001: val = gen_sdram[2].u_sdram.Bank1[idx];
-      4'b1010: val = gen_sdram[2].u_sdram.Bank2[idx];
-      4'b1011: val = gen_sdram[2].u_sdram.Bank3[idx];
-      4'b1100: val = gen_sdram[3].u_sdram.Bank0[idx];
-      4'b1101: val = gen_sdram[3].u_sdram.Bank1[idx];
-      4'b1110: val = gen_sdram[3].u_sdram.Bank2[idx];
-      4'b1111: val = gen_sdram[3].u_sdram.Bank3[idx];
+    case ({ch[0], bk[1:0]})
+      3'b000: val = gen_sdram[0].u_sdram.Bank0[idx];
+      3'b001: val = gen_sdram[0].u_sdram.Bank1[idx];
+      3'b010: val = gen_sdram[0].u_sdram.Bank2[idx];
+      3'b011: val = gen_sdram[0].u_sdram.Bank3[idx];
+      3'b100: val = gen_sdram[1].u_sdram.Bank0[idx];
+      3'b101: val = gen_sdram[1].u_sdram.Bank1[idx];
+      3'b110: val = gen_sdram[1].u_sdram.Bank2[idx];
+      3'b111: val = gen_sdram[1].u_sdram.Bank3[idx];
     endcase
   endtask
 
@@ -487,7 +481,7 @@
 
     // Snapshot post-boot, pre-RUN SDRAM contents for end-of-run diff
     if (custom_prog) begin
-      for (cc = 0; cc < 4; cc++)
+      for (cc = 0; cc < NUM_SDRAM_CHIPS; cc++)
         for (b_idx = 0; b_idx < 4; b_idx++)
           for (i = 0; i < dump_words; i++)
             rd_sdram_word(cc, b_idx, i, mem_snap[cc][b_idx][i]);
@@ -530,9 +524,9 @@
       end
       $display("------------------------------------------------------------");
 `endif
-      // Print all SDRAM words modified during the run (chips 0..3, banks 0..3)
+      // Print all SDRAM words modified during the run (chips 0..1, banks 0..3)
       found_diff = 0;
-      for (cc = 0; cc < 4; cc++)
+      for (cc = 0; cc < NUM_SDRAM_CHIPS; cc++)
         for (b_idx = 0; b_idx < 4; b_idx++)
           for (i = 0; i < dump_words; i++) begin
             logic [31:0] cur;
@@ -598,9 +592,9 @@
       chk("RUN 2: spi_mport CRC errors == 0", net_crc_errs[31:0], 32'd0);
     end
 
-    // Optional full SDRAM dump: +MEMDUMP=<prefix> -> <prefix>.chip{0..3}.bank{0..3}.hex
+    // Optional full SDRAM dump: +MEMDUMP=<prefix> -> <prefix>.chip{0..1}.bank{0..3}.hex
     if ($value$plusargs("MEMDUMP=%s", mem_prefix)) begin
-      for (cc = 0; cc < 4; cc++)
+      for (cc = 0; cc < NUM_SDRAM_CHIPS; cc++)
         for (b_idx = 0; b_idx < 4; b_idx++) begin
           integer fd;
           fd = $fopen($sformatf("%s.chip%0d.bank%0d.hex", mem_prefix, cc, b_idx), "w");
@@ -611,13 +605,12 @@
           end
           $fclose(fd);
         end
-      $display("Wrote SDRAM banks (0..%0d words) to %s.chip{0..3}.bank{0..3}.hex",
+      $display("Wrote SDRAM banks (0..%0d words) to %s.chip{0..1}.bank{0..3}.hex",
                dump_words - 1, mem_prefix);
     end
 
     // 10. Check W9825G6KH AC timing/protocol errors + output pad X-leaks
-    sdram_terr = gen_sdram[0].u_sdram.timing_errors + gen_sdram[1].u_sdram.timing_errors +
-                 gen_sdram[2].u_sdram.timing_errors + gen_sdram[3].u_sdram.timing_errors;
+    sdram_terr = gen_sdram[0].u_sdram.timing_errors + gen_sdram[1].u_sdram.timing_errors;
     chk("W9825G6KH AC timing errors == 0", sdram_terr[31:0], 32'd0);
     chk("Output pad X-leaks == 0", x_leaks[31:0], 32'd0);
 

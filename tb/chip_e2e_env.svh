@@ -7,7 +7,7 @@
 // Zero `force` statements, zero internal signal dependencies.
 
   localparam logic [31:0] ID_VAL = 32'h434C_5354;
-  localparam integer      MAX_PROG = 256;
+  localparam integer      MAX_PROG = 4096;  // 16 KB (matches mailbox PROG_END)
 
   // Chip clock (configurable via +CLK_HALF or default 12.5ns = 40 MHz / 25ns period,
   // matching librelane CLOCK_PERIOD=25; works identically at 20ns/50 MHz too)
@@ -332,15 +332,49 @@
     end
   end
 
-  // Program storage loaded from tb/e2e_prog.hex
+  // Program storage loaded from tb/e2e_prog.hex (default regression) or +HEX=<file>
   logic [31:0] prog [0:MAX_PROG-1];
-  integer prog_words;
-  integer i, cc, polls;
+  logic [31:0] mem_snap [0:3][0:3][0:MAX_PROG-1];
+  integer prog_words, dump_words, max_polls;
+  integer i, cc, b_idx, polls, found_diff;
   logic [31:0] rval, rword;
   logic [31:0] exp_fpu [0:3];
   integer sdram_terr;
-  string  vcd_file;
+  string  vcd_file, hex_file, mem_prefix;
   logic   vcd_en = 1'b0;
+  logic   custom_prog = 1'b0;
+
+  task automatic rd_sdram_half(input integer ch, input integer bk, input integer idx,
+                               output logic [15:0] val);
+    case ({ch[1:0], bk[1:0]})
+      4'b0000: val = gen_sdram[0].u_sdram.Bank0[idx];
+      4'b0001: val = gen_sdram[0].u_sdram.Bank1[idx];
+      4'b0010: val = gen_sdram[0].u_sdram.Bank2[idx];
+      4'b0011: val = gen_sdram[0].u_sdram.Bank3[idx];
+      4'b0100: val = gen_sdram[1].u_sdram.Bank0[idx];
+      4'b0101: val = gen_sdram[1].u_sdram.Bank1[idx];
+      4'b0110: val = gen_sdram[1].u_sdram.Bank2[idx];
+      4'b0111: val = gen_sdram[1].u_sdram.Bank3[idx];
+      4'b1000: val = gen_sdram[2].u_sdram.Bank0[idx];
+      4'b1001: val = gen_sdram[2].u_sdram.Bank1[idx];
+      4'b1010: val = gen_sdram[2].u_sdram.Bank2[idx];
+      4'b1011: val = gen_sdram[2].u_sdram.Bank3[idx];
+      4'b1100: val = gen_sdram[3].u_sdram.Bank0[idx];
+      4'b1101: val = gen_sdram[3].u_sdram.Bank1[idx];
+      4'b1110: val = gen_sdram[3].u_sdram.Bank2[idx];
+      4'b1111: val = gen_sdram[3].u_sdram.Bank3[idx];
+    endcase
+  endtask
+
+  task automatic rd_sdram_word(input integer ch, input integer bk, input integer w,
+                               output logic [31:0] data);
+    logic [15:0] lo, hi;
+    begin
+      rd_sdram_half(ch, bk, 2*w,     lo);
+      rd_sdram_half(ch, bk, 2*w + 1, hi);
+      data = {hi, lo};
+    end
+  endtask
 
   initial begin
     if ($value$plusargs("VCD=%s", vcd_file)) begin
@@ -355,7 +389,18 @@
     exp_fpu[2] = 32'h4020_0000;  //  2.5f
     exp_fpu[3] = 32'h4080_0000;  //  4.0f
 
-    $readmemh("tb/e2e_prog.hex", prog);
+    if (!$value$plusargs("MAX_POLLS=%d", max_polls)) max_polls = 2000;
+    if (!$value$plusargs("DUMP_WORDS=%d", dump_words)) dump_words = MAX_PROG;
+    if (dump_words > MAX_PROG) dump_words = MAX_PROG;
+
+    if ($value$plusargs("HEX=%s", hex_file)) begin
+      custom_prog = 1'b1;
+    end else begin
+      hex_file    = "tb/e2e_prog.hex";
+      custom_prog = 1'b0;
+    end
+
+    $readmemh(hex_file, prog);
     prog_words = 0;
     begin : cnt_prog
       for (i = 0; i < MAX_PROG; i++) begin
@@ -366,9 +411,18 @@
       end
       prog_words = MAX_PROG;
     end
-    if (prog_words == 0) $fatal(1, "e2e: tb/e2e_prog.hex empty");
-    $display("--- Running E2E (%0d program words, T_clk=%0.1fns) ---",
-             prog_words, 2.0 * CHIP_CLK_HALF_NS);
+    if (prog_words == 0) $fatal(1, "e2e: %s empty", hex_file);
+    // Pad trailing cache line (+ 1 prefetch line) with NOPs so I$ never fetches X
+    while (((prog_words & 3) != 0) && (prog_words < MAX_PROG)) begin
+      prog[prog_words] = 32'h0000_0013;
+      prog_words = prog_words + 1;
+    end
+    for (i = 0; i < 4 && prog_words < MAX_PROG; i++) begin
+      prog[prog_words] = 32'h0000_0013;
+      prog_words = prog_words + 1;
+    end
+    $display("--- Running E2E (%s, %0d words, T_clk=%0.1fns) ---",
+             hex_file, prog_words, 2.0 * CHIP_CLK_HALF_NS);
 
     rst_n = 1'b0;
     repeat (10) @(negedge clk);
@@ -431,12 +485,20 @@
     rd_reg(REG_NETCTL, rval);
     chk("NET bringup: NETCTL == 1", rval, 32'h0000_0001);
 
+    // Snapshot post-boot, pre-RUN SDRAM contents for end-of-run diff
+    if (custom_prog) begin
+      for (cc = 0; cc < 4; cc++)
+        for (b_idx = 0; b_idx < 4; b_idx++)
+          for (i = 0; i < dump_words; i++)
+            rd_sdram_word(cc, b_idx, i, mem_snap[cc][b_idx][i]);
+    end
+
     // 6. RUN 1 at entry word 0
     wr_reg(REG_ARG0, 32'h0);
     wr_reg(REG_CMD,  32'h04);  // CMD_RUN
     polls = 0;
     rval = 32'h0;
-    while (rval[3] !== 1'b1 && polls < 400) begin
+    while (rval[3] !== 1'b1 && polls < max_polls) begin
       rd_reg(REG_STATUS, rval);
       polls = polls + 1;
     end
@@ -448,52 +510,110 @@
     rd_reg(REG_STATUS, rval);
     chk("RUN 1: CORES_RUN == 0 & DONE == 0 after HALT", {30'b0, rval[3], rval[1]}, 32'd0);
 
-    // 8. Read back all 4 cores' 7-word result records via SPI CMD_READ
-    //    Core c's bank c @ byte 0x400..0x418 -> physical word addr (c<<19) | 0x100
-    for (cc = 0; cc < 4; cc++) begin
-      wr_reg(REG_ARG0, (cc << 19) | 32'h100);
-      wr_reg(REG_ARG1, 32'd7);
+    if (custom_prog) begin
+`ifdef E2E_RTL_REGS
+      // Print 4-core PC + non-zero register table (RTL sim only; GLS stays pure pad-level)
+      $display("------------------------------------------------------------");
+      $display("Reg  | Core 0     | Core 1     | Core 2     | Core 3");
+      $display("-----+------------+------------+------------+------------");
+      $display("PC   | 0x%08x | 0x%08x | 0x%08x | 0x%08x",
+               dut.u_datapath.pc[0], dut.u_datapath.pc[1],
+               dut.u_datapath.pc[2], dut.u_datapath.pc[3]);
+      for (int r = 1; r < 32; r++) begin
+        logic [31:0] r0, r1, r2, r3;
+        r0 = dut.u_datapath.gen_core[0].u_backend.u_regfile.registers[r];
+        r1 = dut.u_datapath.gen_core[1].u_backend.u_regfile.registers[r];
+        r2 = dut.u_datapath.gen_core[2].u_backend.u_regfile.registers[r];
+        r3 = dut.u_datapath.gen_core[3].u_backend.u_regfile.registers[r];
+        if (r0 != 0 || r1 != 0 || r2 != 0 || r3 != 0)
+          $display("x%-2d  | 0x%08x | 0x%08x | 0x%08x | 0x%08x", r, r0, r1, r2, r3);
+      end
+      $display("------------------------------------------------------------");
+`endif
+      // Print all SDRAM words modified during the run (chips 0..3, banks 0..3)
+      found_diff = 0;
+      for (cc = 0; cc < 4; cc++)
+        for (b_idx = 0; b_idx < 4; b_idx++)
+          for (i = 0; i < dump_words; i++) begin
+            logic [31:0] cur;
+            rd_sdram_word(cc, b_idx, i, cur);
+            if (cur !== mem_snap[cc][b_idx][i]) begin
+              if (!found_diff) begin
+                $display("SDRAM words changed during run:");
+                found_diff = 1;
+              end
+              $display("  chip %0d bank %0d word 0x%03x (addr 0x%08x): 0x%08x -> 0x%08x",
+                       cc, b_idx, i, (cc << 25) | (b_idx << 21) | (i << 2),
+                       mem_snap[cc][b_idx][i], cur);
+            end
+          end
+      if (!found_diff) $display("SDRAM: no words changed during run");
+      $display("NET loopback packets=%0d CRC_errors=%0d", net_loopback_cnt, net_crc_errs);
+      chk("spi_mport CRC errors == 0", net_crc_errs[31:0], 32'd0);
+    end else begin
+      // 8. Built-in e2e_prog.s golden checks: read back all 4 cores' 7-word records via SPI
+      for (cc = 0; cc < 4; cc++) begin
+        wr_reg(REG_ARG0, (cc << 19) | 32'h100);
+        wr_reg(REG_ARG1, 32'd7);
+        wr_reg(REG_CMD,  32'h03);
+        rd_reg(REG_DATA, rword);
+        chk($sformatf("c%0d w0 SMEM b2b+SBS", cc), rword, 32'h00A0_1010 + cc * 32'h0001_0101);
+        rd_reg(REG_DATA, rword);
+        chk($sformatf("c%0d w1 FPU fmul+fadd", cc), rword, exp_fpu[cc]);
+        rd_reg(REG_DATA, rword);
+        chk($sformatf("c%0d w2 FPU neg+fcvt", cc), rword, 32'hC000_0002);
+        rd_reg(REG_DATA, rword);
+        chk($sformatf("c%0d w3 coll.fadd", cc), rword, 32'h4000_0000);
+        rd_reg(REG_DATA, rword);
+        chk($sformatf("c%0d w4 coll.add", cc), rword, 32'h0000_0006);
+        rd_reg(REG_DATA, rword);
+        chk($sformatf("c%0d w5 NET_ID", cc), rword, 32'h0001_0005);
+        rd_reg(REG_DATA, rword);
+        chk($sformatf("c%0d w6 NET RX payload", cc), rword, (cc == 3) ? 32'hCAFE_3333 : 32'h0);
+      end
+      chk("RUN 1: spi_mport loopback count == 1", net_loopback_cnt[31:0], 32'd1);
+      chk("RUN 1: spi_mport CRC errors == 0", net_crc_errs[31:0], 32'd0);
+
+      // 9. RUN 2 restart check: clobber bank0 word 0x100, re-RUN, verify recomputed + 2nd NET loopback
+      wr_reg(REG_ARG0, 32'h100);
+      wr_reg(REG_ARG1, 32'd1);
+      wr_reg(REG_CMD,  32'h02);
+      wr_reg(REG_DATA, 32'hDEAD_0000);
+      wr_reg(REG_ARG0, 32'h0);
+      wr_reg(REG_CMD,  32'h04);  // CMD_RUN #2
+      polls = 0;
+      rval = 32'h0;
+      while (rval[3] !== 1'b1 && polls < max_polls) begin
+        rd_reg(REG_STATUS, rval);
+        polls = polls + 1;
+      end
+      chk("RUN 2: STATUS.DONE == 1", {31'b0, rval[3]}, 32'd1);
+      wr_reg(REG_CMD, 32'h05);   // CMD_HALT
+      wr_reg(REG_ARG0, 32'h100);
+      wr_reg(REG_ARG1, 32'd1);
       wr_reg(REG_CMD,  32'h03);
       rd_reg(REG_DATA, rword);
-      chk($sformatf("c%0d w0 SMEM b2b+SBS", cc), rword, 32'h00A0_1010 + cc * 32'h0001_0101);
-      rd_reg(REG_DATA, rword);
-      chk($sformatf("c%0d w1 FPU fmul+fadd", cc), rword, exp_fpu[cc]);
-      rd_reg(REG_DATA, rword);
-      chk($sformatf("c%0d w2 FPU neg+fcvt", cc), rword, 32'hC000_0002);
-      rd_reg(REG_DATA, rword);
-      chk($sformatf("c%0d w3 coll.fadd", cc), rword, 32'h4000_0000);
-      rd_reg(REG_DATA, rword);
-      chk($sformatf("c%0d w4 coll.add", cc), rword, 32'h0000_0006);
-      rd_reg(REG_DATA, rword);
-      chk($sformatf("c%0d w5 NET_ID", cc), rword, 32'h0001_0005);
-      rd_reg(REG_DATA, rword);
-      chk($sformatf("c%0d w6 NET RX payload", cc), rword, (cc == 3) ? 32'hCAFE_3333 : 32'h0);
+      chk("RUN 2: c0 w0 recomputed", rword, 32'h00A0_1010);
+      chk("RUN 2: spi_mport loopback count == 2", net_loopback_cnt[31:0], 32'd2);
+      chk("RUN 2: spi_mport CRC errors == 0", net_crc_errs[31:0], 32'd0);
     end
-    chk("RUN 1: spi_mport loopback count == 1", net_loopback_cnt[31:0], 32'd1);
-    chk("RUN 1: spi_mport CRC errors == 0", net_crc_errs[31:0], 32'd0);
 
-    // 9. RUN 2 restart check: clobber bank0 word 0x100, re-RUN, verify recomputed + 2nd NET loopback
-    wr_reg(REG_ARG0, 32'h100);
-    wr_reg(REG_ARG1, 32'd1);
-    wr_reg(REG_CMD,  32'h02);
-    wr_reg(REG_DATA, 32'hDEAD_0000);
-    wr_reg(REG_ARG0, 32'h0);
-    wr_reg(REG_CMD,  32'h04);  // CMD_RUN #2
-    polls = 0;
-    rval = 32'h0;
-    while (rval[3] !== 1'b1 && polls < 400) begin
-      rd_reg(REG_STATUS, rval);
-      polls = polls + 1;
+    // Optional full SDRAM dump: +MEMDUMP=<prefix> -> <prefix>.chip{0..3}.bank{0..3}.hex
+    if ($value$plusargs("MEMDUMP=%s", mem_prefix)) begin
+      for (cc = 0; cc < 4; cc++)
+        for (b_idx = 0; b_idx < 4; b_idx++) begin
+          integer fd;
+          fd = $fopen($sformatf("%s.chip%0d.bank%0d.hex", mem_prefix, cc, b_idx), "w");
+          for (i = 0; i < dump_words; i++) begin
+            logic [31:0] cur;
+            rd_sdram_word(cc, b_idx, i, cur);
+            $fdisplay(fd, "%08h %08h", (cc << 25) | (b_idx << 21) | (i << 2), cur);
+          end
+          $fclose(fd);
+        end
+      $display("Wrote SDRAM banks (0..%0d words) to %s.chip{0..3}.bank{0..3}.hex",
+               dump_words - 1, mem_prefix);
     end
-    chk("RUN 2: STATUS.DONE == 1", {31'b0, rval[3]}, 32'd1);
-    wr_reg(REG_CMD, 32'h05);   // CMD_HALT
-    wr_reg(REG_ARG0, 32'h100);
-    wr_reg(REG_ARG1, 32'd1);
-    wr_reg(REG_CMD,  32'h03);
-    rd_reg(REG_DATA, rword);
-    chk("RUN 2: c0 w0 recomputed", rword, 32'h00A0_1010);
-    chk("RUN 2: spi_mport loopback count == 2", net_loopback_cnt[31:0], 32'd2);
-    chk("RUN 2: spi_mport CRC errors == 0", net_crc_errs[31:0], 32'd0);
 
     // 10. Check W9825G6KH AC timing/protocol errors + output pad X-leaks
     sdram_terr = gen_sdram[0].u_sdram.timing_errors + gen_sdram[1].u_sdram.timing_errors +

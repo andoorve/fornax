@@ -5,6 +5,7 @@
 // (4x W9825G6KH SDRAMs + async SPI mailbox host BFM + verified spi_mport
 // NET loopback on pads 43..46).
 
+`define E2E_RTL_REGS
 module chip_e2e_tb;
 
   `include "chip_e2e_env.svh"
@@ -36,6 +37,17 @@ module chip_e2e_tb;
       .bidir_pu (),
       .bidir_pd ()
   );
+
+  // Expose per-core x1..x31 as scalar wires so Icarus $dumpvars(0) includes
+  // them in Surfer VCDs (Icarus omits unpacked register_file arrays).
+  genvar gr_c, gr_r;
+  generate
+    for (gr_c = 0; gr_c < 4; gr_c++) begin : g_vcd_core
+      for (gr_r = 1; gr_r < 32; gr_r++) begin : g_vcd_reg
+        wire [31:0] x = dut.u_datapath.gen_core[gr_c].u_backend.u_regfile.registers[gr_r];
+      end
+    end
+  endgenerate
 
 endmodule
 

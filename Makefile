@@ -168,10 +168,10 @@ run-prog-sdram: ## Same as run-prog but through sdram_ctrl + W9825G6KH model
 	vvp tb/prog_sdram_tb.vvp +HEX=$(if $(HEX),$(HEX),tb/prog.hex) $(PLUSARGS)
 .PHONY: run-prog-sdram
 
-e2e: ## Run full-chip un-forced RTL E2E testbench (SPI boot + SDRAM + FP/SMEM/coll + NET loopback)
-	python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex
+e2e: ## Run full-chip RTL E2E (default regression, or PROG=<file.s> / HEX=<file.hex> + PLUSARGS)
+	@if [ -n "$(PROG)" ]; then python3 scripts/asm.py "$(PROG)" -o tb/prog.hex; else python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex; fi
 	iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $(SRC_FILES) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_e2e_tb.sv
-	vvp tb/chip_e2e_tb.vvp $(PLUSARGS)
+	vvp tb/chip_e2e_tb.vvp $(if $(PROG),+HEX=tb/prog.hex,$(if $(HEX),+HEX=$(HEX),)) $(PLUSARGS)
 .PHONY: e2e
 
 PDK_LIBS_REF := $(PDK_ROOT)/ciel/gf180mcu/versions/$(PDK_COMMIT)/$(PDK)/libs.ref
@@ -186,19 +186,19 @@ GLS_PDK_SRCS := \
 	$(PDK_LIBS_REF)/gf180mcu_ocd_ip_sram/verilog/gf180mcu_ocd_ip_sram__sram512x8m8wm1.v \
 	$(PDK_LIBS_REF)/gf180mcu_fd_io/verilog/gf180mcu_fd_io.v
 
-gls: ## Zero-delay post-PnR Gate-Level Sim of chip_top.nl.v (GLS_NL=<path>)
-	python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex
+gls: ## Zero-delay post-PnR Gate-Level Sim of chip_top.nl.v (GLS_NL=<path>, optional PROG=<file.s>)
+	@if [ -n "$(PROG)" ]; then python3 scripts/asm.py "$(PROG)" -o tb/prog.hex; else python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex; fi
 	iverilog -g2012 -DT5CL2 -DFUNCTIONAL -Dfunctional -I src -I tb -I switch -s chip_gls_tb -o tb/chip_gls_tb.vvp $(GLS_PDK_SRCS) $(GLS_NL) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_gls_tb.sv
-	vvp tb/chip_gls_tb.vvp
+	vvp tb/chip_gls_tb.vvp $(if $(PROG),+HEX=tb/prog.hex,$(if $(HEX),+HEX=$(HEX),)) $(PLUSARGS)
 .PHONY: gls
 
-gls-sdf: ## SDF-annotated post-PnR GLS (clock-tree/ICG/SRAM SDF; GLS_NL=<path> GLS_SDF=<path>)
-	python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex
+gls-sdf: ## SDF-annotated post-PnR GLS (GLS_NL=<path> GLS_SDF=<path>, optional PROG=<file.s>)
+	@if [ -n "$(PROG)" ]; then python3 scripts/asm.py "$(PROG)" -o tb/prog.hex; else python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex; fi
 	sed 's/(posedge CLK => (Q\[/(posedge CLK *> (Q[/g' $(PDK_LIBS_REF)/gf180mcu_ocd_ip_sram/verilog/gf180mcu_ocd_ip_sram__sram256x8m8wm1.v > tb/.sram256_spec.v
 	sed 's/(posedge CLK => (Q\[/(posedge CLK *> (Q[/g' $(PDK_LIBS_REF)/gf180mcu_ocd_ip_sram/verilog/gf180mcu_ocd_ip_sram__sram512x8m8wm1.v > tb/.sram512_spec.v
 	awk '/^specify/{skip=1;next} /^endspecify/{skip=0;next} !skip' $(PDK_LIBS_REF)/gf180mcu_fd_io/verilog/gf180mcu_fd_io.v > tb/.fd_io_nospec.v
 	python3 scripts/prep_gls_sdf.py $(GLS_SDF) tb/.gls_clk.sdf
 	iverilog -g2012 -gspecify -DT5CL2 -DSDF_ANNOTATE -Pchip_gls_tb.CHIP_CLK_HALF_NS=$(GLS_CLK_HALF) -Pchip_gls_tb.NET_SCLK_HALF_NS=21.0 -I src -I tb -I switch -s chip_gls_tb -o tb/chip_gls_sdf_tb.vvp tb/ws_ip_stubs.v $(PDK_LIBS_REF)/gf180mcu_fd_sc_mcu7t5v0/verilog/primitives.v $(PDK_LIBS_REF)/gf180mcu_fd_sc_mcu7t5v0/verilog/gf180mcu_fd_sc_mcu7t5v0.v tb/.sram256_spec.v tb/.sram512_spec.v tb/.fd_io_nospec.v $(GLS_NL) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_gls_tb.sv
-	vvp tb/chip_gls_sdf_tb.vvp +SDF=tb/.gls_clk.sdf
+	vvp tb/chip_gls_sdf_tb.vvp +SDF=tb/.gls_clk.sdf $(if $(PROG),+HEX=tb/prog.hex,$(if $(HEX),+HEX=$(HEX),)) $(PLUSARGS)
 	rm -f tb/.sram256_spec.v tb/.sram512_spec.v tb/.fd_io_nospec.v tb/.gls_clk.sdf
 .PHONY: gls-sdf

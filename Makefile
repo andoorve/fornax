@@ -174,6 +174,14 @@ e2e: ## Run full-chip RTL E2E (default regression, or PROG=<file.s> / HEX=<file.
 	vvp tb/chip_e2e_tb.vvp $(if $(PROG),+HEX=tb/prog.hex,$(if $(HEX),+HEX=$(HEX),)) $(PLUSARGS)
 .PHONY: e2e
 
+e2e-stress: ## Run all 3 stress programs back-to-back in ONE chip session (host SPI R/W between runs)
+	python3 scripts/asm.py tb/stress_hazards.s     -o tb/stress_hazards.hex
+	python3 scripts/asm.py tb/stress_stagger_net.s -o tb/stress_stagger_net.hex
+	python3 scripts/asm.py tb/stress_smc_fencei.s  -o tb/stress_smc_fencei.hex
+	iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $(SRC_FILES) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_e2e_tb.sv
+	vvp tb/chip_e2e_tb.vvp +HEX=tb/stress_hazards.hex +HEX2=tb/stress_stagger_net.hex +HEX3=tb/stress_smc_fencei.hex $(PLUSARGS)
+.PHONY: e2e-stress
+
 PDK_LIBS_REF := $(PDK_ROOT)/ciel/gf180mcu/versions/$(PDK_COMMIT)/$(PDK)/libs.ref
 GLS_NL       ?= librelane/runs/$(RUN_TAG)/final/nl/chip_top.nl.v
 GLS_SDF      ?= librelane/runs/$(RUN_TAG)/final/sdf/nom_tt_025C_3v30/chip_top__nom_tt_025C_3v30.sdf

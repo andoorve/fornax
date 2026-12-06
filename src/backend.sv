@@ -132,25 +132,23 @@ module backend (
       .busy   (fpu_busy)
   );
 
-  // Dedicated branch comparator directly on rd1 and rd2 (bypasses alu_a/alu_b muxes
-  // and 16:1 ALU result mux, using a single shared 32-bit magnitude comparator):
-  logic br_eq;
-  logic br_lt_u;
-  logic br_lt_s;
+  // Branch condition resolved through the ALU:
+  //   BEQ/BNE: ctrl=SUB,    eq = (rs1-rs2)==0
+  //   BLT/BGE: ctrl=SLT,    result[0] = signed lt
+  //   BLTU/BGEU: ctrl=SLTU, result[0] = unsigned lt
   logic br_cond_true;
 
-  assign br_eq   = (rd1 == rd2);
-  assign br_lt_u = (rd1 < rd2);
-  assign br_lt_s = (rd1[31] != rd2[31]) ? rd1[31] : br_lt_u;
+  logic br_eq;
+  assign br_eq = (alu_result == 32'b0);  // only meaningful when ctrl==SUB
 
   always_comb begin
     case (funct3)
       `F3_BRANCH_BEQ:  br_cond_true = br_eq;
       `F3_BRANCH_BNE:  br_cond_true = !br_eq;
-      `F3_BRANCH_BLT:  br_cond_true = br_lt_s;
-      `F3_BRANCH_BGE:  br_cond_true = !br_lt_s;
-      `F3_BRANCH_BLTU: br_cond_true = br_lt_u;
-      `F3_BRANCH_BGEU: br_cond_true = !br_lt_u;
+      `F3_BRANCH_BLT:  br_cond_true = alu_result[0];
+      `F3_BRANCH_BGE:  br_cond_true = !alu_result[0];
+      `F3_BRANCH_BLTU: br_cond_true = alu_result[0];
+      `F3_BRANCH_BGEU: br_cond_true = !alu_result[0];
       default:         br_cond_true = 1'b0;
     endcase
   end

@@ -131,6 +131,15 @@ module decode (
         is_branch = 1'b1;
         reg_wen   = 1'b0;
         imm_src   = `IMMSRC_BTYPE;
+        case (funct3)
+          `F3_BRANCH_BEQ,
+          `F3_BRANCH_BNE:  alu_ctrl = `ALU_CTRL_SUB;        // eq = (rs1-rs2)==0
+          `F3_BRANCH_BLT,
+          `F3_BRANCH_BGE:  alu_ctrl = `ALU_CTRL_SLT_SLTI;   // result[0] = signed lt
+          `F3_BRANCH_BLTU,
+          `F3_BRANCH_BGEU: alu_ctrl = `ALU_CTRL_SLTU_SLTIU; // result[0] = unsigned lt
+          default:         alu_ctrl = `ALU_CTRL_ADD_ADDI;
+        endcase
       end
       `OP_JAL: begin
         is_jal      = 1'b1;

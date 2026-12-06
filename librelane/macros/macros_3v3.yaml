@@ -97,29 +97,29 @@ MACROS:
     instances:
       # Cluster 0 (Left): Shared SMEM0 for Cores 0-1 at Y=1721 (313.3um pitch = 12um gaps; 38um from left core edge)
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
-        location: [480.0, 1721]
+        location: [460.0, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[1].u_tile.u_prim":
-        location: [793.3, 1721]
+        location: [773.3, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[2].u_tile.u_prim":
-        location: [1106.6, 1721]
+        location: [1086.6, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[0].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
-        location: [1419.9, 1721]
+        location: [1399.9, 1721]
         orientation: N
       # Cluster 1 (Right): Shared SMEM1 for Cores 2-3 at Y=1721 (exact mirror: 38um from right core edge; 489.6um center channel)
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[0].u_tile.u_prim":
-        location: [2210.8, 1721]
+        location: [2230.8, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[1].u_tile.u_prim":
-        location: [2524.1, 1721]
+        location: [2544.1, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[2].u_tile.u_prim":
-        location: [2837.4, 1721]
+        location: [2857.4, 1721]
         orientation: N
       "i_chip_core.u_datapath.gen_smem[1].u_scratchpad.g_sp512.u_mem.gen_bank[0].gen_lane[3].u_tile.u_prim":
-        location: [3150.7, 1721]
+        location: [3170.7, 1721]
         orientation: N
 
   # 3.3V SRAM (256x8) - 1x 1KB shared 1x-clocked I$ (6 instances)

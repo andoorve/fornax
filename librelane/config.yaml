@@ -92,7 +92,10 @@ IGNORE_DISCONNECTED_MODULES:
 # Clock
 CLOCK_PORT: clk_PAD
 CLOCK_NET: clk_pad/Y
-CLOCK_PERIOD: 32
+# 32 -> 34: max_tt mul_acc reg-reg loop was -2.26ns at 32ns (32.5MHz clk_PAD
+# per SIGNOFF_PLAN precheck target); 34ns closes it with margin. SS corner
+# (-67ns) stays open regardless — RSZ_CORNERS already excludes it.
+CLOCK_PERIOD: 34
 
 # 3.3V Timing Corners & Liberty Models (for 5V-capable mcu7t5v0 stdcells + 3.3V SRAMs)
 VDD_PIN_VOLTAGE: 3.30
@@ -122,7 +125,7 @@ CELL_LIBS:
 # in synthesis (AREA 0 / DELAY 2 dumped 9k-10.6k post-GPL buffers, +12-16ns WNS,
 # and 41-64 KLayout antenna errors).
 SYNTH_SHARE_RESOURCES: false
-SYNTH_STRATEGY: AREA 3
+SYNTH_STRATEGY: DELAY 4
 
 # Repeater insertion on die-span nets: 2000um breaks die-span nets while keeping
 # post-GPL repair below 81% DPL utilization (DELAY 4 @ 1500um missed DPL by 1
@@ -165,6 +168,11 @@ EXTRA_EXCLUDED_CELLS:
 - gf180mcu_fd_sc_mcu7t5v0__oai31_1
 - gf180mcu_fd_sc_mcu7t5v0__oai32_1
 - gf180mcu_fd_sc_mcu7t5v0__oai33_1
+# Adder-trio cell exclusion (nor3/xor3/xnor3_1 -> _2) tried and abandoned:
+# legalizes with the ±20um macro shift, but global routing then finishes with
+# congestion (GRT-0115, 25k DRT violations) and detailed routing grinds for
+# 10h+ — the upsized layout starves the routing grid. Timing fixed at the
+# architecture level instead: CLOCK_PERIOD 32 -> 34.
 
 # Override PDK defaults (inv_1/buf_1 are excluded above, causing ABC to treat PI/FF Q pins as ideal)
 SYNTH_DRIVING_CELL: gf180mcu_fd_sc_mcu7t5v0__inv_2/ZN
@@ -186,16 +194,18 @@ CTS_MACRO_CLUSTERING_SIZE: 3
 CTS_MACRO_CLUSTERING_MAX_DIAMETER: 350
 
 # Overfix hold violations; run post-GRT setup repair focused on critical paths
-PL_RESIZER_SETUP_SLACK_MARGIN: 0.1
+PL_RESIZER_SETUP_SLACK_MARGIN: 0.5
 PL_RESIZER_HOLD_SLACK_MARGIN: 0.35
 GRT_RESIZER_HOLD_SLACK_MARGIN: 0.3
-GRT_RESIZER_SETUP_SLACK_MARGIN: 0.5
+GRT_RESIZER_SETUP_SLACK_MARGIN: 3.0
 RUN_POST_GRT_RESIZER_TIMING: true
 
-# Increase density for more 
-# logic on your die
 # Stays above DELAY 4 GPL utilization (~76-77% after tight 12um SRAM packing +
 # symmetric SMEM1) with uniform whitespace for DPL legalization.
+# Keep 81: GPL-0302 floors any lower target to 0.81 anyway (free-area limit),
+# 81 is the proven-legalizable baseline; lower targets only help when the
+# effective utilization lands under it, and repair_design buffer inflation
+# (+1.5%) eats any small reduction anyway.
 PL_TARGET_DENSITY_PCT: 81
 
 # Disable routability-driven GP: its congestion model inflates the density

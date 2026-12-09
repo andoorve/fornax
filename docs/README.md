@@ -1,0 +1,86 @@
+# RTL Architecture & Module Documentation (`docs/`)
+
+This directory contains a deep-dive guide to every Verilog/SystemVerilog source file in `src/` — including block schematics, timing waveforms, exact RTL snippets, subtle design invariants, and how the testbenches in `tb/` verify each behavior.
+
+---
+
+## System Overview
+
+The chip is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF180MCU (`wafer.space` MPW, default slot `1x0p5` with 2 input pads and 52 bidirectional pads).
+
+```
+                          ┌───────────────────────────────────────────┐
+                          │               chip_top.sv                 │
+                          │  GF180 Padring + Tapeout ID / Logo Cells  │
+                          └─────────────────────┬─────────────────────┘
+                                                │
+                          ┌─────────────────────▼─────────────────────┐
+                          │               chip_core.sv                │
+                          │  clk (2x) ──► ICG (icgtp_4) ──► clk_cpu   │
+                          │                                           │
+   Host SPI pads ────────►│ spi_slave ─► mailbox ───┐                 │
+   (in[1:0], bi[51:50])   │   (2x clk)              │ SDRAM mux       │
+                          │                         ▼                 │
+   SDRAM pads ◄──────────►│  sdram_ctrl (2x) ◄── 1:2 bridge ◄──┐      │
+   (bi[42:0])             │                                    │      │
+                          │                               ┌────┴────┐ │
+   Switch SPI pads ◄─────►│  net_ni (sclk/2x) ◄─ 1:2 br ◄─┤ datapath│ │
+   (bi[46:43])            │                               │  (1x)   │ │
+                          └───────────────────────────────┴─────────┴─┘
+                                                               │
+         ┌──────────────────────┬───────────────────────┬──────┴───────────────┐
+         ▼                      ▼                       ▼                      ▼
+   4x Compute Cores        Shared I$ +             2x TDM Scratchpads     Collective
+   fetch + backend         Broadcast Arbiter       SMEM0 (Cores 0-1)      Interconnect
+   + ctlpath + lsu         + Cohort Lockstep       SMEM1 (Cores 2-3)      (int + FP)
+   (dec, rf, alu, fpu)     (icache + sram)         (512x32 @ 2x clk)
+```
+
+### Key Architectural Themes
+
+1. **Two Clock Domains (`clk` @ 2× and `clk_cpu` @ 1×):** External `clk` (up to 40–50 MHz) drives the SDRAM controller, host SPI mailbox, network interface, and the 2× TDM scratchpad macros. An Integrated Clock Gate (`icgtp_4`) divides it cleanly to `clk_cpu` (1×) for the 4 cores, shared I$, and arbiters. Responses crossing back from 2× to 1× stage on the **midpoint edge** (`clk_div_en == 0`) to eliminate ICG hold-skew hazards.
+2. **One Shared I$ Serving 4 Cores (`datapath.sv` + `icache.sv` + `fetch.sv`):** Rather than 4 instruction caches, a broadcast arbiter presents one leader's address to a single 1 KB direct-mapped I$ and broadcasts certified words to every core whose previous-cycle address matched. A 20-FF **peer-mask cohort** layer keeps cores executing the same PC lockstepped across asymmetric LSU/SDRAM stalls.
+3. **Non-Pipelined 1-CPI Core with Multi-Cycle Stalls:** Each core fetches and executes simple ALU/branch/jump/scratchpad-store instructions in 1 cycle. Multi-cycle operations (loads, SDRAM/NET accesses, collectives, FP add/mul/cvt) stall `fetch` until completion — eliminating forwarding muxes and hazard logic.
+4. **Bank-Striped SDRAM & Off-Chip Switch Networking:** Each core owns a private SDRAM bank (`bank = core_id`) while code refills live in fixed bank 0. Ordinary `LW`/`SW` to `0xF000_0000` route to `net_ni` instead of SDRAM for multi-chip messaging through an off-chip SPI switch.
+
+---
+
+## Module & Verification Index
+
+| Doc | `src/` File(s) | Primary Testbench(es) | System / E2E Coverage |
+|---|---|---|---|
+| [defines.md](defines.md) | `core_defines.svh`, `slot_defines.svh`, `generated_defines.svh` | `decode_tb.sv` | All TBs |
+| [chip_top.md](chip_top.md) | `chip_top.sv` | `chip_gls_tb.sv` | `make gls`, `make gls-sdf` |
+| [chip_core.md](chip_core.md) | `chip_core.sv` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv` | `chip_gls_tb.sv`, `prog_sdram_tb.sv` |
+| [datapath.md](datapath.md) | `datapath.sv` | `datapath_tb.sv`, `arb_starve_tb.sv` | `prog_tb.sv`, `prog_sdram_tb.sv`, `chip_e2e_tb.sv` |
+| [fetch.md](fetch.md) | `fetch.sv` | `fetch_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
+| [icache.md](icache.md) | `icache.sv`, `cache_sram_I.sv` | `icache_tb.sv` | `datapath_tb.sv`, `prog_sdram_tb.sv`, `chip_e2e_tb.sv` |
+| [decode.md](decode.md) | `decode.sv`, `extend.sv` | `decode_tb.sv` | `backend_tb.sv`, `datapath_tb.sv` |
+| [register_file.md](register_file.md) | `register_file.sv` | `register_file_tb.sv` | `backend_tb.sv`, `datapath_tb.sv` |
+| [alu.md](alu.md) | `alu.sv` | `alu_tb.sv` | `backend_tb.sv`, `datapath_tb.sv` |
+| [backend.md](backend.md) | `backend.sv` | `backend_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
+| [ctlpath.md](ctlpath.md) | `ctlpath.sv` | `ctlpath_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
+| [fpu.md](fpu.md) | `fpu.sv` | `fpu_tb.sv` (`tb/fpu_vecs.hex`) | `backend_tb.sv`, `collective_tb.sv`, `chip_e2e_tb.sv` |
+| [lsu.md](lsu.md) | `lsu.sv` | `lsu_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
+| [scratchpad.md](scratchpad.md) | `scratchpad.sv` | `lsu_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
+| [sram_wrappers.md](sram_wrappers.md) | `sram256_sp.sv`, `sram512_sp.sv`, `sram256x8m8wm1_wrapper.sv`, `sram512x8m8wm1_wrapper.sv` | `icache_tb.sv`, `lsu_tb.sv` | `chip_gls_tb.sv` (real GF180 macros + SDF) |
+| [collective.md](collective.md) | `collective.sv` | `collective_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
+| [sdram_ctrl.md](sdram_ctrl.md) | `sdram_ctrl.sv` | `sdram_ctrl_tb.sv` (8× `W9825G6KH`) | `prog_sdram_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
+| [spi_slave.md](spi_slave.md) | `spi_slave.sv` | `mailbox_tb.sv` | `prog_sdram_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
+| [mailbox.md](mailbox.md) | `mailbox.sv` | `mailbox_tb.sv` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
+| [net_ni.md](net_ni.md) | `net_ni.sv` | `spi_net_engine_tb.sv`, `spi_mport_ni_tb.sv` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
+
+---
+
+## Running Verification
+
+| Command | What It Runs |
+|---|---|
+| `make test` | Runs `scripts/test.sh`: all 16 unit testbenches + `chip_quiescence_tb` + `chip_e2e_tb` + `halt_quiesce.s` on `prog_sdram_tb` (19 checks total). Regenerates `tb/fpu_vecs.hex` first. |
+| `make lint` | `verilator --lint-only -Wall` with `chip_core` as top (`NUM_INPUT_PADS=2`, `NUM_BIDIR_PADS=52`). |
+| `make e2e` | Full-chip RTL simulation (`chip_e2e_tb.sv` + `chip_e2e_env.svh`) with zero `force` statements, 2× `W9825G6KH` SDRAM models, SPI mailbox boot, and `spi_mport` NET loopback. |
+| `make e2e-stress` | Runs `stress_hazards.s`, `stress_stagger_net.s`, and `stress_smc_fencei.s` back-to-back in one chip session without resetting between programs. |
+| `make halt-quiesce-check` | Runs `chip_quiescence_tb` + `halt_quiesce.s` (`+EXPECT_HALT_PENDING`) on `prog_sdram_tb`. |
+| `make run-prog PROG=foo.s` | Assembles and runs a custom program on 4-core `prog_tb.sv` (ideal SDRAM model). |
+| `make run-prog-sdram PROG=foo.s` | Same, through real `sdram_ctrl` + `mailbox` + `W9825G6KH` models. |
+| `make gls` / `make gls-sdf` | Post-PnR gate-level simulation (zero-delay or SDF-annotated) of `chip_top.nl.v` using the exact same pad-level harness (`chip_e2e_env.svh`). |

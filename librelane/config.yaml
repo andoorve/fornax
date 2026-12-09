@@ -95,7 +95,7 @@ CLOCK_NET: clk_pad/Y
 # 32 -> 34: max_tt mul_acc reg-reg loop was -2.26ns at 32ns (32.5MHz clk_PAD
 # per SIGNOFF_PLAN precheck target); 34ns closes it with margin. SS corner
 # (-67ns) stays open regardless — RSZ_CORNERS already excludes it.
-CLOCK_PERIOD: 34
+CLOCK_PERIOD: 32
 
 # 3.3V Timing Corners & Liberty Models (for 5V-capable mcu7t5v0 stdcells + 3.3V SRAMs)
 VDD_PIN_VOLTAGE: 3.30
@@ -118,6 +118,14 @@ CELL_LIBS:
   - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ff_n40C_3v60.lib
   "*_ss_125C_3v00":
   - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ss_125C_3v00.lib
+
+# Tech LEFs with ANTENNAGATEPLUSDIFF=2 (thin-oxide 3.3V ANT.16_i) on Metal2-5:
+# OpenROAD ignores OXIDE2, so PDK's 5V value (15) blinds GRT/DRT antenna repair
+# to 3.3V thin-oxide SRAM pins that KLayout checks at mf=2.
+TECH_LEFS:
+  "nom_*": dir::techlef/gf180mcu_fd_sc_mcu7t5v0__nom.tlef
+  "min_*": dir::techlef/gf180mcu_fd_sc_mcu7t5v0__min.tlef
+  "max_*": dir::techlef/gf180mcu_fd_sc_mcu7t5v0__max.tlef
 
 # Prevent Yosys SHARE from merging mutually-exclusive FPU i2f/fadd and ALU $shl
 # shifters into one supercell (created 58-stage false cross-op STA paths).
@@ -197,7 +205,8 @@ CTS_MACRO_CLUSTERING_MAX_DIAMETER: 350
 PL_RESIZER_SETUP_SLACK_MARGIN: 0.5
 PL_RESIZER_HOLD_SLACK_MARGIN: 0.35
 GRT_RESIZER_HOLD_SLACK_MARGIN: 0.3
-GRT_RESIZER_SETUP_SLACK_MARGIN: 3.0
+# 5.0ns covers the ~3.7ns gap between nominal GRT wire RC and max_tt RCX SPEF
+GRT_RESIZER_SETUP_SLACK_MARGIN: 5.0
 RUN_POST_GRT_RESIZER_TIMING: true
 
 # Stays above DELAY 4 GPL utilization (~76-77% after tight 12um SRAM packing +
@@ -206,7 +215,7 @@ RUN_POST_GRT_RESIZER_TIMING: true
 # 81 is the proven-legalizable baseline; lower targets only help when the
 # effective utilization lands under it, and repair_design buffer inflation
 # (+1.5%) eats any small reduction anyway.
-PL_TARGET_DENSITY_PCT: 81
+PL_TARGET_DENSITY_PCT: 80
 
 # Disable routability-driven GP: its congestion model inflates the density
 # target 0.70 -> 0.8865 mid-flow, re-packing the floor to ~11% local slack and

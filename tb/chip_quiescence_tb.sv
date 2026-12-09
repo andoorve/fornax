@@ -19,20 +19,21 @@ module chip_quiescence_tb;
   logic host_we = 1'b0;
   logic [31:0] host_wdata = 32'd0;
 
-  // Link pads (v3): TB plays the switch. cs_n (pad 43) idle-high; sclk free-runs.
-  logic [51:0] pads = 52'h00800_0000_0000;
-  wire  [51:0] bidir_out;
-  wire  [51:0] bidir_oe;
+  // Link pads (v3): TB plays the switch. cs_n (input[5]) and mb_cs_n (input[2]) idle-high; sclk (input[3]) free-runs.
+  logic [ 5:0] inputs = 6'b10_0100;
+  logic [47:0] pads = 48'h0;
+  wire  [47:0] bidir_out;
+  wire  [47:0] bidir_oe;
   logic sclk_gen = 1'b0;
   always begin
     #10.2 sclk_gen = ~sclk_gen;
-    pads[46] = sclk_gen;
+    inputs[3] = sclk_gen;
   end
 
-  chip_core #(.NUM_INPUT_PADS(2), .NUM_BIDIR_PADS(52)) dut (
+  chip_core #(.NUM_INPUT_PADS(6), .NUM_BIDIR_PADS(48)) dut (
       .clk      (clk),
       .rst_n    (rst_n),
-      .input_in (2'b0),
+      .input_in (inputs),
       .input_pu (),
       .input_pd (),
       .bidir_in (pads),
@@ -79,22 +80,22 @@ module chip_quiescence_tb;
       drv = tx_words;
       drv[31:0] = {30'b0, op};
       @(negedge sclk_gen);
-      pads[43] = 1'b0;
-      pads[45] = drv[31];
+      inputs[5] = 1'b0;
+      inputs[4] = drv[31];
       for (n = 1; n <= 32*nwords; n++) begin
         @(negedge sclk_gen);
         w2 = (n-1) / 32;
         b2 = 31 - ((n-1) % 32);
-        if (bidir_oe[44] !== 1'b1) $fatal(1, "spi_s_miso_oe not driven during frame");
-        cap_bits[32*w2 + b2] = bidir_out[44];  // real chip MISO pad
+        if (bidir_oe[47] !== 1'b1) $fatal(1, "spi_s_miso_oe not driven during frame");
+        cap_bits[32*w2 + b2] = bidir_out[47];  // real chip MISO pad
         if (check_no_done && dut.g_hostif.cluster_done)
           $fatal(1, "DONE asserted while READ still in flight");
         w2 = n / 32;
         b2 = 31 - (n % 32);
-        pads[45] = (w2 < nwords) ? drv[32*w2 + b2] : 1'b0;
+        inputs[4] = (w2 < nwords) ? drv[32*w2 + b2] : 1'b0;
       end
-      pads[43] = 1'b1;
-      pads[45] = 1'b0;
+      inputs[5] = 1'b1;
+      inputs[4] = 1'b0;
       repeat (2) @(negedge sclk_gen);
       cap = cap_bits[32*(nwords-1) +: 32]; // last word captured
     end

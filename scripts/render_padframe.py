@@ -31,8 +31,12 @@ while not it.at_end():
 die = top.dbbox()
 W, H = die.width(), die.height()  # dbbox() is already in microns
 
-# Functional mapping, from src/chip_core.sv "Bidir pad mapping" comment.
-# Keep in sync with that comment.
+# Functional mapping, from src/chip_core.sv pad mapping comments.
+# Keep in sync with those comments.
+def input_fn(i):
+    return {0: "mailbox_spi_sclk", 1: "mailbox_spi_mosi", 2: "mailbox_spi_cs_n",
+            3: "spi_s_sclk", 4: "spi_s_mosi", 5: "spi_s_cs_n"}.get(i, "?")
+
 def bidir_fn(i):
     if i <= 15: return f"sdram_dq[{i}]"
     if i <= 28: return f"sdram_addr[{i-16}]"
@@ -41,9 +45,8 @@ def bidir_fn(i):
     return {33: "sdram_csn", 34: "sdram_rasn", 35: "sdram_casn", 36: "sdram_wen",
             37: "sdram_cke", 38: "sdram_clk", 39: "sdram_init_done",
             40: "sdram_cs_id[0]", 41: "sdram_cs_id[1]", 42: "sdram_cs_id[2]",
-            43: "spi_s_cs_n", 44: "spi_s_miso", 45: "spi_s_mosi", 46: "spi_s_sclk",
-            47: "spare_input", 48: "spare_input", 49: "spare_input",
-            50: "mailbox_spi_cs_n", 51: "mailbox_spi_miso"}.get(i, "?")
+            43: "spare_input", 44: "spare_input", 45: "spare_input",
+            46: "mailbox_spi_miso", 47: "spi_s_miso"}.get(i, "?")
 
 
 def side(x, y):
@@ -97,6 +100,7 @@ with open("final/render/padframe.csv", "w", newline="") as f:
     w.writerow(["pad", "side", "x_um", "y_um", "function"])
     for p in pads:
         fn = bidir_fn(p["idx"]) if p["group"] == "bidir" and p["idx"] is not None else \
+            input_fn(p["idx"]) if p["group"] == "input" and p["idx"] is not None else \
             {"clk": "clock in", "rst_n": "reset in (async; active-low)"}.get(p["group"], "")
         w.writerow([p["name"], p["side"], f"{p['x']:.1f}", f"{p['y']:.1f}", fn])
 

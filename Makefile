@@ -133,7 +133,7 @@ SRC_FILES := $(filter-out src/chip_top.sv,$(wildcard src/*.sv))
 lint: ## Lint SystemVerilog sources with Verilator (chip_core as top)
 	verilator --lint-only -Wall -Wno-PINCONNECTEMPTY \
 		--top-module chip_core -Isrc \
-		-GNUM_INPUT_PADS=2 -GNUM_BIDIR_PADS=52 \
+		-GNUM_INPUT_PADS=6 -GNUM_BIDIR_PADS=48 \
 		$(SRC_FILES)
 .PHONY: lint
 

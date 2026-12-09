@@ -18,13 +18,13 @@ module chip_core #(
     input logic clk,   // clock
     input logic rst_n, // reset (active low)
 
-    input  logic [NUM_INPUT_PADS-1:0] input_in,  // Input value
+    /* verilator lint_off SYNCASYNCNET */
+    input  logic [NUM_INPUT_PADS-1:0] input_in,  // Input value (bit 5 = spi_s_cs_n async frame reset)
+    /* verilator lint_on SYNCASYNCNET */
     output logic [NUM_INPUT_PADS-1:0] input_pu,  // Pull-up
     output logic [NUM_INPUT_PADS-1:0] input_pd,  // Pull-down
 
-    /* verilator lint_off SYNCASYNCNET */
-    input  logic [NUM_BIDIR_PADS-1:0] bidir_in,   // Input value (bit 43 = spi_s_cs_n async frame reset)
-    /* verilator lint_on SYNCASYNCNET */
+    input  logic [NUM_BIDIR_PADS-1:0] bidir_in,   // Input value
     output logic [NUM_BIDIR_PADS-1:0] bidir_out,  // Output value
     output logic [NUM_BIDIR_PADS-1:0] bidir_oe,   // Output enable
     output logic [NUM_BIDIR_PADS-1:0] bidir_cs,   // Input type (0=CMOS Buffer, 1=Schmitt Trigger)
@@ -33,10 +33,6 @@ module chip_core #(
     output logic [NUM_BIDIR_PADS-1:0] bidir_pu,   // Pull-up
     output logic [NUM_BIDIR_PADS-1:0] bidir_pd   // Pull-down
 );
-
-  // Disable pull-up and enable pull-down on dedicated inputs
-  assign input_pu = '0;
-  assign input_pd = '1;
 
   // SDRAM interface signals between datapath (1x clk_cpu) and sdram_ctrl (2x clk)
   logic [27:0] mem_addr;
@@ -80,10 +76,10 @@ module chip_core #(
 
   // ------------------------------------------------------------------
   // Host mailbox interface (HOST_IF.md V1): SPI pads + SDRAM port mux.
-  // Present only in slots with >= 2 input pads and >= 52 bidir pads
+  // Present only in slots with >= 6 input pads and >= 48 bidir pads
   // (SLOT_1X0P5); other slots run legacy (cores free-run from reset).
   // ------------------------------------------------------------------
-  localparam bit SPI_EN = (NUM_BIDIR_PADS >= 52) && (NUM_INPUT_PADS >= 2);
+  localparam bit SPI_EN = (NUM_BIDIR_PADS >= 48) && (NUM_INPUT_PADS >= 6);
 
   // Mailbox SDRAM request (2x clk domain, muxed with the datapath bridge)
   wire        mb_sd_valid;
@@ -106,9 +102,9 @@ module chip_core #(
   wire [ 3:0] mux_wmask;
   wire        mux_burst4;
 
-  // NET (v3, off-chip switch; NET_SWITCH_PLAN.md §2.1): pads 46(sclk)
-  // 45(mosi) 44(miso) 43(cs_n), 47-48 spare. Present only in the
-  // 52-bidir-pad slot (same condition as the SPI mailbox, SPI_EN).
+  // NET (v3, off-chip switch; NET_SWITCH_PLAN.md §2.1): inputs[3..5]
+  // (sclk, mosi, cs_n) + bidir[47] (miso) on West; bidir[45:43] spare on
+  // North. Present only in the SLOT_1X0P5 slot (same condition as SPI_EN).
   wire spi_s_miso;
   wire spi_s_miso_oe;
   logic       nr_core_ready;
@@ -322,7 +318,7 @@ module chip_core #(
           .rst_n       (rst_n_sdram),
           .sclk_i      (input_in[0]),
           .mosi_i      (input_in[1]),
-          .cs_n_i      (bidir_in[50]),
+          .cs_n_i      (input_in[2]),
           .tx_data_i   (mb_tx_data),
           .tx_load_i   (mb_tx_load),
           .miso_o      (mb_miso),
@@ -470,9 +466,9 @@ module chip_core #(
       ) u_net_ni (
           .clk           (clk),
           .rst_n         (rst_n_sdram),
-          .spi_s_sclk    (bidir_in[46]),
-          .spi_s_mosi    (bidir_in[45]),
-          .spi_s_cs_n    (bidir_in[43]),
+          .spi_s_sclk    (input_in[3]),
+          .spi_s_mosi    (input_in[4]),
+          .spi_s_cs_n    (input_in[5]),
           .spi_s_miso    (spi_s_miso),
           .spi_s_miso_oe (spi_s_miso_oe),
           .core_req    (net_req_valid_2x && !net_req_done_2x),
@@ -537,6 +533,14 @@ module chip_core #(
     end
   endgenerate
 
+  // Input pad mapping (all in_c on West when SPI_EN):
+  //   [0] : mailbox spi_sclk (PD, CPOL=0 idle-low)
+  //   [1] : mailbox spi_mosi (PD)
+  //   [2] : mailbox spi_cs_n (PU, active-low)
+  //   [3] : NET spi_s_sclk   (PD, CPOL=0 idle-low)
+  //   [4] : NET spi_s_mosi   (PD)
+  //   [5] : NET spi_s_cs_n   (PU, active-low)
+  //
   // Bidir pad mapping:
   //   [15:0]  : sdram_dq[15:0] (bidirectional)
   //   [28:16] : sdram_addr[12:0]
@@ -550,6 +554,9 @@ module chip_core #(
   //   [38]    : sdram_clk
   //   [39]    : sdram_init_done
   //   [42:40] : sdram_cs_id[2:0]
+  //   [45:43] : spare inputs (North, PU, IE=0)
+  //   [46]    : mailbox spi_miso (West, tri-state, no pull, IE=0)
+  //   [47]    : NET spi_s_miso   (West, tri-state, no pull, IE=0)
   assign sdram_dq_in = bidir_in[15:0];
 
   logic [26:0] sdram_ctrl_pins;
@@ -568,31 +575,36 @@ module chip_core #(
   };
 
   always_comb begin
+    input_pu  = '0;
+    input_pd  = '1;
     bidir_oe  = {{(NUM_BIDIR_PADS - 16) {1'b1}}, {16{sdram_dq_oe}}};
     bidir_out = {{(NUM_BIDIR_PADS - 43) {1'b0}}, sdram_ctrl_pins, sdram_dq_out};
     bidir_pu  = '0;
     if (SPI_EN) begin
-      bidir_oe[51]  = mb_miso_oe;   // spi_miso: driven during read data phase
-      bidir_out[51] = mb_miso;
-      bidir_oe[50]  = 1'b0;         // spi_cs_n: input only
-      bidir_out[50] = 1'b0;
-      // v3 (NET_SWITCH_PLAN.md §2.1): pads 46(sclk) 45(mosi) 44(miso)
-      // 43(cs_n); pads 47-48 spare inputs.
-      bidir_oe[44]    = spi_s_miso_oe;  // miso driven during frames only
-      bidir_out[44]   = spi_s_miso;
-      bidir_oe[45]    = 1'b0;       // mosi: input
-      bidir_oe[46]    = 1'b0;       // sclk: input
-      bidir_oe[43]    = 1'b0;       // cs_n: input
-      bidir_oe[48:47] = 2'b00;      // pads 47-48: spare inputs
-      bidir_oe[49]    = 1'b0;       // spare: input
-      bidir_out[48:45] = 4'b0;
-      bidir_pu[50]    = 1'b1;         // pull-up on mailbox spi_cs_n (active-low)
-      bidir_pu[49:43] = 7'b111_1111; // pull-ups on link (idle-high) + spare pads 47-49
+      // Dedicated SPI inputs on West (mode 0): PD on sclk/mosi (default),
+      // PU on active-low cs_n (never drive PU and PD high together).
+      input_pu[2] = 1'b1;         // mailbox spi_cs_n (active-low)
+      input_pd[2] = 1'b0;
+      input_pu[5] = 1'b1;         // NET spi_s_cs_n (active-low)
+      input_pd[5] = 1'b0;
+
+      // Spare pads on North (disabled output/input, pulled up so pad never floats)
+      bidir_oe[45:43]  = 3'b000;
+      bidir_out[45:43] = 3'b000;
+      bidir_pu[45:43]  = 3'b111;
+
+      // Mailbox SPI MISO on West (tri-state output, no pull)
+      bidir_oe[46]  = mb_miso_oe;   // driven during read data phase
+      bidir_out[46] = mb_miso;
+
+      // NET switch SPI MISO on West (tri-state output, no pull)
+      bidir_oe[47]  = spi_s_miso_oe;  // driven during frames only
+      bidir_out[47] = spi_s_miso;
     end
   end
   assign bidir_cs = '0;
   assign bidir_sl = '0;
-  assign bidir_ie = ~bidir_oe;
+  assign bidir_ie = {{(NUM_BIDIR_PADS - 16) {1'b0}}, {16{~sdram_dq_oe}}};
   assign bidir_pd = '0;
 
   logic _unused_ok;

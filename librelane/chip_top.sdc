@@ -33,7 +33,7 @@ if { [llength $icg_pin] > 0 } {
 }
 
 set main_clocks [all_clocks]
-set spi_s_sclk_pin [get_pins -quiet {bidir[46].pad/Y}]
+set spi_s_sclk_pin [get_pins -quiet {inputs[3].pad/Y}]
 if { [llength $spi_s_sclk_pin] > 0 } {
     puts "\[INFO] Creating asynchronous clock spi_s_sclk on [get_full_name $spi_s_sclk_pin]…"
     create_clock -name spi_s_sclk -period $::env(CLOCK_PERIOD) $spi_s_sclk_pin
@@ -64,15 +64,6 @@ set_input_delay -min 0 -clock $clocks $clk_core_inout_ports
 set_input_delay -max $input_delay_value -clock $clocks $clk_core_inout_ports
 set_output_delay $output_delay_value -clock $clocks $clk_core_inout_ports
 
-# v3 NET switch SPI link: mosi (bidir_PAD[45]) and cs_n (bidir_PAD[43]) inputs,
-# miso (bidir_PAD[44]) output, referenced to asynchronous spi_s_sclk (bidir_PAD[46]).
-if { [llength [get_clocks -quiet spi_s_sclk]] > 0 } {
-    set net_spi_in_ports [get_ports {bidir_PAD[43] bidir_PAD[45]}]
-    set_input_delay -min 0 -clock [get_clocks spi_s_sclk] $net_spi_in_ports
-    set_input_delay -max $input_delay_value -clock [get_clocks spi_s_sclk] $net_spi_in_ports
-    set_output_delay $output_delay_value -clock [get_clocks spi_s_sclk] [get_ports {bidir_PAD[44]}]
-}
-
 # Input-only pads
 set clk_core_input_ports [get_ports { 
     input_PAD[*]
@@ -80,6 +71,16 @@ set clk_core_input_ports [get_ports {
 
 set_input_delay -min 0 -clock $clocks $clk_core_input_ports
 set_input_delay -max $input_delay_value -clock $clocks $clk_core_input_ports
+
+# v3 NET switch SPI link: mosi (input_PAD[4]) and cs_n (input_PAD[5]) inputs,
+# miso (bidir_PAD[47]) output, referenced to asynchronous spi_s_sclk (input_PAD[3]).
+# Must follow bidir_PAD[*] and input_PAD[*] defaults so it overrides them.
+if { [llength [get_clocks -quiet spi_s_sclk]] > 0 } {
+    set net_spi_in_ports [get_ports {input_PAD[4] input_PAD[5]}]
+    set_input_delay -min 0 -clock [get_clocks spi_s_sclk] $net_spi_in_ports
+    set_input_delay -max $input_delay_value -clock [get_clocks spi_s_sclk] $net_spi_in_ports
+    set_output_delay $output_delay_value -clock [get_clocks spi_s_sclk] [get_ports {bidir_PAD[47]}]
+}
 
 # Forwarded SDRAM clock output pad (driven by ~clk)
 set_false_path -to [get_ports {bidir_PAD[38]}]
@@ -93,10 +94,10 @@ set_false_path -through [get_pins -quiet *pad/IE] -through [get_pins -quiet *pad
 set_false_path -from [get_ports rst_n_PAD]
 
 # Asynchronous host SPI mailbox inputs (3-FF synchronized in spi_slave.sv)
-set_false_path -from [get_ports {input_PAD[0] input_PAD[1] bidir_PAD[50]}]
+set_false_path -from [get_ports {input_PAD[0] input_PAD[1] input_PAD[2]}]
 
 # Spare unused inputs (pulled up inside chip_core)
-set_false_path -from [get_ports {bidir_PAD[47] bidir_PAD[48] bidir_PAD[49]}]
+set_false_path -from [get_ports {bidir_PAD[43] bidir_PAD[44] bidir_PAD[45]}]
 
 # Midpoint-launched paths from 2x clk_PAD to 1x clk_cpu:
 #   - SDRAM & NET bridge outputs (ready_mid_q/dout_mid_q, net_ready_mid_q/net_rdata_mid_q)

@@ -3,7 +3,7 @@
 // chip_e2e_tb: Full-chip RTL end-to-end testbench (zero forces).
 // Binds src/chip_core.sv to the pad-level harness in tb/chip_e2e_env.svh
 // (2x W9825G6KH SDRAMs + async SPI mailbox host BFM + verified spi_mport
-// NET loopback on pads 43..46).
+// NET loopback on input_PAD[5:3] + bidir_PAD[47]).
 
 `define E2E_RTL_REGS
 module chip_e2e_tb;
@@ -11,17 +11,17 @@ module chip_e2e_tb;
   `include "chip_e2e_env.svh"
 
   // Behavioral padring model connecting chip_core <-> pad wires (matches chip_top)
-  wire [51:0] bidir_out, bidir_oe;
+  wire [47:0] bidir_out, bidir_oe;
   genvar gp;
   generate
-    for (gp = 0; gp < 52; gp++) begin : gen_pad
+    for (gp = 0; gp < 48; gp++) begin : gen_pad
       assign bidir_pad[gp] = bidir_oe[gp] ? bidir_out[gp] : 1'bz;
     end
   endgenerate
 
   chip_core #(
-      .NUM_INPUT_PADS (2),
-      .NUM_BIDIR_PADS (52)
+      .NUM_INPUT_PADS (6),
+      .NUM_BIDIR_PADS (48)
   ) dut (
       .clk      (clk),
       .rst_n    (rst_n),

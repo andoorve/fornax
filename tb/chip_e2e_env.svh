@@ -2,8 +2,8 @@
 // Included by both tb/chip_e2e_tb.sv (RTL chip_core) and tb/chip_gls_tb.sv
 // (post-PnR chip_top.nl.v). Drives and observes ONLY chip external pads:
 //   - 2x Winbond W9825G6KH vendor SDRAM models (chips 0-1) behind a 3-to-8 CS decoder
-//   - Async host SPI mailbox BFM on input_PAD[1:0] + bidir_PAD[51:50]
-//   - Verified switch/spi_mport.sv loopback master on bidir_PAD[46:43]
+//   - Async host SPI mailbox BFM on input_PAD[2:0] + bidir_PAD[46]
+//   - Verified switch/spi_mport.sv loopback master on input_PAD[5:3] + bidir_PAD[47]
 // Zero `force` statements, zero internal signal dependencies.
 
   localparam logic [31:0] ID_VAL = 32'h434C_5354;
@@ -27,16 +27,16 @@
   logic mb_cs_n = 1'b1;
 
   // Pad-level wires connecting DUT <-> external peripherals
-  wire [1:0]  input_pad;
-  wire [51:0] bidir_pad;
+  wire [5:0]  input_pad;
+  wire [47:0] bidir_pad;
 
   assign input_pad[0] = mb_sclk;
   assign input_pad[1] = mb_mosi;
-  assign bidir_pad[50] = mb_cs_n;
-  wire   mb_miso       = bidir_pad[51];
+  assign input_pad[2] = mb_cs_n;
+  wire   mb_miso      = bidir_pad[46];
 
   // Spare inputs pulled high
-  assign bidir_pad[49:47] = 3'b111;
+  assign bidir_pad[45:43] = 3'b111;
 
   // SDRAM pins from chip pads
   wire [15:0] sdram_dq    = bidir_pad[15:0];
@@ -75,7 +75,7 @@
   endgenerate
 
   // ------------------------------------------------------------------
-  // Verified switch-side SPI master (switch/spi_mport.sv) on bidir[46:43]
+  // Verified switch-side SPI master (switch/spi_mport.sv) on input[5:3] + bidir[47]
   // Runs an autonomous loopback responder: sends OP_CFG on start, then
   // polls net_ni, drains any queued TX packet (verifying CRC-16), and
   // reflects it straight back to the chip via OP_WRITE.
@@ -85,10 +85,10 @@
   wire [10:0] mp_tx_widx;
   wire [31:0] mp_rx_word, mp_status;
 
-  assign bidir_pad[46] = mp_sclk;
-  assign bidir_pad[45] = mp_mosi;
-  assign bidir_pad[43] = mp_cs_n;
-  wire   mp_miso       = bidir_pad[44];
+  assign input_pad[3] = mp_sclk;
+  assign input_pad[4] = mp_mosi;
+  assign input_pad[5] = mp_cs_n;
+  wire   mp_miso      = bidir_pad[47];
 
   logic        mp_cmd_poll = 1'b0, mp_cmd_read = 1'b0, mp_cmd_write = 1'b0, mp_cmd_cfg = 1'b0;
   logic [10:0] mp_wr_total = 11'd0;

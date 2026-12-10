@@ -44,7 +44,7 @@ assign rd2 = (A2 != 5'd0) ? registers[A2] : 32'b0;
 
 - **Storage:** Only `registers[1:31]` are instantiated (31 × 32 = 992 flip-flops per core); `x0` is hardwired to zero on both read and write.
 - **No reset:** Deliberately has no `rst_n` input to avoid a 992-FF reset tree per core (~4,000 FFs chip-wide). Software initializes registers before reading them (with `x0` always 0).
-- **No forwarding needed:** Because the core is non-pipelined, an instruction writes `registers[A3]` on the retiring `posedge clk`, and the very next instruction is presented on the following cycle — reading the new value combinationally via `rd1`/`rd2`.
+- **No forwarding needed:** Because decode, execute, and writeback share a single unpipelined backend stage (only fetch is pipelined ahead of `inst_r`), an instruction writes `registers[A3]` on the retiring `posedge clk`, and the very next instruction is presented on the following cycle — reading the new value combinationally via `rd1`/`rd2`.
 
 ---
 

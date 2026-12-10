@@ -216,6 +216,7 @@ RUN_POST_GRT_RESIZER_TIMING: true
 # effective utilization lands under it, and repair_design buffer inflation
 # (+1.5%) eats any small reduction anyway.
 PL_TARGET_DENSITY_PCT: 80
+PL_WIRE_LENGTH_COEF: 0.25
 
 # Disable routability-driven GP: its congestion model inflates the density
 # target 0.70 -> 0.8865 mid-flow, re-packing the floor to ~11% local slack and
@@ -244,10 +245,12 @@ FP_MACRO_VERTICAL_HALO: 15
 FP_PRUNE_THRESHOLD: 150
 
 # Fix antenna violations in GRT and DRT
+# DRT margin 50% compensates for OpenROAD THICKNESS=0.54 vs KLayout raw-perimeter
+# ANT.16_i_ANT.5 check on thin-oxide SRAM pins that share nets with 5V stdcells.
 GRT_ANTENNA_REPAIR_ITERS: 10
 GRT_ANTENNA_REPAIR_MARGIN: 30 # %
 DRT_ANTENNA_REPAIR_ITERS: 10
-DRT_ANTENNA_REPAIR_MARGIN: 30 # %
+DRT_ANTENNA_REPAIR_MARGIN: 50 # %
 
 # PDN
 PDN_CFG: dir::pdn/pdn_cfg.tcl

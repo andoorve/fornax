@@ -51,7 +51,7 @@ The GF180MCU open-source SRAM IP (`gf180mcu_ocd_ip_sram`) provides fixed **8-bit
 | Shared I$ (`cache_sram_I`) | `sram256_sp #(.DEPTH(256), .WIDTH(48))` | 6 × `sram256x8m8wm1` | 12,288 bits (1 KB data + 512 B tag) |
 | `SMEM0` (Cores 0–1) | `sram512_sp #(.DEPTH(512), .WIDTH(32))` | 4 × `sram512x8m8wm1` | 16,384 bits (2 KB) |
 | `SMEM1` (Cores 2–3) | `sram512_sp #(.DEPTH(512), .WIDTH(32))` | 4 × `sram512x8m8wm1` | 16,384 bits (2 KB) |
-| **Total on die** | — | **14 hard SRAM macros** | **44,056 bits (5.5 KB)** |
+| **Total on die** | — | **14 hard SRAM macros** | **45,056 bits (5.5 KB)** |
 
 ---
 

@@ -6,7 +6,7 @@ This directory contains a deep-dive guide to every Verilog/SystemVerilog source 
 
 ## System Overview
 
-The chip is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF180MCU (`wafer.space` MPW, default slot `1x0p5` with 2 input pads and 52 bidirectional pads).
+The chip is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF180MCU (`wafer.space` MPW, default slot `1x0p5` with 6 input pads and 48 bidirectional pads).
 
 ```
                           ┌───────────────────────────────────────────┐
@@ -18,14 +18,14 @@ The chip is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF1
                           │               chip_core.sv                │
                           │  clk (2x) ──► ICG (icgtp_4) ──► clk_cpu   │
                           │                                           │
-   Host SPI pads ────────►│ spi_slave ─► mailbox ───┐                 │
-   (in[1:0], bi[51:50])   │   (2x clk)              │ SDRAM mux       │
+   Host SPI pads ◄───────►│ spi_slave ─► mailbox ───┐                 │
+   (in[2:0], bi[46])      │   (2x clk)              │ SDRAM mux       │
                           │                         ▼                 │
    SDRAM pads ◄──────────►│  sdram_ctrl (2x) ◄── 1:2 bridge ◄──┐      │
    (bi[42:0])             │                                    │      │
                           │                               ┌────┴────┐ │
    Switch SPI pads ◄─────►│  net_ni (sclk/2x) ◄─ 1:2 br ◄─┤ datapath│ │
-   (bi[46:43])            │                               │  (1x)   │ │
+   (in[5:3], bi[47])      │                               │  (1x)   │ │
                           └───────────────────────────────┴─────────┴─┘
                                                                │
          ┌──────────────────────┬───────────────────────┬──────┴───────────────┐
@@ -38,7 +38,7 @@ The chip is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF1
 
 ### Key Architectural Themes
 
-1. **Two Clock Domains (`clk` @ 2× and `clk_cpu` @ 1×):** External `clk` (up to 40–50 MHz) drives the SDRAM controller, host SPI mailbox, network interface, and the 2× TDM scratchpad macros. An Integrated Clock Gate (`icgtp_4`) divides it cleanly to `clk_cpu` (1×) for the 4 cores, shared I$, and arbiters. Responses crossing back from 2× to 1× stage on the **midpoint edge** (`clk_div_en == 0`) to eliminate ICG hold-skew hazards.
+1. **Two Clock Domains (`clk` @ 2× and `clk_cpu` @ 1×):** External `clk` (31.25 MHz / 32 ns signoff; SDRAM parameterized for 20–40 MHz) drives the SDRAM controller, host SPI mailbox, network interface, and the 2× TDM scratchpad macros. An Integrated Clock Gate (`icgtp_4`) divides it cleanly to `clk_cpu` (1×) for the 4 cores, shared I$, and arbiters. Responses crossing back from 2× to 1× stage on the **midpoint edge** (`clk_div_en == 0`) to eliminate ICG hold-skew hazards.
 2. **One Shared I$ Serving 4 Cores (`datapath.sv` + `icache.sv` + `fetch.sv`):** Rather than 4 instruction caches, a broadcast arbiter presents one leader's address to a single 1 KB direct-mapped I$ and broadcasts certified words to every core whose previous-cycle address matched. A 20-FF **peer-mask cohort** layer keeps cores executing the same PC lockstepped across asymmetric LSU/SDRAM stalls.
 3. **Non-Pipelined 1-CPI Core with Multi-Cycle Stalls:** Each core fetches and executes simple ALU/branch/jump/scratchpad-store instructions in 1 cycle. Multi-cycle operations (loads, SDRAM/NET accesses, collectives, FP add/mul/cvt) stall `fetch` until completion — eliminating forwarding muxes and hazard logic.
 4. **Bank-Striped SDRAM & Off-Chip Switch Networking:** Each core owns a private SDRAM bank (`bank = core_id`) while code refills live in fixed bank 0. Ordinary `LW`/`SW` to `0xF000_0000` route to `net_ni` instead of SDRAM for multi-chip messaging through an off-chip SPI switch.
@@ -77,7 +77,7 @@ The chip is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF1
 | Command | What It Runs |
 |---|---|
 | `make test` | Runs `scripts/test.sh`: all 16 unit testbenches + `chip_quiescence_tb` + `chip_e2e_tb` + `halt_quiesce.s` on `prog_sdram_tb` (19 checks total). Regenerates `tb/fpu_vecs.hex` first. |
-| `make lint` | `verilator --lint-only -Wall` with `chip_core` as top (`NUM_INPUT_PADS=2`, `NUM_BIDIR_PADS=52`). |
+| `make lint` | `verilator --lint-only -Wall` with `chip_core` as top (`NUM_INPUT_PADS=6`, `NUM_BIDIR_PADS=48`). |
 | `make e2e` | Full-chip RTL simulation (`chip_e2e_tb.sv` + `chip_e2e_env.svh`) with zero `force` statements, 2× `W9825G6KH` SDRAM models, SPI mailbox boot, and `spi_mport` NET loopback. |
 | `make e2e-stress` | Runs `stress_hazards.s`, `stress_stagger_net.s`, and `stress_smc_fencei.s` back-to-back in one chip session without resetting between programs. |
 | `make halt-quiesce-check` | Runs `chip_quiescence_tb` + `halt_quiesce.s` (`+EXPECT_HALT_PENDING`) on `prog_sdram_tb`. |

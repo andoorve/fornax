@@ -21,10 +21,10 @@
 
 | Macro | `DVDD` / `DVSS` | `VDD` / `VSS` | `NUM_INPUT_PADS` | `NUM_BIDIR_PADS` | `NUM_ANALOG_PADS` | Host SPI + NET? |
 |---|---|---|---|---|---|---|
-| `SLOT_1X1` | 6 / 8 | 2 / 2 | 12 | 40 | 2 | No (`bidir < 52`) |
-| `SLOT_0P5X1` | 7 / 7 | 1 / 1 | 4 | 44 | 6 | No (`bidir < 52`) |
-| `SLOT_1X0P5` (default) | 7 / 7 | 1 / 1 | 2 | 52 | 0 | **Yes** (`SPI_EN = 1`) |
-| `SLOT_0P5X0P5` | 3 / 3 | 1 / 1 | 4 | 38 | 4 | No (`bidir < 52`) |
+| `SLOT_1X1` | 6 / 8 | 2 / 2 | 12 | 40 | 2 | No (`bidir < 48`) |
+| `SLOT_0P5X1` | 7 / 7 | 1 / 1 | 4 | 44 | 6 | No (`bidir < 48`) |
+| `SLOT_1X0P5` (default) | 7 / 7 | 1 / 1 | 6 | 48 | 0 | **Yes** (`SPI_EN = 1`) |
+| `SLOT_0P5X0P5` | 3 / 3 | 1 / 1 | 4 | 38 | 4 | No (`bidir < 48`) |
 
 ---
 
@@ -46,7 +46,7 @@ Included by every core/datapath module (`decode.sv`, `backend.sv`, `ctlpath.sv`,
 ```
 
 - Undefining `FPU_HW_MUL` sets `FPU_ENABLE_MUL = 0`, turns `FMUL.S` into a decoded no-op in `decode.sv`, and trims ~50k µm²/core.
-- Undefining `NET_RING_EN` removes `net_ni.sv` in `chip_core.sv`; NET MMIO loads/stores complete immediately with `0`, `net_quiescent` ties to `1`, and pads `43..46` become unused inputs.
+- Undefining `NET_RING_EN` removes `net_ni.sv` in `chip_core.sv`; NET MMIO loads/stores complete immediately with `0`, `net_quiescent` ties to `1`, and the switch SPI link pads (`input[5:3]`, `bidir[47]`) go unused (`spi_s_miso_oe = 0`).
 
 ### Opcode Map (`instr[6:0]`)
 

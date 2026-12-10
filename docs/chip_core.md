@@ -13,7 +13,7 @@
 - **Midpoint-only 1:2 clock-ratio bridges** between `datapath` (1×) and both `sdram_ctrl` (2×) and `net_ni` (2×).
 - **Host interface (`g_hostif` when `SPI_EN == 1`):** `spi_slave`, `mailbox`, SDRAM port mux, and `net_ni`.
 - **Quiescence & cleanup handshake:** guarantees every in-flight SDRAM and NET transaction drains before `STATUS.DONE` unlocks `CMD_HALT`.
-- **Bidirectional pad mapping:** assigns all 52 bidir pads (`sdram_*`, switch SPI, host SPI, pull-ups, `OE`/`IE`).
+- **Pad mapping:** assigns all 6 dedicated input pads and 48 bidirectional pads (`sdram_*`, host SPI, switch SPI, spares, pull-ups/downs, `OE`/`IE`).
 
 ---
 
@@ -33,13 +33,13 @@
   │            │ ready(1x)  │ (clk_div_en == 0)   │        ▲         └────────────┘
   │            │            └─────────────────────┘        │ mb_sd_*
   │            │                                     ┌─────┴──────┐
-  │            │  net_req   ┌─────────────────────┐  │  mailbox   │◄── spi_slave ◄── in[1:0], bi[51:50]
+  │            │  net_req   ┌─────────────────────┐  │  mailbox   │◄── spi_slave ◄─► in[2:0], bi[46]
   │            ├───────────►│ 1:2 NET Bridge      │  │  (2x clk)  │
   │            │◄───────────┤ midpoint staging    │  └─────┬──────┘
   │            │ net_resp   └─────────┬───────────┘        │ host_we/sel
   │            │                      ▼                    ▼
   │            │            ┌──────────────────────────────────────┐
-  │            │            │         net_ni  (clk & sclk)         │◄─► bidir[46:43]
+  │            │            │         net_ni  (clk & sclk)         │◄─► in[5:3], bi[47]
   └────────────┘            └──────────────────────────────────────┘
 ```
 
@@ -157,31 +157,31 @@ Notice the subtle `net_cleanup_q` lifecycle:
 
 ## 6. Slot Gating (`SPI_EN`) & Pad Map
 
-`localparam bit SPI_EN = (NUM_BIDIR_PADS >= 52) && (NUM_INPUT_PADS >= 2);`
+`localparam bit SPI_EN = (NUM_BIDIR_PADS >= 48) && (NUM_INPUT_PADS >= 6);`
 
 - When `SPI_EN == 1` (`SLOT_1X0P5`), `g_hostif` instantiates `spi_slave`, `mailbox`, the NET 1:2 bridge, and (if `NET_RING_EN` is defined) `net_ni`.
 - When `SPI_EN == 0`, `g_no_hostif` ties `mb_core_rst_n = 1` (cores free-run from `PC = 0`), `mb_busy = 0`, and `net_ready_1x = 1` / `net_rdata_1x = 0`.
 
-| Pad Index | Signal | `OE` | `PU` / `PD` |
-|---|---|---|---|
-| `input[0]` | Mailbox `spi_sclk` | — | `PD = 1` |
-| `input[1]` | Mailbox `spi_mosi` | — | `PD = 1` |
-| `bidir[15:0]` | `sdram_dq[15:0]` | `sdram_dq_oe` | `0` |
-| `bidir[28:16]` | `sdram_addr[12:0]` | `1` | `0` |
-| `bidir[30:29]` | `sdram_ba[1:0]` | `1` | `0` |
-| `bidir[32:31]` | `sdram_dqm[1:0]` | `1` | `0` |
-| `bidir[38:33]` | `csn`, `rasn`, `casn`, `wen`, `cke`, `clk` | `1` | `0` |
-| `bidir[39]` | `sdram_init_done` | `1` | `0` |
-| `bidir[42:40]` | `sdram_cs_id[2:0]` | `1` | `0` |
-| `bidir[43]` | Switch NET `spi_s_cs_n` | `0` | `PU = 1` |
-| `bidir[44]` | Switch NET `spi_s_miso` | `spi_s_miso_oe` | `PU = 1` |
-| `bidir[45]` | Switch NET `spi_s_mosi` | `0` | `PU = 1` |
-| `bidir[46]` | Switch NET `spi_s_sclk` | `0` | `PU = 1` |
-| `bidir[49:47]` | Spare inputs | `0` | `PU = 1` |
-| `bidir[50]` | Mailbox `spi_cs_n` | `0` | `PU = 1` |
-| `bidir[51]` | Mailbox `spi_miso` | `mb_miso_oe` | `0` |
+| Pad Index | Signal | `OE` | `IE` | `PU` / `PD` |
+|---|---|---|---|---|
+| `input[0]` | Mailbox `spi_sclk` | — | — | `PD = 1` |
+| `input[1]` | Mailbox `spi_mosi` | — | — | `PD = 1` |
+| `input[2]` | Mailbox `spi_cs_n` | — | — | `PU = 1` |
+| `input[3]` | Switch NET `spi_s_sclk` | — | — | `PD = 1` |
+| `input[4]` | Switch NET `spi_s_mosi` | — | — | `PD = 1` |
+| `input[5]` | Switch NET `spi_s_cs_n` | — | — | `PU = 1` |
+| `bidir[15:0]` | `sdram_dq[15:0]` | `sdram_dq_oe` | `~sdram_dq_oe` | `0` |
+| `bidir[28:16]` | `sdram_addr[12:0]` | `1` | `0` | `0` |
+| `bidir[30:29]` | `sdram_ba[1:0]` | `1` | `0` | `0` |
+| `bidir[32:31]` | `sdram_dqm[1:0]` | `1` | `0` | `0` |
+| `bidir[38:33]` | `csn`, `rasn`, `casn`, `wen`, `cke`, `clk` | `1` | `0` | `0` |
+| `bidir[39]` | `sdram_init_done` | `1` | `0` | `0` |
+| `bidir[42:40]` | `sdram_cs_id[2:0]` | `1` | `0` | `0` |
+| `bidir[45:43]` | Spare pads (disabled) | `0` | `0` | `PU = 1` |
+| `bidir[46]` | Mailbox `spi_miso` | `mb_miso_oe` | `0` | `0` |
+| `bidir[47]` | Switch NET `spi_s_miso` | `spi_s_miso_oe` | `0` | `0` |
 
-`bidir_ie` is always `~bidir_oe`, `bidir_cs = '0`, `bidir_sl = '0`, and `bidir_pd = '0`.
+`bidir_ie` is gated strictly to `sdram_dq[15:0]` (`{{(NUM_BIDIR_PADS - 16){1'b0}}, {16{~sdram_dq_oe}}}`) so tri-stated MISO and spare pads never enable unused input receivers. `bidir_cs = '0`, `bidir_sl = '0`, and `bidir_pd = '0`. In `librelane/slots/slot_1x0p5.yaml`, all 8 SPI pads (`input[5:0]`, `bidir[47:46]`) sit together on `PAD_NORTH` and `bidir[45:38]` sit on `PAD_WEST`.
 
 ---
 
@@ -191,7 +191,7 @@ Notice the subtle `net_cleanup_q` lifecycle:
   - Forces `mb_core_rst_n`, `dp_quiescent`, `req_valid_2x`, and `net_req_valid_2x` on a real `chip_core` instance to verify every link in the quiescence chain:
     1. A pending SDRAM bridge (`req_valid_2x=1`) blocks both `cluster_done` and `net_cleanup_q` even when `dp_quiescent=1`.
     2. A pending NET bridge (`net_req_valid_2x=1`) likewise blocks completion.
-    3. Once both bridges drain, `net_cleanup_q` asserts, partial TX buffers clear, while a complete queued TX packet holds `cluster_done` low until the switch drains it over real pads `43..46` (`bidir_oe[44]` checked every bit).
+    3. Once both bridges drain, `net_cleanup_q` asserts, partial TX buffers clear, while a complete queued TX packet holds `cluster_done` low until the switch drains it over real pads `input[5:3]` + `bidir[47]` (`bidir_oe[47]` checked every bit).
     4. Across `HALT` (`running=0`), `net_cleanup_q` stays asserted; on the next `RUN` (`running=1`), `net_cleanup_q` cleanly releases.
 - **`tb/chip_e2e_tb.sv` + `tb/chip_e2e_env.svh`** (`make e2e`, `make e2e-stress`):
   - Zero-force full-chip verification over external pads: real 200 µs SDRAM init, SPI mailbox program load + readback, 4-core execution of `e2e_prog.s` (SMEM, FPU, collectives, NET loopback, SDRAM stores, `FENCE.I`, `HALT`), `CMD_HALT`, host readback of all 28 result words, and a second `CMD_RUN` restart without resetting the chip.

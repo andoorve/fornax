@@ -18,7 +18,7 @@ Connects the 4 cores on a chip to an off-chip SPI network switch (`switch/spi_mp
 ## 2. Schematic
 
 ```
-  Switch SPI Master (pads 46..43)                 Chip 2x clk Domain
+  Switch SPI Master (in[5:3], bi[47])             Chip 2x clk Domain
   ┌─────────────────────────────────┐             ┌──────────────────────────────────────┐
   │  spi_s_sclk domain (word pump)  │  2-FF sync  │                                      │
   │  s_mosi[31:0] ─► s_rx_word ─────┼────────────►│ Link Engine (OP_POLL / OP_READ /     │
@@ -97,4 +97,4 @@ When `quiesce_i` asserts and the core port is idle, `net_ni` clears all RX queue
   6. **Slow `sclk` (10 MHz < `clk/2`)** + **fast core RX pop during slow CRC word** (proving `w_committed` prevents duplicate commit on `fr_end`) + **frame-gated `sclk`** (stopped between frames).
   7. Bad-MAGIC and `LEN > MAXP` `OP_WRITE` rejection, `LINK_OK = 0` blocking, mid-frame aborted `OP_WRITE` atomicity, bad-LEN TX word 0 ignored, re-push word 0 restart, over-read desync/resync, and `quiesce_i` cleanup.
 - **`tb/spi_mport_ni_tb.sv`:** Connects real `switch/spi_mport.sv` (switch-side SPI master) directly to `src/net_ni.sv` on detuned (`~48.8 MHz`) and slow (`20 MHz`) clocks across all 4 link ops, `LEN = 0/1/2/6`, RR, CRC-16, and `ENABLE` gating.
-- **`tb/chip_quiescence_tb.sv` & `tb/chip_e2e_tb.sv`:** Full-chip quiescence and live core-0-to-core-3 loopback over real `bidir[46:43]` pads via `spi_mport.sv`.
+- **`tb/chip_quiescence_tb.sv` & `tb/chip_e2e_tb.sv`:** Full-chip quiescence and live core-0-to-core-3 loopback over real `input[5:3]` + `bidir[47]` pads via `spi_mport.sv`.

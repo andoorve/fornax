@@ -91,4 +91,4 @@ Three important edge-case guards:
   - **`miso_oe_o` monitor (Test 15g):** Continuously checks `miso_oe_o == 1` during read data bits, `0` during write data bits, and `0` whenever `cs_n` is high.
   - **Overlong 48-clock frame (Test 15h):** Verifies `frame_done_o` pulses **exactly once** (`fdone_cnt == 1`).
   - **Async `sclk` phase sweep (Test 15i):** Sweeps phase offset `0..18 ns` in 3 ns steps across a 20 ns chip clock at the minimum 4-clock (`80 ns`) `sclk` low phase, verifying bit-exact `ID` readback at every phase.
-- **`tb/chip_e2e_tb.sv` & `tb/chip_gls_tb.sv`:** Full host SPI boot and multi-program streaming over pads `input[1:0]` + `bidir[51:50]`.
+- **`tb/chip_e2e_tb.sv` & `tb/chip_gls_tb.sv`:** Full host SPI boot and multi-program streaming over pads `input[2:0]` + `bidir[46]`.

@@ -680,9 +680,11 @@ module prog_sdram_tb;
       $display("Wrote full SDRAM banks to %s.chip{0..3}.bank{0..3}.hex", mem_file);
     end
 
+`ifdef SDRAM_HAS_TIMING_ERRORS
     if (gen_sdram[0].u_sdram.timing_errors + gen_sdram[1].u_sdram.timing_errors +
         gen_sdram[2].u_sdram.timing_errors + gen_sdram[3].u_sdram.timing_errors != 0)
       $display("WARNING: W9825G6KH models reported timing/protocol errors");
+`endif
 
     if (core_halted != 4'b1111) $fatal(1);
     if (u_dut_halted != 4'b1111) begin

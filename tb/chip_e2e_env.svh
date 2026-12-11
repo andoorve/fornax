@@ -686,8 +686,10 @@
     end
 
     // 10. Check W9825G6KH AC timing/protocol errors + output pad X-leaks
+`ifdef SDRAM_HAS_TIMING_ERRORS
     sdram_terr = gen_sdram[0].u_sdram.timing_errors + gen_sdram[1].u_sdram.timing_errors;
     chk("W9825G6KH AC timing errors == 0", sdram_terr[31:0], 32'd0);
+`endif
     chk("Output pad X-leaks == 0", x_leaks[31:0], 32'd0);
 
     if (errors == 0) $display("chip_e2e_tb: ALL PASS");

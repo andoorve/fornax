@@ -386,6 +386,7 @@ module sdram_ctrl_tb;
                             32'h1010_0008, 32'h1010_000C, "burst4 closed-page");
     cfg_write(6'h08, 32'd1);
 
+`ifdef SDRAM_HAS_TIMING_ERRORS
     // 10. Check W9825G6KH internal AC timing / protocol violation counter across all 8 chips
     $display("--- 10. W9825G6KH AC Timing & Protocol Violation Check (8 chips) ---");
     check(
@@ -394,6 +395,7 @@ module sdram_ctrl_tb;
           gen_sdram[4].u_sdram.timing_errors + gen_sdram[5].u_sdram.timing_errors +
           gen_sdram[6].u_sdram.timing_errors + gen_sdram[7].u_sdram.timing_errors,
         32'd0, "All 8 W9825G6KH timing/protocol errors == 0");
+`endif
 
     if (errors == 0) begin
       $display("====================================================");

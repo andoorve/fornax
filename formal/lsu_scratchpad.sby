@@ -1,0 +1,26 @@
+[tasks]
+prove
+
+[options]
+mode prove
+multiclock on
+aigsmt none
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv -I../src -formal lsu.sv
+read_verilog -sv -I../src -formal scratchpad.sv
+read_verilog -sv -I../src -formal lsu_scratchpad_props.sv
+hierarchy -top lsu_scratchpad_props
+proc
+clk2fflogic
+prep -top lsu_scratchpad_props
+opt -full
+
+[files]
+../src/lsu.sv
+../src/scratchpad.sv
+../src/core_defines.svh
+lsu_scratchpad_props.sv

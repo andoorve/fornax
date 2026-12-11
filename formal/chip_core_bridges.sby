@@ -1,0 +1,24 @@
+[tasks]
+prove
+
+[options]
+mode prove
+multiclock on
+aigsmt none
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv -I../src -formal chip_core.sv
+read_verilog -sv -I../src -formal chip_core_bridges_props.sv
+hierarchy -top chip_core_bridges_props
+proc
+clk2fflogic
+prep -top chip_core_bridges_props
+opt -full
+
+[files]
+../src/chip_core.sv
+../src/core_defines.svh
+chip_core_bridges_props.sv

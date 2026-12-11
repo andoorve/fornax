@@ -1,0 +1,22 @@
+[tasks]
+prove
+
+[options]
+mode prove
+aigsmt none
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv -I../src -formal collective.sv
+read_verilog -sv -I../src -formal collective_props.sv
+hierarchy -top collective_props
+proc
+prep -top collective_props
+opt -full
+
+[files]
+../src/collective.sv
+../src/core_defines.svh
+collective_props.sv

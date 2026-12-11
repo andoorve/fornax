@@ -160,8 +160,8 @@ test: ## Run unit testbenches, chip quiescence, and the SDRAM halt program
 	SDRAM_MODEL=$(SDRAM_MODEL) bash scripts/test.sh
 .PHONY: test
 
-formal: ## Run all SymbiYosys formal verification suites (mailbox, net_ni, SPI slaves, fetch, icache, sdram_ctrl)
-	cd formal && for f in mailbox.sby net_ni.sby host_spi_slave.sby net_spi_slave.sby fetch.sby icache.sby sdram_ctrl.sby; do \
+formal: ## Run all 10 SymbiYosys formal verification suites (mailbox, net_ni, SPI slaves, fetch, icache, lsu+scratchpad, chip_core bridges, collective, sdram_ctrl)
+	cd formal && for f in mailbox.sby net_ni.sby host_spi_slave.sby net_spi_slave.sby fetch.sby icache.sby chip_core_bridges.sby lsu_scratchpad.sby collective.sby sdram_ctrl.sby; do \
 		echo "=== sby -f $$f ==="; sby -f "$$f" || exit 1; \
 	done
 .PHONY: formal

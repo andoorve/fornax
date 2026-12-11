@@ -31,7 +31,30 @@ module chip_core #(
     output logic [NUM_BIDIR_PADS-1:0] bidir_sl,   // Slew rate (0=fast, 1=slow)
     output logic [NUM_BIDIR_PADS-1:0] bidir_ie,   // Input enable
     output logic [NUM_BIDIR_PADS-1:0] bidir_pu,   // Pull-up
-    output logic [NUM_BIDIR_PADS-1:0] bidir_pd   // Pull-down
+    output logic [NUM_BIDIR_PADS-1:0] bidir_pd    // Pull-down
+`ifdef FORMAL
+    ,
+    output logic        f_rst_n_sdram,
+    output logic        f_rst_n_datapath,
+    output logic        f_clk_div_en,
+    output logic        f_clk_cpu,
+    output logic        f_mb_busy,
+    output logic        f_mb_core_rst_n,
+    output logic        f_dp_mem_valid,
+    output logic        f_req_valid_2x,
+    output logic        f_ctrl_mem_ready,
+    output logic [31:0] f_ctrl_mem_dout,
+    output logic        f_ready_mid_q,
+    output logic [31:0] f_dout_mid_q,
+    output logic        f_dp_mem_ready,
+    output logic [31:0] f_dp_mem_dout,
+    output logic        f_dp_net_valid,
+    output logic        f_net_ready_mid_q,
+    output logic [31:0] f_net_rdata_mid_q,
+    output logic        f_net_ready_1x,
+    output logic [31:0] f_net_rdata_1x,
+    output logic        f_cluster_done
+`endif
 );
 
   // SDRAM interface signals between datapath (1x clk_cpu) and sdram_ctrl (2x clk)
@@ -662,6 +685,29 @@ module chip_core #(
   logic _unused_ok;
   assign _unused_ok = &{1'b0, input_in, bidir_in[NUM_BIDIR_PADS-1:16], cfg_rdata, cfg_done,
                         dp_quiescent};
+
+`ifdef FORMAL
+  assign f_rst_n_sdram     = rst_n_sdram;
+  assign f_rst_n_datapath  = rst_n_datapath;
+  assign f_clk_div_en      = clk_div_en;
+  assign f_clk_cpu         = clk_cpu;
+  assign f_mb_busy         = mb_busy;
+  assign f_mb_core_rst_n   = mb_core_rst_n;
+  assign f_dp_mem_valid    = dp_mem_valid;
+  assign f_req_valid_2x    = req_valid_2x;
+  assign f_ctrl_mem_ready  = ctrl_mem_ready;
+  assign f_ctrl_mem_dout   = ctrl_mem_dout;
+  assign f_ready_mid_q     = ready_mid_q;
+  assign f_dout_mid_q      = dout_mid_q;
+  assign f_dp_mem_ready    = dp_mem_ready;
+  assign f_dp_mem_dout     = dp_mem_dout;
+  assign f_dp_net_valid    = dp_net_req_valid;
+  assign f_net_ready_mid_q = g_hostif.net_ready_mid_q;
+  assign f_net_rdata_mid_q = g_hostif.net_rdata_mid_q;
+  assign f_net_ready_1x    = net_ready_1x;
+  assign f_net_rdata_1x    = net_rdata_1x;
+  assign f_cluster_done    = g_hostif.cluster_done;
+`endif
 
 endmodule
 

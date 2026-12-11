@@ -84,10 +84,11 @@ jobs:
       - name: Clone the PDK
         run: |
           nix develop --command make clone-pdk
-      - name: Run RTL simulation
+      - name: Run RTL simulation & formal verification
         run: |
           nix develop --command make test
           nix develop --command make e2e-stress
+          nix develop --command make formal
       - name: Implement the Chip
         run: |
           nix develop --command make librelane-condensed

@@ -12,3 +12,4 @@ tb/*.vvp
 tb/*.hex
 tb/*.lst
 tb/*.log
+*_PLAN.md

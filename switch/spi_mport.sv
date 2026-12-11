@@ -59,7 +59,7 @@ module spi_mport #(
 
   logic [1:0]  op;
   logic        active;
-  logic [2:0]  cs_gap;       // inter-frame cs_n high hold (>= 5 sclk cycles)
+  logic [2:0]  cs_gap;       // inter-frame cs_n high hold (6 sclk cycles, 7 to first posedge)
   logic [11:0] j;            // engine edge / bit counter (0 = first active chip edge)
   logic [31:0] mosi_word;    // word currently on the MOSI drive
   logic [30:0] miso_shr;     // capture shift register (31 prev bits + miso_in)

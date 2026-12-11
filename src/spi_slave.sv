@@ -15,7 +15,7 @@
 //     sclk_i up to ~clk without per-bit oversampling.
 //   - Synchronous frame-start reset via c_frame_tog/s_frame_seen (no async
 //     cs_n reset): works for both free-running and frame-gated SPI masters as
-//     long as cs_n_i stays high >= 4 clk cycles between frames.
+//     long as cs_n_i stays high >= 6 clk cycles between frames.
 //   - Whole command byte and completed 32-bit RX word cross to clk via 2-FF
 //     toggle handshakes (s_cmd_req, s_done_req); read data crosses clk -> sclk
 //     through quasi-static xc_tx_data during the 8-sclk dummy byte.
@@ -52,17 +52,15 @@ module spi_slave (
   // ------------------------------------------------------------------
   logic [CNT_W-1:0] s_pos;
   logic             s_frame_seen;
-  logic [7:0]       s_cmd_sr;
-  logic [31:0]      s_data_sr;
-  logic [7:0]       s_cmd_lat;    // quasi-static after bit 7
-  logic [31:0]      s_rx_lat;     // quasi-static after bit 47
+  logic [7:0]       s_cmd_sr;     // quasi-static after bit 7 (next shift at next frame bit 0)
+  logic [31:0]      s_data_sr;    // quasi-static after bit 47 (next shift at next frame bit 16)
   logic             s_cmd_req;    // toggle: byte 0 received
   logic             s_done_req;   // toggle: full 48-bit frame received
   logic             s_load_miso;  // set on bit 15 posedge for read frames
   logic             s_rd_data_en; // high across bit 15..46 posedges on reads
-  logic             s_tx_allow;   // enables MISO OE after bit 15 on reads
   logic [31:0]      s_tx_sr;      // negedge-launched MISO shift register
   logic             s_tx_active;
+  logic             s_tx_epoch;   // frame epoch captured on read load (glitch-free OE)
 
   // clk -> sclk_i quasi-static handoffs
   logic [31:0]      xc_tx_data;
@@ -78,37 +76,26 @@ module spi_slave (
       s_frame_seen <= 1'b0;
       s_cmd_sr     <= 8'h00;
       s_data_sr    <= 32'h0;
-      s_cmd_lat    <= 8'h00;
-      s_rx_lat     <= 32'h0;
       s_cmd_req    <= 1'b0;
       s_done_req   <= 1'b0;
       s_load_miso  <= 1'b0;
       s_rd_data_en <= 1'b0;
-      s_tx_allow   <= 1'b0;
     end else if (s_active) begin
       if (s_new_frame) s_frame_seen <= c_frame_tog;
 
       if (s_pos_cur < CNT_W'(8)) begin
         s_cmd_sr <= {s_cmd_sr[6:0], mosi_i};
-        if (s_pos_cur == CNT_W'(7)) begin
-          s_cmd_lat <= {s_cmd_sr[6:0], mosi_i};
-          s_cmd_req <= ~s_cmd_req;
-        end
+        if (s_pos_cur == CNT_W'(7)) s_cmd_req <= ~s_cmd_req;
       end else if (s_pos_cur >= CNT_W'(16) && s_pos_cur < CNT_W'(FRAME_BITS)) begin
         s_data_sr <= {s_data_sr[30:0], mosi_i};
-        if (s_pos_cur == CNT_W'(FRAME_BITS - 1)) begin
-          s_rx_lat   <= {s_data_sr[30:0], mosi_i};
-          s_done_req <= ~s_done_req;
-        end
+        if (s_pos_cur == CNT_W'(FRAME_BITS - 1)) s_done_req <= ~s_done_req;
       end
 
-      // Arm negedge MISO load at the end of dummy byte 1 (bit 15) on reads.
-      // s_tx_allow holds OE clean through bit 47 posedge (full hold on bit 0);
+      // Arm negedge MISO load at the end of dummy byte 1 (bit 15) on reads;
       // s_rd_data_en drops on bit 47 posedge so bit 47 negedge clears s_tx_active.
-      s_load_miso  <= (s_pos_cur == CNT_W'(15)) && s_cmd_lat[7];
+      s_load_miso  <= (s_pos_cur == CNT_W'(15)) && s_cmd_sr[7];
       s_rd_data_en <= (s_pos_cur >= CNT_W'(15)) && (s_pos_cur < CNT_W'(FRAME_BITS - 1)) &&
-                      s_cmd_lat[7];
-      s_tx_allow   <= (s_pos_cur >= CNT_W'(15)) && s_cmd_lat[7];
+                      s_cmd_sr[7];
       s_pos        <= (s_pos_cur < CNT_W'(FRAME_BITS)) ? (s_pos_cur + CNT_W'(1))
                                                        : CNT_W'(FRAME_BITS);
     end else begin
@@ -116,7 +103,6 @@ module spi_slave (
       s_pos        <= '0;
       s_load_miso  <= 1'b0;
       s_rd_data_en <= 1'b0;
-      s_tx_allow   <= 1'b0;
     end
   end
 
@@ -124,6 +110,7 @@ module spi_slave (
     if (!rst_n) begin
       s_tx_sr     <= 32'h0;
       s_tx_active <= 1'b0;
+      s_tx_epoch  <= 1'b0;
     end else if (s_active) begin
       if (s_new_frame) begin
         s_tx_sr     <= 32'h0;
@@ -131,6 +118,7 @@ module spi_slave (
       end else if (s_load_miso) begin
         s_tx_sr     <= xc_tx_data;
         s_tx_active <= 1'b1;
+        s_tx_epoch  <= s_frame_seen;
       end else if (!s_rd_data_en) begin
         s_tx_sr     <= 32'h0;
         s_tx_active <= 1'b0;
@@ -144,7 +132,7 @@ module spi_slave (
   end
 
   assign miso_o    = s_tx_sr[31];
-  assign miso_oe_o = s_active && !s_new_frame && s_tx_allow && s_tx_active;
+  assign miso_oe_o = s_active && s_tx_active && (s_tx_epoch == c_frame_tog);
 
   // ------------------------------------------------------------------
   // clk domain: 2-FF toggle & cs_n synchronizers + mailbox handoff
@@ -191,12 +179,12 @@ module spi_slave (
 
       if (cmd_evt) begin
         cmd_last <= cmd_sync[1];
-        cmd_r    <= s_cmd_lat;
+        cmd_r    <= s_cmd_sr;
         byte8_o  <= 1'b1;
       end
       if (done_evt) begin
         done_last    <= done_sync[1];
-        rx_r         <= s_rx_lat;
+        rx_r         <= s_data_sr;
         frame_done_o <= 1'b1;
       end
 
@@ -211,7 +199,7 @@ module spi_slave (
   assign rx_data_o  = rx_r;
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, s_cmd_sr[7], s_data_sr[31], s_tx_sr[30:0], 1'b1};
+  assign _unused_ok = &{1'b0, s_tx_sr[30:0], 1'b1};
 
 endmodule
 

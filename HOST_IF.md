@@ -46,7 +46,7 @@ mailbox sideband `0x20` reads `NET_ID` (read-only) and `0x24` reads/writes
 - Shift registers run directly in the asynchronous `spi_sclk` domain (up to
   `spi_sclk <= clk`, free-running or frame-gated) with per-frame 2-FF toggle
   CDC into `clk` and synchronous frame-epoch reset (no async `cs_n` reset).
-  The host must hold `spi_cs_n` high for at least **4 chip-clock cycles**
+  The host must hold `spi_cs_n` high for at least **6 chip-clock cycles**
   between frames.
 - On `CMD_READ`, wait ~32 chip clocks after the `CMD_READ` frame for initial
   SDRAM word-0 prefetch (covers row-miss + refresh); subsequent words in a

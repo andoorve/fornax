@@ -106,7 +106,7 @@ module net_ni #(
   //   - MISO launched/shifted on negedge spi_s_sclk
   //   - Synchronous frame-start reset via c_frame_tog/s_frame_seen (no async
   //     cs_n reset): works for both free-running and frame-gated SPI masters
-  //     as long as cs_n stays high >= 4 clk cycles between frames.
+  //     as long as cs_n stays high >= 6 clk cycles between frames.
   //   - Handoff registers (s_rx_word, s_wd_idx, s_wd_req, s_lat_idx, s_lat_req)
   //     reset only on !rst_n so the clk domain safely reads the final word
   //     after cs_n rises.

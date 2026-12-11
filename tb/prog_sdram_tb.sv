@@ -462,7 +462,7 @@ module prog_sdram_tb;
       end
       cs_n = 1'b1;
       mosi = 1'b0;
-      #100;            // >= 4 chip clocks between frames
+      #120;            // >= 6 chip clocks between frames
     end
   endtask
 

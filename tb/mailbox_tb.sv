@@ -164,7 +164,7 @@ module mailbox_tb;
 
   // One symmetric 48-bit (6-byte) Mode-0 frame: {RnW, addr[6:0], 8'h00, data[31:0]}.
   // Runs sclk directly near clk (~48.5 MHz detuned vs 50 MHz clk); cs_n stays
-  // high >= 4 clk cycles between frames.
+  // high >= 6 clk cycles between frames.
   task automatic spi_frame(
       input  logic        rnw,
       input  logic [ 6:0] addr,
@@ -196,7 +196,7 @@ module mailbox_tb;
       end
       cs_n = 1'b1;
       mosi = 1'b0;
-      #100;          // >= 4 chip clocks between frames (50 MHz -> 80ns min)
+      #120;          // >= 6 chip clocks between frames (50 MHz -> 120ns min)
     end
   endtask
 
@@ -341,7 +341,7 @@ module mailbox_tb;
       end
       #10.3;
       cs_n = 1'b1; mosi = 1'b0;
-      #100;
+      #120;
     end
     check(mb_busy == 1'b1, "abort leaves BUSY set");
     check(mem[32'h60] === 32'hx || mem[32'h60] == 32'h0,
@@ -571,7 +571,7 @@ module mailbox_tb;
       sclk = 1'b1; #10.3; sclk = 1'b0; #10.3;
     end
     cs_n = 1'b1; mosi = 1'b0;
-    #100;
+    #120;
     check(fdone_cnt == 1, $sformatf("15h: 56-clk frame fires frame_done once (got %0d)", fdone_cnt));
     check(mb_busy == 1'b0, "15h: overlong 56-clock frame leaves mailbox idle");
 
@@ -597,7 +597,7 @@ module mailbox_tb;
         #10.3;
       end
       cs_n = 1'b1; mosi = 1'b0;
-      #100;
+      #120;
       check(prd == ID_VAL, $sformatf("15i: phase=%0dns ID readback (got %h)", ph, prd));
     end
 
@@ -619,8 +619,12 @@ module mailbox_tb;
           rval[15:8] == 8'h00 && !mb_busy,
           $sformatf("15j: fast b2b CMD_READ overlap (%h %h %h err=%h)", w0, w1, w2, rval[15:8]));
 
-    // 15k. Empty cs_n pulse + aborted mid-read recovery (no miso_oe leak)
-    @(negedge clk); cs_n = 1'b0; #100; cs_n = 1'b1; #100;
+    // 15k. Empty cs_n pulse + 1-bit abort (fr_end_d edge case) + aborted mid-read recovery
+    @(negedge clk); cs_n = 1'b0; #120; cs_n = 1'b1; #120;
+    // 1-bit aborted frame: single sclk pulse then immediate cs_n rise
+    @(negedge clk); cs_n = 1'b0; mosi = 1'b1; #10.3;
+    sclk = 1'b1; #10.3; sclk = 1'b0; #10.3;
+    cs_n = 1'b1; mosi = 1'b0; #120;
     begin
       logic [47:0] abits;
       abits = {1'b1, REG_ID, 8'h00, 32'h0};
@@ -629,12 +633,61 @@ module mailbox_tb;
         sclk = 1'b1; #10.3; sclk = 1'b0;
         mosi = abits[b-1]; #10.3;
       end
-      cs_n = 1'b1; mosi = 1'b0; #100;
+      cs_n = 1'b1; mosi = 1'b0; #120;
     end
     wr_reg(REG_ARG0, 32'h0000_0123);
     rd_reg(REG_ARG0, rval);
     check(rval == 32'h0000_0123 && !miso_oe_bad,
-          "15k: clean write/read & no miso_oe leak after empty cs_n + aborted read");
+          "15k: clean write/read & no miso_oe leak after empty cs_n + 1-bit + mid-read abort");
+
+    // 15l. Free-running sclk (sclk keeps toggling while cs_n is high between frames)
+    begin
+      logic [47:0] fbits;
+      logic [31:0] frd;
+      // Idle clocks with cs_n high
+      for (int c = 0; c < 6; c++) begin
+        sclk = 1'b1; #10.3; sclk = 1'b0; #10.3;
+      end
+      // Write REG_ARG0 = 32'h0000_4567 with free-running sclk
+      fbits = {1'b0, REG_ARG0, 8'h00, 32'h0000_4567};
+      cs_n = 1'b0; mosi = fbits[47]; #10.3;
+      for (int b = 47; b >= 0; b--) begin
+        sclk = 1'b1;
+        if (mb_miso_oe) miso_oe_bad = 1'b1;
+        #10.3;
+        sclk = 1'b0;
+        mosi = (b > 0) ? fbits[b-1] : 1'b0;
+        #10.3;
+      end
+      cs_n = 1'b1; mosi = 1'b0;
+      // 7 free-running sclk idle cycles with cs_n high (> 6 clk cycles)
+      for (int c = 0; c < 7; c++) begin
+        sclk = 1'b1; #10.3; sclk = 1'b0; #10.3;
+      end
+      // Read back REG_ARG0 with free-running sclk
+      fbits = {1'b1, REG_ARG0, 8'h00, 32'h0};
+      frd   = 32'h0;
+      cs_n = 1'b0; mosi = fbits[47]; #10.3;
+      for (int b = 47; b >= 0; b--) begin
+        sclk = 1'b1;
+        if (b < 32) begin
+          frd = {frd[30:0], miso};
+          if (!mb_miso_oe) miso_oe_bad = 1'b1;
+        end else if (mb_miso_oe) begin
+          miso_oe_bad = 1'b1;
+        end
+        #10.3;
+        sclk = 1'b0;
+        mosi = (b > 0) ? fbits[b-1] : 1'b0;
+        #10.3;
+      end
+      cs_n = 1'b1; mosi = 1'b0;
+      for (int c = 0; c < 7; c++) begin
+        sclk = 1'b1; #10.3; sclk = 1'b0; #10.3;
+      end
+      check(frd == 32'h0000_4567 && !miso_oe_bad,
+            $sformatf("15l: free-running sclk write/readback (got %h)", frd));
+    end
 
     if (errors == 0) $display("mailbox_tb: ALL PASS");
     else begin

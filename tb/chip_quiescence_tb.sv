@@ -96,7 +96,7 @@ module chip_quiescence_tb;
       end
       inputs[5] = 1'b1;
       inputs[4] = 1'b0;
-      repeat (5) @(posedge clk);
+      repeat (6) @(posedge clk);
       cap = cap_bits[32*(nwords-1) +: 32]; // last word captured
     end
   endtask

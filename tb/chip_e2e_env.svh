@@ -299,7 +299,7 @@
       end
       mb_cs_n = 1'b1;
       mb_mosi = 1'b0;
-      #(5.0 * t_clk);     // >= 4 chip clocks between frames
+      #(6.0 * t_clk);     // >= 6 chip clocks between frames
     end
   endtask
 

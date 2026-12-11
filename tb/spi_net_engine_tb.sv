@@ -117,7 +117,7 @@ module spi_net_engine_tb;
       if (sclk_gated) begin
         sclk_run = 1'b0;
       end
-      repeat (5) @(posedge clk);
+      repeat (6) @(posedge clk);
       cap_words = nwords;
     end
   endtask
@@ -560,18 +560,31 @@ module spi_net_engine_tb;
     end
 
     // ------------------------------------------------------------------
-    // 17. Synchronous frame-epoch recovery: empty cs_n pulse + mid-word
-    //     abort (13 bits) followed by clean OP_POLL (both gated & free sclk)
+    // 17. Synchronous frame-epoch recovery: empty cs_n pulse + 1-bit abort
+    //     (fr_end_d edge case) + 13-bit mid-word abort followed by OP_POLL
     // ------------------------------------------------------------------
     begin
       // Empty cs_n pulse (no sclk edges while cs_n low)
       sclk_gated = 1'b1;
       sclk_run   = 1'b0;
-      repeat (4) @(posedge clk);
+      repeat (6) @(posedge clk);
       cs_n = 1'b0;
-      repeat (5) @(posedge clk);
+      repeat (6) @(posedge clk);
       cs_n = 1'b1;
-      repeat (5) @(posedge clk);
+      repeat (6) @(posedge clk);
+      // 1-bit aborted frame (tests fr_end_d seeing s_frame_seen flip before c_frame_tog)
+      cs_n = 1'b0;
+      mosi = 1'b1;
+      #(sclk_half);
+      sclk_run = 1'b1;
+      @(negedge sclk);
+      sclk_run = 1'b0;
+      cs_n = 1'b1;
+      mosi = 1'b0;
+      repeat (6) @(posedge clk);
+      spi_frame(2'd0, 3, '0);
+      cw = cap_word(2);
+      chk("epoch_recov: link_ok & enable after 1-bit abort", cw[18:17], 2'b11);
       // 13-bit mid-word abort (non-word-aligned!)
       cs_n = 1'b0;
       mosi = 1'b1;
@@ -581,11 +594,11 @@ module spi_net_engine_tb;
       sclk_run = 1'b0;
       cs_n = 1'b1;
       mosi = 1'b0;
-      repeat (5) @(posedge clk);
+      repeat (6) @(posedge clk);
       // Next OP_POLL must still align at word 0 bit 31 and read clean status
       spi_frame(2'd0, 3, '0);
       cw = cap_word(2);
-      chk("epoch_recov: link_ok & enable after abort", cw[18:17], 2'b11);
+      chk("epoch_recov: link_ok & enable after 13-bit abort", cw[18:17], 2'b11);
       sclk_gated = 1'b0;
     end
 

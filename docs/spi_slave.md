@@ -28,9 +28,9 @@ MISO │    (hi-Z, oe = 0)      │ (turnaround, 0) │     read data  [31:0] (o
   Host SPI Pads (in[2:0], bi[46])            Chip 2x clk Domain
   ┌─────────────────────────────────────┐    ┌────────────────────────────────────┐
   │  sclk_i domain (Mode 0 shift regs)  │    │  2-FF syncs + mailbox handoff      │
-  │  s_cmd_sr[7:0]   ─► s_cmd_lat ──────┼───►│ cmd_sync  ──► cmd_r, byte8_o       │
+  │  s_cmd_sr[7:0]   ───────────────────┼───►│ cmd_sync  ──► cmd_r, byte8_o       │
   │    (toggle s_cmd_req @ bit 7)       │    │                                    │
-  │  s_data_sr[31:0] ─► s_rx_lat  ──────┼───►│ done_sync ──► rx_r, frame_done_o   │
+  │  s_data_sr[31:0] ───────────────────┼───►│ done_sync ──► rx_r, frame_done_o   │
   │    (toggle s_done_req @ bit 47)     │    │                                    │
   │  s_tx_sr[31:0]   ◄─ xc_tx_data ◄────┼────┤ tx_load_i (at byte8_o)             │
   │    (negedge launch @ bit 15..47)    │    │                                    │
@@ -47,10 +47,10 @@ Matches the exact CDC pattern used in `src/net_ni.sv`:
 ### 3.1 Per-Word 2-FF Toggle CDC (No Per-Bit Oversampling)
 
 Rather than oversampling every `sclk_i` edge in `clk`, shift registers run directly in `sclk_i` (supporting `sclk_i` up to `~clk`, detuned, slow, or frame-gated):
-- **Byte 0 → `clk` (`s_cmd_req`):** At bit 7 `posedge sclk_i`, `s_cmd_lat` captures `{RnW, addr[6:0]}` and toggles `s_cmd_req`. `clk` sees `cmd_evt`, registers `cmd_r`, and pulses `byte8_o`.
+- **Byte 0 → `clk` (`s_cmd_req`):** At bit 7 `posedge sclk_i`, `s_cmd_sr` finishes capturing `{RnW, addr[6:0]}` (then stays untouched until bit 0 of the next frame) and toggles `s_cmd_req`. `clk` sees `cmd_evt`, registers `cmd_r`, and pulses `byte8_o`.
 - **`clk` → Read Data (`xc_tx_data`):** On read frames (`tx_load_i` high with `byte8_o`), `clk` latches `tx_data_i` into `xc_tx_data` during the **8-`sclk` dummy byte** (bits 8..15). At bit 15 `negedge sclk_i`, `s_tx_sr <= xc_tx_data` launches bit 31 onto `miso_o` half a cycle before bit 16's rising edge.
-- **Full Frame → `clk` (`s_done_req`):** At bit 47 `posedge sclk_i`, `s_rx_lat` captures the 32-bit MOSI word and toggles `s_done_req`. `clk` sees `done_evt`, registers `rx_r`, and pulses `frame_done_o`.
-- **Host timing contract (`HOST_IF.md §2`):** `sclk_i <= clk` (standard Mode 0) and `cs_n_i` high `>= 4` chip clocks between frames.
+- **Full Frame → `clk` (`s_done_req`):** At bit 47 `posedge sclk_i`, `s_data_sr` finishes capturing the 32-bit MOSI word (then stays untouched until bit 16 of the next frame) and toggles `s_done_req`. `clk` sees `done_evt`, registers `rx_r`, and pulses `frame_done_o`.
+- **Host timing contract (`HOST_IF.md §2`):** `sclk_i <= clk` (standard Mode 0) and `cs_n_i` high `>= 6` chip clocks between frames.
 
 ### 3.2 Synchronous Frame-Epoch Reset (No Async `cs_n` Reset)
 
@@ -61,7 +61,7 @@ No flip-flop uses `cs_n_i` as an asynchronous reset:
 
 ### 3.3 Edge-Case Guards
 
-1. **Glitch-free `miso_oe_o`:** `miso_oe_o = s_active && !s_new_frame && s_tx_allow && s_tx_active`. `s_tx_allow` stays high through bit 47 `posedge` (preserving full half-cycle hold on bit 0), while `s_rd_data_en` drops on bit 47 `posedge` so bit 47 `negedge` clears `s_tx_active <= 0`. Raising `cs_n_i` drops `miso_oe_o` immediately.
+1. **Glitch-free `miso_oe_o`:** `miso_oe_o = s_active && s_tx_active && (s_tx_epoch == c_frame_tog)`. `s_tx_epoch` captures `s_frame_seen` on bit 15 `negedge` when `s_tx_active` sets, and `s_rd_data_en` drops on bit 47 `posedge` so bit 47 `negedge` clears `s_tx_active <= 0` (preserving full half-cycle hold on bit 0). After an aborted read, `c_frame_tog` flips while `s_active == 0`, so `(s_tx_epoch == c_frame_tog)` stays `0` across bit 0 of the next frame with zero switching hazard. Raising `cs_n_i` drops `miso_oe_o` immediately.
 2. **Overlong frames (`s_pos < 48`):** `s_pos` saturates at `48`, so extra clocks after bit 47 never wrap or fire `frame_done_o` twice.
 3. **Aborted frames:** Raising `cs_n_i` before bit 47 never toggles `s_done_req`, so incomplete writes commit nothing.
 
@@ -75,5 +75,5 @@ No flip-flop uses `cs_n_i` as an asynchronous reset:
   - **Overlong 56-clock frame (Test 15h):** Verifies `frame_done_o` pulses **exactly once** (`fdone_cnt == 1`).
   - **Async `sclk` phase sweep (Test 15i):** Sweeps phase offset `0..18 ns` in 3 ns steps at ~48.5 MHz detuned `sclk`, verifying bit-exact `ID` readback at every phase.
   - **Back-to-back fast `CMD_READ` overlap (Test 15j):** Streams 3 consecutive `REG_DATA` reads against 25-cycle SDRAM latency with zero errors.
-  - **Empty `cs_n` pulse + aborted mid-read recovery (Test 15k):** Verifies `c_frame_tog` immunity and zero `miso_oe_o` leaks.
+  - **Empty `cs_n` pulse, 1-bit abort, aborted mid-read & free-running `sclk` recovery (Tests 15k–15l):** Verifies `c_frame_tog`/`fr_end_d` immunity, zero `miso_oe_o` leaks, and free-running `sclk` write/read operation.
 - **`tb/chip_e2e_tb.sv` & `tb/chip_gls_tb.sv`:** Full host SPI boot and multi-program streaming over pads `input[2:0]` + `bidir[46]` at ~38.1 MHz `sclk` (40 MHz `clk`).

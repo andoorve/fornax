@@ -89,8 +89,8 @@ gone; `LINK_OK` replaces it (§6).
 ## 3. SPI link protocol (chip ⇄ switch)
 
 Switch is SPI master (standard Mode 0: MOSI sampled on `posedge sclk`, MISO
-launched on `negedge sclk`; `cs_n` held high `>= 4` chip-clock cycles
-between frames, enforced by `spi_mport`'s 5-cycle `cs_gap`), chips are
+launched on `negedge sclk`; `cs_n` held high `>= 6` chip-clock cycles
+between frames, enforced by `spi_mport`'s 6-cycle `cs_gap`), chips are
 slaves. Full duplex, 32-bit words, MSB first, one `cs_n` frame per operation.
 Every frame starts with word 0 = CMD, word 1 = bubble (MISO ignored while
 `clk` decodes CMD), and words 2.. = op data:

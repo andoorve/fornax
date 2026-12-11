@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+// SPDX-License-Identifier: Apache-2.0
+
 `default_nettype none
 // LSU + TDM_DUAL=1 scratchpad protocol testbench.
 //

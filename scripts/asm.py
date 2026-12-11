@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+# SPDX-License-Identifier: Apache-2.0
 """Assembler for the 4-core RV32I + Scratchpad + Collective processor.
 
 Outputs $readmemh-compatible hex files (one 32-bit word per line).

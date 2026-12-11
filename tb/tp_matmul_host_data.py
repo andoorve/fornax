@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+# SPDX-License-Identifier: Apache-2.0
 """Generate per-core input shards (+DATA hex for tb/tp_matmul_host.s) and
 check run results against a numpy-free reference matmul + ReLU.
 

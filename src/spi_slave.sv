@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Project Template Contributors
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
 // SPDX-License-Identifier: Apache-2.0
 
 // SPI slave, standard mode 0 (CPOL=0, CPHA=0), MSB-first (HOST_IF.md §2).

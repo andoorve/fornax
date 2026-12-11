@@ -1,22 +1,7 @@
+// SPDX-FileCopyrightText: © 2025 Hirosh Dabui <hirosh@dabui.de>
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
 // SPDX-License-Identifier: Apache-2.0
-/*
- * KianV RISC-V Linux/XV6 SoC
- * RISC-V SoC/ASIC Design
- *
- * Copyright (c) 2025 Hirosh Dabui <hirosh@dabui.de>
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
+// Adapted from KianV RISC-V SoC for the Fornax 4-core GF180MCU cluster.
 
 // Direct-mapped instruction cache, 32-bit imem port, line-refill from DRAM.
 //

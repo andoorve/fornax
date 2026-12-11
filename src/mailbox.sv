@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 Project Template Contributors
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
 // SPDX-License-Identifier: Apache-2.0
 
 // Mailbox: host interface FSM per HOST_IF.md (V1, word-at-a-time).

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 XXX Authors
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
 // SPDX-License-Identifier: Apache-2.0
 //
 // STATUS: VERIFIED against src/net_ni.sv by tb/spi_mport_ni_tb.sv (all 4 ops,

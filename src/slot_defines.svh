@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: © 2025 Project Template Contributors
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+// SPDX-License-Identifier: Apache-2.0
+
 `ifdef SLOT_1X1
 
 // Power/ground pads for core and I/O

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+// SPDX-License-Identifier: Apache-2.0
 // Reusable pad-level full-chip E2E verification environment.
 // Included by both tb/chip_e2e_tb.sv (RTL chip_core) and tb/chip_gls_tb.sv
 // (post-PnR chip_top.nl.v). Drives and observes ONLY chip external pads:

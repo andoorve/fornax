@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+// SPDX-License-Identifier: Apache-2.0
 //-----------------------------------------------------------------------------
 // core_defines.svh
 //

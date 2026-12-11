@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+// SPDX-License-Identifier: Apache-2.0
+
 `default_nettype none `timescale 1ns / 1ps
 //
 // chip_e2e_tb: Full-chip RTL end-to-end testbench (zero forces).

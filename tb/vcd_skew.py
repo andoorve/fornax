@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+# SPDX-License-Identifier: Apache-2.0
 """Analyze per-core halt-cycle skew from tb/prog.vcd (run-prog-sdram).
 
 Rebuilds per-core PC traces on CPU-clk posedges; reports cycles spent in

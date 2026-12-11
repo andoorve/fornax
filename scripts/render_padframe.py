@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+# SPDX-License-Identifier: Apache-2.0
 """Render the chip_top padframe pinout to final/render/padframe.svg + .csv.
 
 Two input modes:

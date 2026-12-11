@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+// SPDX-License-Identifier: Apache-2.0
+
 `default_nettype none `timescale 1ns / 1ps
 //
 // spi_mport_ni_tb: verifies switch/spi_mport.sv (switch-side SPI master)

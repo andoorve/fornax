@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
 // SPDX-License-Identifier: Apache-2.0
 //
 // fpu_tb: 0-ulp bit-exact golden-vector sweep for the Zfinx FP unit.

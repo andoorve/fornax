@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: © 2025 XXX Authors
+// SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
 // SPDX-License-Identifier: Apache-2.0
 //
 // Fast Collective Interconnect for 4 cores (2-cycle registered-input shared ALU).

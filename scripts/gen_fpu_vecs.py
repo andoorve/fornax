@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+# SPDX-License-Identifier: Apache-2.0
 """Generate tb/fpu_vecs.hex: truly independent IEEE-754 binary32 FTZ+RNE golden
 vectors for tb/fpu_tb.sv using exact rational arithmetic (fractions.Fraction).
 

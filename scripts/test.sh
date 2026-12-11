@@ -6,6 +6,8 @@
 set -u
 cd "$(dirname "$0")/.."
 
+SDRAM_MODEL="${SDRAM_MODEL:-tb/sdram_model.sv}"
+
 declare -A SRC=(
   [fpu]="src/fpu.sv"
   [alu]="src/alu.sv"
@@ -23,7 +25,7 @@ declare -A SRC=(
   [spi_net_engine]="src/net_ni.sv"
   [spi_mport_ni]="src/net_ni.sv switch/spi_mport.sv"
   [switch_top]="src/net_ni.sv switch/spi_mport.sv switch/switch_top.sv"
-  [sdram_ctrl]="src/sdram_ctrl.sv tb/W9825G6KH.v"
+  [sdram_ctrl]="src/sdram_ctrl.sv $SDRAM_MODEL"
 )
 declare -A FLAGS=([sdram_ctrl]="-DT5CL2")
 SRCD="src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv"
@@ -93,7 +95,7 @@ total=$((total + 1))
 # chip_e2e_tb: full-chip un-forced E2E (SPI boot + SDRAM + 4-core FP/SMEM/coll + net_ni<->spi_mport + HALT + restart)
 log=tb/chip_e2e_tb.log
 python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex >"$log" 2>&1 \
-  && iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $SRCD switch/spi_mport.sv tb/W9825G6KH.v tb/chip_e2e_tb.sv >>"$log" 2>&1 \
+  && iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $SRCD switch/spi_mport.sv "$SDRAM_MODEL" tb/chip_e2e_tb.sv >>"$log" 2>&1 \
   && vvp tb/chip_e2e_tb.vvp >>"$log" 2>&1
 if grep -q 'ALL PASS' "$log"; then
   printf 'PASS chip-e2e\n'
@@ -106,7 +108,7 @@ total=$((total + 1))
 # halt_quiesce program through SDRAM chain (fatal() on failure; PASS marker on success)
 log=tb/halt_quiesce.log
 python3 scripts/asm.py tb/halt_quiesce.s -o tb/prog.hex >"$log" 2>&1 \
-  && iverilog -g2012 -DT5CL2 -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv src/mailbox.sv src/spi_slave.sv tb/W9825G6KH.v tb/prog_sdram_tb.sv >>"$log" 2>&1 \
+  && iverilog -g2012 -DT5CL2 -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv src/mailbox.sv src/spi_slave.sv "$SDRAM_MODEL" tb/prog_sdram_tb.sv >>"$log" 2>&1 \
   && vvp tb/prog_sdram_tb.vvp +HEX=tb/prog.hex +EXPECT_HALT_PENDING >>"$log" 2>&1
 if grep -q 'PASS: host SDRAM read after drained HALT' "$log"; then
   printf 'PASS halt-quiesce-sdram\n'

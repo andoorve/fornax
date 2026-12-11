@@ -163,15 +163,17 @@ run-prog: ## Assemble PROG=<file.s> (or use HEX=<file.hex>) and run on 4-core pr
 	vvp tb/prog_tb.vvp +HEX=$(if $(HEX),$(HEX),tb/prog.hex) $(PLUSARGS)
 .PHONY: run-prog
 
-run-prog-sdram: ## Same as run-prog but through sdram_ctrl + W9825G6KH model
+SDRAM_MODEL ?= tb/sdram_model.sv
+
+run-prog-sdram: ## Same as run-prog but through sdram_ctrl + SDRAM model
 	@if [ -n "$(PROG)" ]; then python3 scripts/asm.py "$(PROG)" -o tb/prog.hex; fi
-	iverilog -g2012 -DT5CL2 -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv src/mailbox.sv src/spi_slave.sv tb/W9825G6KH.v tb/prog_sdram_tb.sv
+	iverilog -g2012 -DT5CL2 -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv src/mailbox.sv src/spi_slave.sv $(SDRAM_MODEL) tb/prog_sdram_tb.sv
 	vvp tb/prog_sdram_tb.vvp +HEX=$(if $(HEX),$(HEX),tb/prog.hex) $(PLUSARGS)
 .PHONY: run-prog-sdram
 
 e2e: ## Run full-chip RTL E2E (default regression, or PROG=<file.s> / HEX=<file.hex> + PLUSARGS)
 	@if [ -n "$(PROG)" ]; then python3 scripts/asm.py "$(PROG)" -o tb/prog.hex; else python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex; fi
-	iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $(SRC_FILES) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_e2e_tb.sv
+	iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $(SRC_FILES) switch/spi_mport.sv $(SDRAM_MODEL) tb/chip_e2e_tb.sv
 	vvp tb/chip_e2e_tb.vvp $(if $(PROG),+HEX=tb/prog.hex,$(if $(HEX),+HEX=$(HEX),)) $(PLUSARGS)
 .PHONY: e2e
 
@@ -179,7 +181,7 @@ e2e-stress: ## Run all 3 stress programs back-to-back in ONE chip session (host 
 	python3 scripts/asm.py tb/stress_hazards.s     -o tb/stress_hazards.hex
 	python3 scripts/asm.py tb/stress_stagger_net.s -o tb/stress_stagger_net.hex
 	python3 scripts/asm.py tb/stress_smc_fencei.s  -o tb/stress_smc_fencei.hex
-	iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $(SRC_FILES) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_e2e_tb.sv
+	iverilog -g2012 -DT5CL2 -I src -I tb -I switch -s chip_e2e_tb -o tb/chip_e2e_tb.vvp $(SRC_FILES) switch/spi_mport.sv $(SDRAM_MODEL) tb/chip_e2e_tb.sv
 	vvp tb/chip_e2e_tb.vvp +HEX=tb/stress_hazards.hex +HEX2=tb/stress_stagger_net.hex +HEX3=tb/stress_smc_fencei.hex $(PLUSARGS)
 .PHONY: e2e-stress
 
@@ -197,7 +199,7 @@ GLS_PDK_SRCS := \
 
 gls: ## Zero-delay post-PnR Gate-Level Sim of chip_top.nl.v (GLS_NL=<path>, optional PROG=<file.s>)
 	@if [ -n "$(PROG)" ]; then python3 scripts/asm.py "$(PROG)" -o tb/prog.hex; else python3 scripts/asm.py tb/e2e_prog.s -o tb/e2e_prog.hex; fi
-	iverilog -g2012 -DT5CL2 -DFUNCTIONAL -Dfunctional -I src -I tb -I switch -s chip_gls_tb -o tb/chip_gls_tb.vvp $(GLS_PDK_SRCS) $(GLS_NL) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_gls_tb.sv
+	iverilog -g2012 -DT5CL2 -DFUNCTIONAL -Dfunctional -I src -I tb -I switch -s chip_gls_tb -o tb/chip_gls_tb.vvp $(GLS_PDK_SRCS) $(GLS_NL) switch/spi_mport.sv $(SDRAM_MODEL) tb/chip_gls_tb.sv
 	vvp tb/chip_gls_tb.vvp $(if $(PROG),+HEX=tb/prog.hex,$(if $(HEX),+HEX=$(HEX),)) $(PLUSARGS)
 .PHONY: gls
 
@@ -207,7 +209,7 @@ gls-sdf: ## SDF-annotated post-PnR GLS (GLS_NL=<path> GLS_SDF=<path>, optional P
 	sed 's/(posedge CLK => (Q\[/(posedge CLK *> (Q[/g' $(PDK_LIBS_REF)/gf180mcu_ocd_ip_sram/verilog/gf180mcu_ocd_ip_sram__sram512x8m8wm1.v > tb/.sram512_spec.v
 	awk '/^specify/{skip=1;next} /^endspecify/{skip=0;next} !skip' $(PDK_LIBS_REF)/gf180mcu_fd_io/verilog/gf180mcu_fd_io.v > tb/.fd_io_nospec.v
 	python3 scripts/prep_gls_sdf.py $(GLS_SDF) tb/.gls_clk.sdf
-	iverilog -g2012 -gspecify -DT5CL2 -DSDF_ANNOTATE -Pchip_gls_tb.CHIP_CLK_HALF_NS=$(GLS_CLK_HALF) -Pchip_gls_tb.NET_SCLK_HALF_NS=21.0 -I src -I tb -I switch -s chip_gls_tb -o tb/chip_gls_sdf_tb.vvp tb/ws_ip_stubs.v $(PDK_LIBS_REF)/gf180mcu_fd_sc_mcu7t5v0/verilog/primitives.v $(PDK_LIBS_REF)/gf180mcu_fd_sc_mcu7t5v0/verilog/gf180mcu_fd_sc_mcu7t5v0.v tb/.sram256_spec.v tb/.sram512_spec.v tb/.fd_io_nospec.v $(GLS_NL) switch/spi_mport.sv tb/W9825G6KH.v tb/chip_gls_tb.sv
+	iverilog -g2012 -gspecify -DT5CL2 -DSDF_ANNOTATE -Pchip_gls_tb.CHIP_CLK_HALF_NS=$(GLS_CLK_HALF) -Pchip_gls_tb.NET_SCLK_HALF_NS=21.0 -I src -I tb -I switch -s chip_gls_tb -o tb/chip_gls_sdf_tb.vvp tb/ws_ip_stubs.v $(PDK_LIBS_REF)/gf180mcu_fd_sc_mcu7t5v0/verilog/primitives.v $(PDK_LIBS_REF)/gf180mcu_fd_sc_mcu7t5v0/verilog/gf180mcu_fd_sc_mcu7t5v0.v tb/.sram256_spec.v tb/.sram512_spec.v tb/.fd_io_nospec.v $(GLS_NL) switch/spi_mport.sv $(SDRAM_MODEL) tb/chip_gls_tb.sv
 	vvp tb/chip_gls_sdf_tb.vvp +SDF=tb/.gls_clk.sdf $(if $(PROG),+HEX=tb/prog.hex,$(if $(HEX),+HEX=$(HEX),)) $(PLUSARGS)
 	rm -f tb/.sram256_spec.v tb/.sram512_spec.v tb/.fd_io_nospec.v tb/.gls_clk.sdf
 .PHONY: gls-sdf

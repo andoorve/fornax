@@ -12,4 +12,6 @@ tb/*.vvp
 tb/*.hex
 tb/*.lst
 tb/*.log
+tb/W9825G6KH.v
+tb/Config-AC.v
 *_PLAN.md

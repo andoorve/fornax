@@ -6,7 +6,7 @@ reductions), and shared instruction caches. This document is
 the assembly reference: syntax, semantics, and encodings.
 
 Sources of truth: `src/core_defines.svh` (encodings), `src/decode.sv` /
-`src/datapath.sv` (semantics), `scripts/asm.py` (syntax), `MULTICORE_PLAN.md` §3.1.
+`src/datapath.sv` (semantics), `scripts/asm.py` (syntax), `docs/collective.md`.
 
 ## Registers
 
@@ -278,7 +278,7 @@ line with an instruction. Register names: `x0–x31` or ABI aliases.
 ## Shared instruction image & peer-mask cohorts
 
 All four lanes execute **one shared code image** fetched from a single
-instruction cache (`SHARED_FETCH_PLAN.md`). Hardware contract:
+instruction cache (`docs/datapath.md`). Hardware contract:
 
 - **One shared I$, broadcast fetch.** A round-robin arbiter drives one lane's
   `imem_addr` to the I$; every lane whose previous-cycle address matched the
@@ -314,4 +314,4 @@ instruction cache (`SHARED_FETCH_PLAN.md`). Hardware contract:
 - `halt` = dedicated custom-3 encoding (`0x0000007B`); the lane stops at the
   `halt` instruction until the next `RUN`; nothing below it executes.
 - Collective ops assume all 4 cores run the same instruction stream region;
-  `eff_mask`/barrier semantics in `MULTICORE_PLAN.md` §3.1.
+  see `docs/collective.md` for `eff_mask`/barrier semantics.

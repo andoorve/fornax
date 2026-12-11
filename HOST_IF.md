@@ -9,21 +9,23 @@ unchanged.
 
 ## 1. Pin assignment
 
-Chip pins are fixed by the wafer.space bondout. The interface uses pads that
-are currently free (`chip_top.sv`: `NUM_INPUT_PADS=2`, 43 of 52 bidir pads
-used by SDRAM, leaving bits 51–43).
+Chip pins are fixed by the wafer.space `1x0p5` bondout (`chip_top.sv`:
+`NUM_INPUT_PADS=6`, `NUM_BIDIR_PADS=48`; 43 bidir pads `[42:0]` are used by
+SDRAM, `[45:43]` are spare pulled-up pads on West, and all 6 Schmitt-trigger
+SPI inputs + 2 tri-state MISO pads sit on North).
 
 *v3 note:* mailbox SPI traffic may transit the off-chip switch transparently;
 mailbox sideband `0x20` reads `NET_ID` (read-only) and `0x24` reads/writes
-`NET_CTRL` (`ENABLE`), see `NET_SWITCH_PLAN.md §2.3`.
+`NET_CTRL` (`ENABLE`), see `docs/net_ni.md`.
 
 | Signal | Pad | Direction (from chip's view) | Notes |
 |---|---|---|---|
-| `spi_sclk` | input pad 0 | input | host-driven clock, sampled by chip `clk` |
-| `spi_mosi` | input pad 1 | input | host → chip data |
-| `spi_miso` | bidir pad 51 | output (oe=0) | chip → host data |
-| `spi_cs_n` | bidir pad 50 | input (oe=0) | active-low frame |
-| — | bidir pads 49–43 | unused | reserved (IRQ in V2) |
+| `spi_sclk` | `input_PAD[0]` (`in_s`, PD) | input | host-driven Mode-0 clock (async CDC into `clk`) |
+| `spi_mosi` | `input_PAD[1]` (`in_s`, PD) | input | host → chip data |
+| `spi_cs_n` | `input_PAD[2]` (`in_s`, PU) | input | active-low frame |
+| `spi_miso` | `bidir_PAD[46]` (`bi_24t`) | tri-state output | driven during read data phase (`miso_oe`) |
+| `spi_s_*` | `input_PAD[5:3]`, `bidir_PAD[47]` | SPI slave | off-chip NET switch link (`docs/net_ni.md`) |
+| — | `bidir_PAD[45:43]` (`bi_24t`, PU) | unused | spare pads (West) |
 
 `clk` and `rst_n` keep their dedicated pads and are not part of this count.
 

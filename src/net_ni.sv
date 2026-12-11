@@ -101,84 +101,91 @@ module net_ni #(
   localparam [1:0] OP_POLL = 2'd0, OP_READ = 2'd1, OP_WRITE = 2'd2, OP_CFG = 2'd3;
 
   // ------------------------------------------------------------------
-  // sclk domain: full-duplex word pump.
-  // Frame state (s_started, s_latch_next, s_pos, s_wcnt) resets async on
-  // cs_n high so frame-gated SPI masters reset cleanly between frames.
-  // Handoff registers (s_rx_word, s_wd_idx, s_wd_req, s_lat_idx, s_lat_req)
-  // reset only on !rst_n so the clk domain safely reads the final word
-  // after cs_n rises.
+  // sclk domain: standard SPI Mode 0 (CPOL=0, CPHA=0) full-duplex word pump.
+  //   - MOSI sampled on posedge spi_s_sclk
+  //   - MISO launched/shifted on negedge spi_s_sclk
+  //   - Synchronous frame-start reset via c_frame_tog/s_frame_seen (no async
+  //     cs_n reset): works for both free-running and frame-gated SPI masters
+  //     as long as cs_n stays high >= 4 clk cycles between frames.
+  //   - Handoff registers (s_rx_word, s_wd_idx, s_wd_req, s_lat_idx, s_lat_req)
+  //     reset only on !rst_n so the clk domain safely reads the final word
+  //     after cs_n rises.
   // ------------------------------------------------------------------
-  logic [4:0]  s_pos;       // shifts within the current word (0..30)
-  logic [31:0] s_mosi;      // received shift register
-  logic [31:0] s_miso;      // output shift register
-  logic [31:0] s_rx_word;   // completed received word (stable 32 sclk cycles)
-  logic        s_started;   // frame active in the shift sense
-  logic        s_latch_next;// next posedge latches xc_word (word start)
-  logic [7:0]  s_wcnt;      // completed words since frame start
-  logic [7:0]  s_wd_idx;    // index of word just completed (stable 32 sclk)
-  logic [7:0]  s_lat_idx;   // index of word just latched (stable 32 sclk)
-  logic        s_wd_req;    // toggle: received word available
-  logic        s_lat_req;   // toggle: miso_shift latched; xc_word free
+  logic [4:0]  s_pos;        // bit index within the current word (0..31)
+  logic [31:0] s_mosi;       // received shift register
+  logic [31:0] s_miso;       // output shift register (negedge launched)
+  logic [31:0] s_rx_word;    // completed received word (stable 32 sclk cycles)
+  logic        s_frame_seen; // mirrors c_frame_tog at first posedge of a frame
+  logic        s_load_miso;  // set on word-end posedge; consumed on next negedge
+  logic [7:0]  s_wcnt;       // completed words since frame start
+  logic [7:0]  s_wd_idx;     // index of word just completed (stable 32 sclk)
+  logic [7:0]  s_lat_idx;    // index of word just latched (stable 32 sclk)
+  logic        s_wd_req;     // toggle: received word available
+  logic        s_lat_req;    // toggle: miso_shift latched; xc_word free
 
-  // clk -> sclk output word (quasi-static; sclk latches at word start)
-  logic [31:0] xc_word;
+  // clk -> sclk quasi-static signals
+  logic [31:0] xc_word;      // output word for next slot (latched at word start)
+  logic        c_frame_tog;  // toggled in clk on fr_end_d to arm next frame start
 
-  wire s_active      = !spi_s_cs_n;
-  wire s_frame_rst_n = rst_n && !spi_s_cs_n;
-
-  // Word alignment: word k's output bit31 launches at the same posedge
-  // where MOSI bit31 of word k is sampled (the frame-start or word-end+1
-  // edge), and word k's last output bit launches at word k's word-end edge.
-  /* verilator lint_off SYNCASYNCNET */
-  always_ff @(posedge spi_s_sclk or negedge s_frame_rst_n) begin
-    if (!s_frame_rst_n) begin
-      s_started    <= 1'b0;
-      s_latch_next <= 1'b0;
-      s_pos        <= 5'd0;
-      s_wcnt       <= 8'd0;
-    end else begin
-      if (!s_started) begin
-        s_started <= 1'b1;
-        s_pos     <= 5'd0;
-      end else if (s_latch_next) begin
-        s_latch_next <= 1'b0;
-        s_pos        <= 5'd0;
-      end else if (s_pos == 5'd30) begin
-        s_wcnt       <= s_wcnt + 8'd1;
-        s_latch_next <= 1'b1;
-        s_pos        <= 5'd0;
-      end else begin
-        s_pos <= s_pos + 5'd1;
-      end
-    end
-  end
+  wire s_active    = !spi_s_cs_n;
+  wire s_new_frame = (c_frame_tog != s_frame_seen);
+  wire [4:0] s_pos_cur  = s_new_frame ? 5'd0 : s_pos;
+  wire [7:0] s_wcnt_cur = s_new_frame ? 8'd0 : s_wcnt;
 
   always_ff @(posedge spi_s_sclk or negedge rst_n) begin
     if (!rst_n) begin
-      s_mosi    <= 32'd0;
-      s_miso    <= 32'd0;
-      s_rx_word <= 32'd0;
-      s_wd_idx  <= 8'd0;
-      s_lat_idx <= 8'd0;
-      s_wd_req  <= 1'b0;
-      s_lat_req <= 1'b0;
+      s_pos        <= 5'd0;
+      s_wcnt       <= 8'd0;
+      s_frame_seen <= 1'b0;
+      s_load_miso  <= 1'b0;
+      s_mosi       <= 32'd0;
+      s_rx_word    <= 32'd0;
+      s_wd_idx     <= 8'd0;
+      s_wd_req     <= 1'b0;
     end else if (s_active) begin
       s_mosi <= {s_mosi[30:0], spi_s_mosi};
-      if (!s_started || s_latch_next) begin
+      if (s_new_frame) s_frame_seen <= c_frame_tog;
+      if (s_pos_cur == 5'd31) begin
+        s_rx_word   <= {s_mosi[30:0], spi_s_mosi};
+        s_wd_idx    <= s_wcnt_cur;
+        s_wd_req    <= ~s_wd_req;
+        s_wcnt      <= s_wcnt_cur + 8'd1;
+        s_pos       <= 5'd0;
+        s_load_miso <= 1'b1;
+      end else begin
+        s_wcnt      <= s_wcnt_cur;
+        s_pos       <= s_pos_cur + 5'd1;
+        s_load_miso <= 1'b0;
+      end
+    end else begin
+      // Free-running sclk while cs_n is high: clear frame counters immediately
+      s_pos       <= 5'd0;
+      s_wcnt      <= 8'd0;
+      s_load_miso <= 1'b0;
+    end
+  end
+
+  always_ff @(negedge spi_s_sclk or negedge rst_n) begin
+    if (!rst_n) begin
+      s_miso    <= 32'd0;
+      s_lat_idx <= 8'd0;
+      s_lat_req <= 1'b0;
+    end else if (s_active) begin
+      if (s_new_frame) begin
+        // New frame not yet started on posedge: keep word 0 MISO clean 0
+        // and never fire a stale s_lat_req from the previous frame.
+        s_miso <= 32'd0;
+      end else if (s_load_miso) begin
         s_miso    <= xc_word;
         s_lat_idx <= s_wcnt;
         s_lat_req <= ~s_lat_req;
-      end else if (s_pos == 5'd30) begin
-        s_miso    <= {s_miso[30:0], 1'b0};
-        s_rx_word <= {s_mosi[30:0], spi_s_mosi};
-        s_wd_idx  <= s_wcnt;
-        s_wd_req  <= ~s_wd_req;
       end else begin
         s_miso <= {s_miso[30:0], 1'b0};
       end
+    end else begin
+      s_miso <= 32'd0;
     end
   end
-  /* verilator lint_on SYNCASYNCNET */
 
   assign spi_s_miso    = s_miso[31];
   assign spi_s_miso_oe = s_active;
@@ -208,13 +215,14 @@ module net_ni #(
   assign cfg_rdata  = {id_board, id_rank};
   assign ctrl_rdata = {31'b0, net_enable};
 
-  // Toggle + cs_n synchronizers
-  logic [1:0] wd_sync, lat_sync;
+  // Toggle + cs_n + frame-seen synchronizers
+  logic [1:0] wd_sync, lat_sync, seen_sync;
   logic       wd_last, lat_last;
   wire        wd_evt  = (wd_sync[1]  != wd_last);
   wire        lat_evt = (lat_sync[1] != lat_last);
   logic [1:0] cs_sync;
   logic       cs_last;
+  logic       fr_end_d;
   wire        fr_start = cs_last  && !cs_sync[1];   // falling edge
   wire        fr_end   = !cs_last &&  cs_sync[1];   // rising edge
 
@@ -325,7 +333,9 @@ module net_ni #(
     if (!rst_n) begin
       wd_sync <= 2'b00;   wd_last <= 1'b0;
       lat_sync <= 2'b00;  lat_last <= 1'b0;
+      seen_sync <= 2'b00;
       cs_sync <= 2'b11;   cs_last <= 1'b1;
+      fr_end_d <= 1'b0;   c_frame_tog <= 1'b0;
       xc_word <= 32'd0;
       op_active <= 1'b0;  fr_valid <= 1'b0;  op <= 2'd0;
       w_len <= 10'd0;     w_msk <= 4'h0;
@@ -345,10 +355,13 @@ module net_ni #(
       cleanup_done_q <= 1'b0;
     end else begin
       // ------------------------------------------------------------
-      // Frame edges (2FF-synced cs_n)
+      // Frame edges (2FF-synced cs_n) + synchronous frame-epoch arm
       // ------------------------------------------------------------
-      cs_sync <= {cs_sync[0], spi_s_cs_n};
-      cs_last <= cs_sync[1];
+      cs_sync   <= {cs_sync[0], spi_s_cs_n};
+      cs_last   <= cs_sync[1];
+      seen_sync <= {seen_sync[0], s_frame_seen};
+      fr_end_d  <= fr_end;
+      if (fr_end_d && cs_sync[1]) c_frame_tog <= ~seen_sync[1];
       if (fr_start) begin
         fr_valid <= 1'b0;
       end

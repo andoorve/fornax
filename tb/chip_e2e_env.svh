@@ -257,7 +257,8 @@
   end
 
   // ------------------------------------------------------------------
-  // Host SPI mailbox BFM (4-chip-clk low phase, safe for 3-FF sync)
+  // Host SPI mailbox BFM: symmetric 48-bit (6-byte) Mode-0 frames
+  // ({RnW, addr[6:0], 8'h00, data[31:0]}), detuned sclk near chip clk.
   // ------------------------------------------------------------------
   localparam logic [6:0] REG_ID     = 7'h00;
   localparam logic [6:0] REG_STATUS = 7'h04;
@@ -276,29 +277,29 @@
       input  logic [31:0] wdata,
       output logic [31:0] rdata
   );
-    logic [39:0] bits;
+    logic [47:0] bits;
     int k;
-    real t_clk;
+    real t_clk, t_half;
     begin
-      t_clk = 2.0 * CHIP_CLK_HALF_NS;
-      bits  = {rnw, addr, wdata};
-      rdata = 32'h0;
+      t_clk  = 2.0 * CHIP_CLK_HALF_NS;
+      t_half = CHIP_CLK_HALF_NS * 1.05;  // detuned ~38.1 MHz @ 40 MHz clk (23.8 MHz @ 25 MHz GLS)
+      bits   = {rnw, addr, 8'h00, wdata};
+      rdata  = 32'h0;
       @(negedge clk);
       mb_cs_n = 1'b0;
-      #(4.0 * t_clk);
-      for (k = 39; k >= 0; k--) begin
-        mb_mosi = bits[k];
-        #(2.0 * t_clk);
-        mb_sclk = 1'b1;
-        #2;
+      mb_mosi = bits[47];
+      #(t_half);
+      for (k = 47; k >= 0; k--) begin
+        mb_sclk = 1'b1;   // rising edge: chip samples mosi / host samples miso
         if (k < 32) rdata = {rdata[30:0], mb_miso};
-        #(3.0 * t_clk);
-        mb_sclk = 1'b0;
-        #(4.0 * t_clk);  // >= 4 chip clocks low (3-FF sync safe)
+        #(t_half);
+        mb_sclk = 1'b0;   // falling edge: chip launches next miso bit
+        mb_mosi = (k > 0) ? bits[k-1] : 1'b0;
+        #(t_half);
       end
       mb_cs_n = 1'b1;
       mb_mosi = 1'b0;
-      #(5.0 * t_clk);
+      #(5.0 * t_clk);     // >= 4 chip clocks between frames
     end
   endtask
 
@@ -309,6 +310,17 @@
 
   task automatic rd_reg(input logic [6:0] addr, output logic [31:0] val);
     spi_frame(1'b1, addr, 32'h0, val);
+  endtask
+
+  // Issue CMD_READ and wait for initial SDRAM word-0 prefetch (covers row-miss
+  // + refresh; subsequent words in a multi-word read overlap automatically).
+  task automatic start_read(input logic [31:0] word_addr, input logic [31:0] nwords);
+    begin
+      wr_reg(REG_ARG0, word_addr);
+      wr_reg(REG_ARG1, nwords);
+      wr_reg(REG_CMD,  32'h03);
+      repeat (32) @(posedge clk);
+    end
   endtask
 
   task automatic chk(input string what, input logic [31:0] got, input logic [31:0] expc);
@@ -391,14 +403,10 @@
       chk($sformatf("RUN %0d: SPI WRITE idle + ERR == 0", rnum), {23'b0, sr[15:8], sr[0]}, 32'd0);
 
       // Verify program header & last word readback via SPI CMD_READ
-      wr_reg(REG_ARG0, 32'h0);
-      wr_reg(REG_ARG1, 32'd1);
-      wr_reg(REG_CMD,  32'h03);
+      start_read(32'h0, 32'd1);
       rd_reg(REG_DATA, rw);
       chk($sformatf("RUN %0d: prog[0] SPI readback", rnum), rw, prog[0]);
-      wr_reg(REG_ARG0, pw[31:0] - 32'd1);
-      wr_reg(REG_ARG1, 32'd1);
-      wr_reg(REG_CMD,  32'h03);
+      start_read(pw[31:0] - 32'd1, 32'd1);
       rd_reg(REG_DATA, rw);
       chk($sformatf("RUN %0d: prog[last] SPI readback", rnum), rw, prog[pw - 1]);
     end
@@ -441,7 +449,7 @@
     exp_fpu[2] = 32'h4020_0000;  //  2.5f
     exp_fpu[3] = 32'h4080_0000;  //  4.0f
 
-    if (!$value$plusargs("MAX_POLLS=%d", max_polls)) max_polls = 2000;
+    if (!$value$plusargs("MAX_POLLS=%d", max_polls)) max_polls = 5000;
     if (!$value$plusargs("DUMP_WORDS=%d", dump_words)) dump_words = MAX_PROG;
     if (dump_words > MAX_PROG) dump_words = MAX_PROG;
 
@@ -475,7 +483,7 @@
     // 2. Poll STATUS.MEM_RDY (real 200us SDRAM power-up init!)
     polls = 0;
     rval = 32'h0;
-    while (rval[2] !== 1'b1 && polls < 400) begin
+    while (rval[2] !== 1'b1 && polls < 1000) begin
       rd_reg(REG_STATUS, rval);
       polls = polls + 1;
     end
@@ -571,9 +579,7 @@
 
         // Host SPI CMD_READ verification of a word written by this run
         if (have_diff) begin
-          wr_reg(REG_ARG0, first_diff_addr);
-          wr_reg(REG_ARG1, 32'd1);
-          wr_reg(REG_CMD,  32'h03);
+          start_read(first_diff_addr, 32'd1);
           rd_reg(REG_DATA, rword);
           chk($sformatf("RUN %0d: host SPI CMD_READ back word @ 0x%06x",
                         run_idx + 1, first_diff_addr), rword, first_diff_val);
@@ -622,9 +628,7 @@
       chk("RUN 1: CORES_RUN == 0 & DONE == 0 after HALT", {30'b0, rval[3], rval[1]}, 32'd0);
 
       for (cc = 0; cc < 4; cc++) begin
-        wr_reg(REG_ARG0, (cc << 19) | 32'h100);
-        wr_reg(REG_ARG1, 32'd7);
-        wr_reg(REG_CMD,  32'h03);
+        start_read((cc << 19) | 32'h100, 32'd7);
         rd_reg(REG_DATA, rword);
         chk($sformatf("c%0d w0 SMEM b2b+SBS", cc), rword, 32'h00A0_1010 + cc * 32'h0001_0101);
         rd_reg(REG_DATA, rword);
@@ -658,9 +662,7 @@
       end
       chk("RUN 2: STATUS.DONE == 1", {31'b0, rval[3]}, 32'd1);
       wr_reg(REG_CMD, 32'h05);   // CMD_HALT
-      wr_reg(REG_ARG0, 32'h100);
-      wr_reg(REG_ARG1, 32'd1);
-      wr_reg(REG_CMD,  32'h03);
+      start_read(32'h100, 32'd1);
       rd_reg(REG_DATA, rword);
       chk("RUN 2: c0 w0 recomputed", rword, 32'h00A0_1010);
       chk("RUN 2: spi_mport loopback count == 2", net_loopback_cnt[31:0], 32'd2);

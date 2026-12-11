@@ -170,10 +170,11 @@ module chip_top #(
         .PD     (1'b0)
     );
 
+    // Schmitt-trigger input pads (all 6 SPI inputs: mailbox + NET switch)
     generate
     for (genvar i=0; i<NUM_INPUT_PADS; i++) begin : inputs
         (* keep *)
-        `gf180mcu_xxx_io__in_c pad (
+        `gf180mcu_xxx_io__in_s pad (
             `ifdef USE_POWER_PINS
             .DVDD   (DVDD),
             .DVSS   (DVSS),

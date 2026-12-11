@@ -33,7 +33,7 @@
   │            │ ready(1x)  │ (clk_div_en == 0)   │        ▲         └────────────┘
   │            │            └─────────────────────┘        │ mb_sd_*
   │            │                                     ┌─────┴──────┐
-  │            │  net_req   ┌─────────────────────┐  │  mailbox   │◄── spi_slave ◄─► in[2:0], bi[46]
+  │            │  net_req   ┌─────────────────────┐  │  mailbox   │◄── spi_slave (clk & sclk) ◄─► in[2:0], bi[46]
   │            ├───────────►│ 1:2 NET Bridge      │  │  (2x clk)  │
   │            │◄───────────┤ midpoint staging    │  └─────┬──────┘
   │            │ net_resp   └─────────┬───────────┘        │ host_we/sel

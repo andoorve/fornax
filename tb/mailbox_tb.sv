@@ -158,43 +158,45 @@ module mailbox_tb;
         last_net_wdata <= mb_net_wdata;
       end
       if (u_mailbox.fifo_push && u_mailbox.fifo_pop) saw_push_pop <= 1'b1;
-      if (cs_n && mb_miso_oe && u_spi.csn_q[2]) miso_oe_bad <= 1'b1;
+      if (cs_n && mb_miso_oe) miso_oe_bad <= 1'b1;
     end
   end
 
-  // One 40-bit frame. Returns the data field shifted in from miso.
-  // Timing contract (HOST_IF.md §2): with 3-FF sync, sclk low phase >= 4
-  // chip clocks (80 ns at 50 MHz). Here: mosi setup 40, high 62, low 120 ns.
+  // One symmetric 48-bit (6-byte) Mode-0 frame: {RnW, addr[6:0], 8'h00, data[31:0]}.
+  // Runs sclk directly near clk (~48.5 MHz detuned vs 50 MHz clk); cs_n stays
+  // high >= 4 clk cycles between frames.
   task automatic spi_frame(
       input  logic        rnw,
       input  logic [ 6:0] addr,
       input  logic [31:0] wdata,
       output logic [31:0] rdata
   );
-    logic [39:0] bits;
+    logic [47:0] bits;
     int k;
     begin
-      bits = {rnw, addr, wdata};
+      bits  = {rnw, addr, 8'h00, wdata};
+      rdata = 32'h0;
       @(negedge clk);
       cs_n = 1'b0;
-      #80;           // cs setup
-      for (k = 39; k >= 0; k--) begin
-        mosi = bits[k];
-        #40;
-        sclk = 1'b1;   // rising edge: chip samples mosi / host samples miso
-        #2;
+      mosi = bits[47];
+      #10.3;         // cs/mosi setup before first rising edge
+      for (k = 47; k >= 0; k--) begin
+        sclk = 1'b1; // rising edge: chip samples mosi / host samples miso
         if (k < 32) begin
           rdata = {rdata[30:0], miso};
           if (rnw && !mb_miso_oe) miso_oe_bad = 1'b1;
           if (!rnw && mb_miso_oe) miso_oe_bad = 1'b1;
+        end else if (mb_miso_oe) begin
+          miso_oe_bad = 1'b1;
         end
-        #60;
-        sclk = 1'b0;   // falling edge: chip shifts miso
-        #80;
+        #10.3;
+        sclk = 1'b0; // falling edge: chip launches next miso bit
+        mosi = (k > 0) ? bits[k-1] : 1'b0;
+        #10.3;
       end
       cs_n = 1'b1;
       mosi = 1'b0;
-      #100;          // >= 4 chip clocks between frames
+      #100;          // >= 4 chip clocks between frames (50 MHz -> 80ns min)
     end
   endtask
 
@@ -221,13 +223,15 @@ module mailbox_tb;
   // ------------------------------------------------------------------
   logic [31:0] rval;
   logic [31:0] w0, w1, w2;
-  logic [39:0] frame_bits;  // module-scope frame for inline hand-built frames
 
   initial begin
     $dumpfile("tb/mailbox_tb.vcd");
     $dumpvars(0, mailbox_tb);
     $display("--- Running mailbox_tb ---");
 
+    rst_n = 1'b1;
+    #1;
+    rst_n = 1'b0;
     repeat (4) @(negedge clk);
     rst_n = 1'b1;
     repeat (4) @(negedge clk);
@@ -259,6 +263,7 @@ module mailbox_tb;
     wr_reg(REG_DATA, w0);
     wr_reg(REG_DATA, w1);
     wr_reg(REG_DATA, w2);
+    repeat (4) @(negedge clk);
     check(mb_busy == 1'b0, "WRITE completed (busy clear)");
     check(mem[32'h40] == w0 && mem[32'h41] == w1 && mem[32'h42] == w2,
           "SDRAM holds written words");
@@ -327,13 +332,14 @@ module mailbox_tb;
     wr_reg(REG_ARG1, 32'd2);
     wr_reg(REG_CMD,  32'h02);
     begin
-      // send half a DATA frame then raise cs_n
+      // send half a 48-bit DATA frame then raise cs_n
       @(negedge clk); cs_n = 1'b0;
-      #80;
-      for (int i = 39; i >= 20; i--) begin
+      #10.3;
+      for (int i = 47; i >= 24; i--) begin
         mosi = i[0];  // dummy bits
-        #40; sclk = 1'b1; #60; sclk = 1'b0; #80;
+        #10.3; sclk = 1'b1; #10.3; sclk = 1'b0;
       end
+      #10.3;
       cs_n = 1'b1; mosi = 1'b0;
       #100;
     end
@@ -347,6 +353,7 @@ module mailbox_tb;
     wr_reg(REG_ARG1, 32'd1);
     wr_reg(REG_CMD,  32'h02);
     wr_reg(REG_DATA, 32'hBBBB_0001);
+    repeat (4) @(negedge clk);
     check(mb_busy == 1'b0, "re-issued WRITE completes");
     check(mem[32'h60] == 32'hBBBB_0001, "re-issued WRITE stores word");
 
@@ -452,11 +459,11 @@ module mailbox_tb;
           wr_reg(REG_DATA, 32'hCAFE_0002);
         end
         begin
-          // Release stall right before the posedge where bit 39's sclk_rise
-          // is sampled: at that posedge sd_ready clears sd_valid<=0 AND
-          // frame_done_o<=1 simultaneously -> next posedge has fifo_push && fifo_pop!
+          // Release stall right before the posedge where done_evt fires:
+          // at that posedge sd_ready clears sd_valid<=0 AND frame_done_o<=1
+          // simultaneously -> next posedge has fifo_push && fifo_pop!
           @(negedge clk);
-          while (!(u_spi.sclk_rise && u_spi.bit_cnt == 6'd39)) @(negedge clk);
+          while (!u_spi.done_evt) @(negedge clk);
           sd_stall = 1'b0;
         end
       join
@@ -506,6 +513,7 @@ module mailbox_tb;
     wr_reg(REG_CMD,  32'h02);
     wr_reg(REG_DATA, 32'hC0DE_0001);
     wr_reg(REG_DATA, 32'hC0DE_0002);
+    repeat (4) @(negedge clk);
     check(mb_busy == 1'b0, "15d: fresh WRITE after abort completes");
     check(mem[32'hC0] == 32'hC0DE_0001 && mem[32'hC1] == 32'hC0DE_0002,
           "15d: fresh words at NEW addresses (no stale FIFO replay)");
@@ -554,43 +562,79 @@ module mailbox_tb;
     check(rval == 32'h1234_5678, "15g: prefetched word served after drain");
     wr_reg(REG_CMD, 32'h01);
 
-    // 15h. overlong (48-clock) frame: frame_done_o MUST pulse exactly ONCE
+    // 15h. overlong (56-clock > 48-bit) frame: frame_done_o MUST pulse ONCE
     fdone_cnt = 0;
     @(negedge clk); cs_n = 1'b0;
-    #80;
-    for (i = 47; i >= 0; i--) begin
-      mosi = 1'b0;
-      #40; sclk = 1'b1; #60; sclk = 1'b0; #80;
+    mosi = 1'b0;
+    #10.3;
+    for (i = 55; i >= 0; i--) begin
+      sclk = 1'b1; #10.3; sclk = 1'b0; #10.3;
     end
     cs_n = 1'b1; mosi = 1'b0;
     #100;
-    check(fdone_cnt == 1, $sformatf("15h: 48-clk frame fires frame_done once (got %0d)", fdone_cnt));
-    check(mb_busy == 1'b0, "15h: overlong 48-clock frame leaves mailbox idle");
+    check(fdone_cnt == 1, $sformatf("15h: 56-clk frame fires frame_done once (got %0d)", fdone_cnt));
+    check(mb_busy == 1'b0, "15h: overlong 56-clock frame leaves mailbox idle");
 
-    // 15i. Async SCLK phase sweep across 0..18ns at 4-clk (80ns) low phase
+    // 15i. Fast async SCLK phase sweep (0..18ns, ~48.5 MHz detuned) +
+    //      back-to-back multi-word CMD_READ overlap with SDRAM latency +
+    //      empty cs_n pulse / aborted read recovery
     for (int ph = 0; ph <= 18; ph = ph + 3) begin
-      logic [39:0] pbits;
+      logic [47:0] pbits;
       logic [31:0] prd;
-      pbits = {1'b1, REG_ID, 32'h0};
+      pbits = {1'b1, REG_ID, 8'h00, 32'h0};
       prd   = 32'h0;
       @(negedge clk);
       #(ph);
       cs_n = 1'b0;
-      #80;
-      for (int b = 39; b >= 0; b--) begin
-        mosi = pbits[b];
-        #20;
+      mosi = pbits[47];
+      #10.3;
+      for (int b = 47; b >= 0; b--) begin
         sclk = 1'b1;
-        #2;
         if (b < 32) prd = {prd[30:0], miso};
-        #78;
+        #10.3;
         sclk = 1'b0;
-        #80;  // 4 chip clocks low (80ns @ 50 MHz)
+        mosi = (b > 0) ? pbits[b-1] : 1'b0;
+        #10.3;
       end
       cs_n = 1'b1; mosi = 1'b0;
       #100;
       check(prd == ID_VAL, $sformatf("15i: phase=%0dns ID readback (got %h)", ph, prd));
     end
+
+    // 15j. Back-to-back fast CMD_READ with sd_lat=25 (verifies byte8 prefetch overlap)
+    sd_lat = 25;
+    mem[32'hE0] = 32'h1111_AAAA;
+    mem[32'hE1] = 32'h2222_BBBB;
+    mem[32'hE2] = 32'h3333_CCCC;
+    wr_reg(REG_ARG0, 32'hE0);
+    wr_reg(REG_ARG1, 32'd3);
+    wr_reg(REG_CMD,  32'h03);
+    repeat (35) @(negedge clk);  // initial word-0 prefetch
+    rd_reg(REG_DATA, w0);
+    rd_reg(REG_DATA, w1);
+    rd_reg(REG_DATA, w2);
+    sd_lat = 0;
+    rd_reg(REG_STATUS, rval);
+    check(w0 == 32'h1111_AAAA && w1 == 32'h2222_BBBB && w2 == 32'h3333_CCCC &&
+          rval[15:8] == 8'h00 && !mb_busy,
+          $sformatf("15j: fast b2b CMD_READ overlap (%h %h %h err=%h)", w0, w1, w2, rval[15:8]));
+
+    // 15k. Empty cs_n pulse + aborted mid-read recovery (no miso_oe leak)
+    @(negedge clk); cs_n = 1'b0; #100; cs_n = 1'b1; #100;
+    begin
+      logic [47:0] abits;
+      abits = {1'b1, REG_ID, 8'h00, 32'h0};
+      @(negedge clk); cs_n = 1'b0; mosi = abits[47]; #10.3;
+      for (int b = 47; b >= 28; b--) begin
+        sclk = 1'b1; #10.3; sclk = 1'b0;
+        mosi = abits[b-1]; #10.3;
+      end
+      cs_n = 1'b1; mosi = 1'b0; #100;
+    end
+    wr_reg(REG_ARG0, 32'h0000_0123);
+    rd_reg(REG_ARG0, rval);
+    check(rval == 32'h0000_0123 && !miso_oe_bad,
+          "15k: clean write/read & no miso_oe leak after empty cs_n + aborted read");
 
     if (errors == 0) $display("mailbox_tb: ALL PASS");
     else begin

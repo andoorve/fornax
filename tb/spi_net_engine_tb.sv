@@ -102,23 +102,22 @@ module spi_net_engine_tb;
         cs_n = 1'b0;
         mosi = drv_bits[31];          // word 0 bit 31
       end
-      for (n = 1; n <= 32*nwords; n++) begin
-        @(negedge sclk);
-        w = (n-1) / 32;
-        b = 31 - ((n-1) % 32);
-        cap_bits[32*w + b] = miso;
+      for (n = 0; n < 32*nwords; n++) begin
+        @(posedge sclk);
         w = n / 32;
         b = 31 - (n % 32);
+        cap_bits[32*w + b] = miso;
+        @(negedge sclk);
+        w = (n + 1) / 32;
+        b = 31 - ((n + 1) % 32);
         mosi = (w < nwords) ? drv_bits[32*w + b] : 1'b0;
       end
       cs_n = 1'b1;
       mosi = 1'b0;
       if (sclk_gated) begin
         sclk_run = 1'b0;
-        #(4 * sclk_half);
-      end else begin
-        repeat (2) @(negedge sclk);
       end
+      repeat (5) @(posedge clk);
       cap_words = nwords;
     end
   endtask
@@ -558,6 +557,36 @@ module spi_net_engine_tb;
       k = 16'hFFFF;  k = crc_step32(k, 32'hDEADBEEF);
       k = crc_step32(k, 32'hCAFEBABE);
       chk("crc16 KAT (deadbeefcafebabe -> 0x07BA)", {16'h0, k}, 32'h07BA);
+    end
+
+    // ------------------------------------------------------------------
+    // 17. Synchronous frame-epoch recovery: empty cs_n pulse + mid-word
+    //     abort (13 bits) followed by clean OP_POLL (both gated & free sclk)
+    // ------------------------------------------------------------------
+    begin
+      // Empty cs_n pulse (no sclk edges while cs_n low)
+      sclk_gated = 1'b1;
+      sclk_run   = 1'b0;
+      repeat (4) @(posedge clk);
+      cs_n = 1'b0;
+      repeat (5) @(posedge clk);
+      cs_n = 1'b1;
+      repeat (5) @(posedge clk);
+      // 13-bit mid-word abort (non-word-aligned!)
+      cs_n = 1'b0;
+      mosi = 1'b1;
+      #(sclk_half);
+      sclk_run = 1'b1;
+      repeat (13) @(negedge sclk);
+      sclk_run = 1'b0;
+      cs_n = 1'b1;
+      mosi = 1'b0;
+      repeat (5) @(posedge clk);
+      // Next OP_POLL must still align at word 0 bit 31 and read clean status
+      spi_frame(2'd0, 3, '0);
+      cw = cap_word(2);
+      chk("epoch_recov: link_ok & enable after abort", cw[18:17], 2'b11);
+      sclk_gated = 1'b0;
     end
 
     $display("spi_net_engine_tb: %0d errors", errors);

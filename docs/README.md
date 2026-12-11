@@ -19,7 +19,7 @@ The chip is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF1
                           │  clk (2x) ──► ICG (icgtp_4) ──► clk_cpu   │
                           │                                           │
    Host SPI pads ◄───────►│ spi_slave ─► mailbox ───┐                 │
-   (in[2:0], bi[46])      │   (2x clk)              │ SDRAM mux       │
+   (in[2:0], bi[46])      │ (sclk/2x)               │ SDRAM mux       │
                           │                         ▼                 │
    SDRAM pads ◄──────────►│  sdram_ctrl (2x) ◄── 1:2 bridge ◄──┐      │
    (bi[42:0])             │                                    │      │

@@ -20,15 +20,15 @@ Connects the 4 cores on a chip to an off-chip SPI network switch (`switch/spi_mp
 ```
   Switch SPI Master (in[5:3], bi[47])             Chip 2x clk Domain
   ┌─────────────────────────────────┐             ┌──────────────────────────────────────┐
-  │  spi_s_sclk domain (word pump)  │  2-FF sync  │                                      │
+  │  spi_s_sclk domain (Mode 0)     │  2-FF sync  │                                      │
   │  s_mosi[31:0] ─► s_rx_word ─────┼────────────►│ Link Engine (OP_POLL / OP_READ /     │
   │  s_wcnt/pos   ─► s_wd_idx       │  s_wd_req   │              OP_WRITE / OP_CFG)      │
-  │                 (toggle @ b30)  │  (toggle)   │   • CRC-16/CCITT-FALSE on OP_READ    │
+  │                 (toggle @ b31)  │  (toggle)   │   • CRC-16/CCITT-FALSE on OP_READ    │
   │                                 │             │   • RR picker (rr_ptr) + 16-clk age  │
   │  s_miso[31:0] ◄─ xc_word ◄──────┼─────────────┤   • Multicast RX commit (w_msk[3:0]) │
-  │  spi_s_miso_oe = !spi_s_cs_n    │  s_lat_req  └──────────┬────────────────▲──────────┘
-  │  (async frame rst on cs_n=1)    │  (toggle)              │ RX queues      │ TX bufs
-  └─────────────────────────────────┘                        ▼                │
+  │    (negedge launched)           │  s_lat_req  └──────────┬────────────────▲──────────┘
+  │  s_frame_seen ◄─ c_frame_tog ◄──┼─────────────┤ cs_sync  │ RX queues      │ TX bufs
+  └─────────────────────────────────┘             │          ▼                │
                                                   ┌──────────────────────────────────────┐
   From mailbox sideband (host_we/sel) ───────────►│ 4x q_buf[0..7]     4x t_buf[0..7]    │
   From datapath NET bridge (core_req/id/we/addr) ►│ NET_ID, NET_STATUS, NET_TX/RX, CTRL  │
@@ -39,12 +39,13 @@ Connects the 4 cores on a chip to an off-chip SPI network switch (`switch/spi_mp
 
 ## 3. Two-Clock CDC (`spi_s_sclk` ↔ `clk`)
 
-Rather than oversampling every SPI bit (which limits `sclk` to `< clk/4`), `net_ni.sv` shifts full 32-bit words directly in the `spi_s_sclk` domain (allowing `sclk` near `clk`, detuned, slow, or frame-gated) and crosses **whole words** via 2-FF toggle handshakes (toggling at most once per 32 `sclk` cycles):
+Rather than oversampling every SPI bit (which limits `sclk` to `< clk/4`), `net_ni.sv` implements standard **SPI Mode 0** (MOSI sampled on `posedge spi_s_sclk`, MISO launched/shifted on `negedge spi_s_sclk`) directly in the `spi_s_sclk` domain (allowing `sclk` near `clk`, detuned, slow, or frame-gated) and crosses **whole words** via 2-FF toggle handshakes (toggling at most once per 32 `sclk` cycles):
 
-- **Switch → Chip (`s_wd_req`):** At bit 30 of each word, `sclk` snapshots `{s_mosi[30:0], spi_s_mosi}` into `s_rx_word`, saves `s_wd_idx <= s_wcnt`, and toggles `s_wd_req`. `clk` detects `wd_evt = (wd_sync[1] != wd_last)` and reads `s_rx_word` directly (quasi-static for 32 `sclk` cycles).
-- **Chip → Switch (`s_lat_req`):** At word start (`!s_started || s_latch_next`), `sclk` latches `xc_word` into `s_miso`, saves `s_lat_idx <= s_wcnt`, and toggles `s_lat_req`. `clk` sees `lat_evt` and loads the next word into `xc_word` 32 `sclk` cycles before `sclk` needs it.
-- **Split reset for frame-gated SPI:**
-  - Frame counters (`s_started`, `s_latch_next`, `s_pos`, `s_wcnt`) reset asynchronously whenever `spi_s_cs_n` is high (`s_frame_rst_n = rst_n && !spi_s_cs_n`) so stopped-between-frames clocks reset cleanly.
+- **Switch → Chip (`s_wd_req`):** At bit 31 (`s_pos_cur == 5'd31`) `posedge`, `sclk` snapshots `{s_mosi[30:0], spi_s_mosi}` into `s_rx_word`, saves `s_wd_idx <= s_wcnt_cur`, arms `s_load_miso <= 1'b1`, and toggles `s_wd_req`. `clk` detects `wd_evt = (wd_sync[1] != wd_last)` and reads `s_rx_word` directly (quasi-static for 32 `sclk` cycles).
+- **Chip → Switch (`s_lat_req`):** On the immediately following `negedge spi_s_sclk` (`s_load_miso == 1`), `sclk` latches `xc_word` into `s_miso` (putting bit 31 on `spi_s_miso` half a cycle before the next word's bit-31 rising edge), saves `s_lat_idx <= s_wcnt`, and toggles `s_lat_req`. `clk` sees `lat_evt` and loads the next word into `xc_word` 32 `sclk` cycles before `sclk` needs it.
+- **Synchronous frame-epoch reset (no async `cs_n` reset):**
+  - On `spi_s_cs_n` rising (`fr_end`, delayed 1 `clk` to `fr_end_d && cs_sync[1]` so `seen_sync` reflects even a 1-bit aborted frame), `clk` sets `c_frame_tog <= ~seen_sync[1]` (immune to empty `cs_n` pulses).
+  - At the first `posedge spi_s_sclk` of the next frame (`s_new_frame = (c_frame_tog != s_frame_seen)`), `s_pos_cur` and `s_wcnt_cur` reset synchronously to `0` and `s_frame_seen <= c_frame_tog` — working identically for frame-gated and free-running `sclk` (`cs_n` high `>= 4 clk` cycles between frames; `switch/spi_mport.sv` enforces a 5-cycle `cs_gap`). Free-running `sclk` also clears frame counters immediately while `!s_active`.
   - Handoff registers (`s_rx_word`, `s_wd_idx`, `s_wd_req`, `s_lat_req`) reset **only** on `!rst_n`, so `clk` can still safely read the final word of `OP_WRITE`/`OP_CFG` even if `cs_n` rises right after bit 31 (keyed on `fr_valid` rather than `op_active`).
 
 ---
@@ -88,13 +89,13 @@ When `quiesce_i` asserts and the core port is idle, `net_ni` clears all RX queue
 
 ## 6. Verification
 
-- **`tb/spi_net_engine_tb.sv`** (16 directed unit tests against a multi-mode switch BFM):
+- **`tb/spi_net_engine_tb.sv`** (17 directed unit tests against a standard Mode-0 multi-mode switch BFM):
   1. `OP_CFG` (`NET_ID`, `LINK_OK`, `LINK_ERRS`), `ENABLE = 0` gating TX/RX, `ENABLE 0→1` clearing `LINK_ERRS`.
   2. Full `OP_POLL` + `OP_READ` (`LEN = 0, 1, 2, 6`) + bit-exact CRC-16/CCITT-FALSE checks (plus known-answer vectors `"1234" → 0x5349`, `"12345678" → 0xA12B`, `0xDEADBEEFCAFEBABE → 0x07BA`).
   3. Multicast `OP_WRITE` (`mask = 4'b0011`), core pop & `RX_AVAIL` clearing.
   4. Round-robin fairness + non-zero MOSI on `OP_READ`'s CRC word (regression proving no spurious CMD re-decode) + `LOC_ARB_AGE` debounce check.
   5. `s_null` `OP_READ` preserving an unrelated core's partial TX buffer.
   6. **Slow `sclk` (10 MHz < `clk/2`)** + **fast core RX pop during slow CRC word** (proving `w_committed` prevents duplicate commit on `fr_end`) + **frame-gated `sclk`** (stopped between frames).
-  7. Bad-MAGIC and `LEN > MAXP` `OP_WRITE` rejection, `LINK_OK = 0` blocking, mid-frame aborted `OP_WRITE` atomicity, bad-LEN TX word 0 ignored, re-push word 0 restart, over-read desync/resync, and `quiesce_i` cleanup.
+  7. Bad-MAGIC and `LEN > MAXP` `OP_WRITE` rejection, `LINK_OK = 0` blocking, mid-frame aborted `OP_WRITE` atomicity, bad-LEN TX word 0 ignored, re-push word 0 restart, over-read desync/resync, `quiesce_i` cleanup, and **Test 17: empty `cs_n` pulse + 13-bit mid-word abort recovery** (verifying `c_frame_tog` epoch resync).
 - **`tb/spi_mport_ni_tb.sv`:** Connects real `switch/spi_mport.sv` (switch-side SPI master) directly to `src/net_ni.sv` on detuned (`~48.8 MHz`) and slow (`20 MHz`) clocks across all 4 link ops, `LEN = 0/1/2/6`, RR, CRC-16, and `ENABLE` gating.
 - **`tb/chip_quiescence_tb.sv` & `tb/chip_e2e_tb.sv`:** Full-chip quiescence and live core-0-to-core-3 loopback over real `input[5:3]` + `bidir[47]` pads via `spi_mport.sv`.

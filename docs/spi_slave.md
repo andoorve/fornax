@@ -1,23 +1,23 @@
-# `spi_slave.sv` — Host SPI Slave (Mode 0, 40-Bit Frames)
+# `spi_slave.sv` — Host SPI Slave (Mode 0, 48-Bit Symmetric Frames)
 
 **Source file:** `src/spi_slave.sv`
-**Clock domain:** `clk` (2× chip clock; oversamples asynchronous `sclk_i`, `mosi_i`, `cs_n_i`)
+**Clock domains:** `sclk_i` (host SPI clock) and `clk` (2× chip clock)
 
 ---
 
 ## 1. Purpose
 
-Provides the physical SPI transport for the host mailbox (`mailbox.sv`). Uses **SPI Mode 0** (`CPOL = 0`, `CPHA = 0`, MSB-first) with fixed **40-bit frames**:
+Provides the physical SPI transport for the host mailbox (`mailbox.sv`). Uses standard **SPI Mode 0** (`CPOL = 0`, `CPHA = 0`, MSB-first; MOSI sampled on `posedge sclk_i`, MISO launched/shifted on `negedge sclk_i`) with symmetric **48-bit (6-byte) frames** for both reads and writes:
 
 ```
-Bit:   39     38 ....... 32     31 ....................... 0
-     ┌─────┬──────────────────┬──────────────────────────────┐
-MOSI │ RnW │  cmd_addr[6:0]   │     write data [31:0]        │
-     ├─────┴──────────────────┼──────────────────────────────┤
-MISO │    (hi-Z, oe = 0)      │     read data  [31:0] (oe=1) │
-     └────────────────────────┴──────────────────────────────┘
-                              ▲                              ▲
-                          byte8_o (bit 7)             frame_done_o (bit 39)
+Bit:   47     46 ....... 40     39 ....... 32     31 ....................... 0
+     ┌─────┬──────────────────┬─────────────────┬──────────────────────────────┐
+MOSI │ RnW │  cmd_addr[6:0]   │   pad (0x00)    │     write data [31:0]        │
+     ├─────┴──────────────────┼─────────────────┼──────────────────────────────┤
+MISO │    (hi-Z, oe = 0)      │ (turnaround, 0) │     read data  [31:0] (oe=1) │
+     └────────────────────────┴─────────────────┴──────────────────────────────┘
+                              ▲                 ▲                              ▲
+                        byte8_o (bit 7)   s_load_miso (bit 15)          frame_done_o (bit 47)
 ```
 
 ---
@@ -25,70 +25,55 @@ MISO │    (hi-Z, oe = 0)      │     read data  [31:0] (oe=1) │
 ## 2. Schematic
 
 ```
-  Async Pads                  3-FF Sync (clk domain)
-  sclk_i ──► [FF0]──►[FF1]──►[FF2] ──► sclk_rise = q[1] & ~q[2]
-                                   ──► sclk_fall = ~q[1] & q[2]
-  cs_n_i ──► [FF0]──►[FF1]──►[FF2] ──► csn_rise  = q[1] & ~q[2], csn_active = ~q[1]
-  mosi_i ──► [FF0]──►[FF1]         ──► mosi_q[1] (time-aligned with sclk_q[1])
-                         │
-                         ▼
-               ┌────────────────────────┐
-               │ bit_cnt (0..40)        │
-               │ cmd_sr[7:0]  (bits 0-7)│──► cmd_rnw_o, cmd_addr_o, byte8_o
-               │ data_sr[31:0](bits 8+) │──► rx_data_o, frame_done_o
-               └────────────────────────┘
-                         ▲ tx_load_i, tx_data_i (from mailbox at byte8_o)
-               ┌─────────┴──────────────┐
-               │ tx_sr[31:0], tx_active │──► miso_o = tx_sr[31], miso_oe_o = tx_active
-               └────────────────────────┘
+  Host SPI Pads (in[2:0], bi[46])            Chip 2x clk Domain
+  ┌─────────────────────────────────────┐    ┌────────────────────────────────────┐
+  │  sclk_i domain (Mode 0 shift regs)  │    │  2-FF syncs + mailbox handoff      │
+  │  s_cmd_sr[7:0]   ─► s_cmd_lat ──────┼───►│ cmd_sync  ──► cmd_r, byte8_o       │
+  │    (toggle s_cmd_req @ bit 7)       │    │                                    │
+  │  s_data_sr[31:0] ─► s_rx_lat  ──────┼───►│ done_sync ──► rx_r, frame_done_o   │
+  │    (toggle s_done_req @ bit 47)     │    │                                    │
+  │  s_tx_sr[31:0]   ◄─ xc_tx_data ◄────┼────┤ tx_load_i (at byte8_o)             │
+  │    (negedge launch @ bit 15..47)    │    │                                    │
+  │  s_frame_seen    ◄─ c_frame_tog ◄───┼────┤ cs_sync (fr_end_d && cs_sync[1])   │
+  └─────────────────────────────────────┘    └────────────────────────────────────┘
 ```
 
 ---
 
-## 3. CDC & Timing Subtleties
+## 3. Two-Clock CDC & Timing Subtleties
 
-### 3.1 Metastability-Safe Edge Detection (`q[1]` vs `q[2]`)
+Matches the exact CDC pattern used in `src/net_ni.sv`:
 
-Edges are detected strictly between the 2nd and 3rd synchronizer stages (`q[1]` vs `q[2]`), never on `q[0]`, so a metastable `q[0]` never fans into shift/counter logic. `mosi_q` has 2 stages so `mosi_q[1]` aligns with `sclk_q[1]`.
+### 3.1 Per-Word 2-FF Toggle CDC (No Per-Bit Oversampling)
 
-Host timing contract (`HOST_IF.md §2`):
-- `sclk` low phase `>= 4` chip clocks (3 sync FFs + 1 action cycle).
-- First data rising edge `>= 5` chip clocks after the 8th command rising edge (3 sync + `byte8_o` decode + `tx_load_i`).
-- `cs_n` high `>= 4` chip clocks between frames.
+Rather than oversampling every `sclk_i` edge in `clk`, shift registers run directly in `sclk_i` (supporting `sclk_i` up to `~clk`, detuned, slow, or frame-gated):
+- **Byte 0 → `clk` (`s_cmd_req`):** At bit 7 `posedge sclk_i`, `s_cmd_lat` captures `{RnW, addr[6:0]}` and toggles `s_cmd_req`. `clk` sees `cmd_evt`, registers `cmd_r`, and pulses `byte8_o`.
+- **`clk` → Read Data (`xc_tx_data`):** On read frames (`tx_load_i` high with `byte8_o`), `clk` latches `tx_data_i` into `xc_tx_data` during the **8-`sclk` dummy byte** (bits 8..15). At bit 15 `negedge sclk_i`, `s_tx_sr <= xc_tx_data` launches bit 31 onto `miso_o` half a cycle before bit 16's rising edge.
+- **Full Frame → `clk` (`s_done_req`):** At bit 47 `posedge sclk_i`, `s_rx_lat` captures the 32-bit MOSI word and toggles `s_done_req`. `clk` sees `done_evt`, registers `rx_r`, and pulses `frame_done_o`.
+- **Host timing contract (`HOST_IF.md §2`):** `sclk_i <= clk` (standard Mode 0) and `cs_n_i` high `>= 4` chip clocks between frames.
 
-### 3.2 Shift-Guard on `bit_cnt >= 9` & Overlong Frame Protection
+### 3.2 Synchronous Frame-Epoch Reset (No Async `cs_n` Reset)
 
-```systemverilog
-if (sclk_rise) begin
-  if (bit_cnt < 6'd8) cmd_sr  <= {cmd_sr[6:0], mosi_q[1]};
-  else                data_sr <= {data_sr[30:0], mosi_q[1]};
-  if (bit_cnt < CNT_W'(FRAME_BITS)) bit_cnt <= bit_cnt + 6'd1;
-  if (bit_cnt == 6'd7)              byte8_o      <= 1'b1;
-  if (bit_cnt == 6'd39)             frame_done_o <= 1'b1;
-end
-// Guard: do NOT shift on bit 7's falling edge (bit_cnt == 8) — host hasn't
-// sampled MSB (tx_sr[31]) yet!
-if (sclk_fall && tx_active && bit_cnt >= 6'd9) begin
-  tx_sr <= {tx_sr[30:0], 1'b0};
-end
-if (tx_load_i) begin
-  tx_sr     <= tx_data_i;
-  tx_active <= 1'b1;
-end
-```
+No flip-flop uses `cs_n_i` as an asynchronous reset:
+- On `cs_n_i` rising (`fr_end`, delayed 1 `clk` to `fr_end_d && cs_sync[1]` so `seen_sync` reflects even a 1-bit aborted frame), `clk` sets `c_frame_tog <= ~seen_sync[1]`.
+- At the first `posedge sclk_i` of the next frame (`s_new_frame = (c_frame_tog != s_frame_seen)`), `s_pos_cur` starts cleanly at `0` and `s_frame_seen <= c_frame_tog` — working identically for frame-gated and free-running `sclk_i`, and immune to empty `cs_n_i` pulses.
+- For free-running `sclk_i`, `!s_active` also clears `s_pos`/`s_tx_active` synchronously while `cs_n_i` is high.
 
-Three important edge-case guards:
-1. **`bit_cnt >= 6'd9` on MISO shift:** When bit 7 rises, `bit_cnt` becomes `8` and `byte8_o` loads `tx_sr <= tx_data_i`. When bit 7 falls, `bit_cnt` is still `8`, so the guard keeps `tx_sr[31]` parked on `miso_o` for the host to sample on bit 8's rising edge!
-2. **Overlong frames (`bit_cnt < 40`):** `bit_cnt` saturates at `40`, so extra clocks after bit 39 never wrap `bit_cnt` or fire `frame_done_o` a second time.
-3. **Aborted frames (`csn_rise`):** Raising `cs_n` early resets `cmd_sr`, `data_sr`, `bit_cnt`, and `tx_active <= 0` without pulsing `frame_done_o` — incomplete frames commit nothing, and `miso_oe_o` stays tri-stated except during the read data phase.
+### 3.3 Edge-Case Guards
+
+1. **Glitch-free `miso_oe_o`:** `miso_oe_o = s_active && !s_new_frame && s_tx_allow && s_tx_active`. `s_tx_allow` stays high through bit 47 `posedge` (preserving full half-cycle hold on bit 0), while `s_rd_data_en` drops on bit 47 `posedge` so bit 47 `negedge` clears `s_tx_active <= 0`. Raising `cs_n_i` drops `miso_oe_o` immediately.
+2. **Overlong frames (`s_pos < 48`):** `s_pos` saturates at `48`, so extra clocks after bit 47 never wrap or fire `frame_done_o` twice.
+3. **Aborted frames:** Raising `cs_n_i` before bit 47 never toggles `s_done_req`, so incomplete writes commit nothing.
 
 ---
 
 ## 4. Verification
 
-- **`tb/mailbox_tb.sv`** thoroughly tests `spi_slave.sv` alongside `mailbox.sv`:
-  - **Mid-frame abort (Test 12):** Clocks only 20 bits then raises `cs_n`; verifies no write commits and subsequent frames re-sync cleanly.
-  - **`miso_oe_o` monitor (Test 15g):** Continuously checks `miso_oe_o == 1` during read data bits, `0` during write data bits, and `0` whenever `cs_n` is high.
-  - **Overlong 48-clock frame (Test 15h):** Verifies `frame_done_o` pulses **exactly once** (`fdone_cnt == 1`).
-  - **Async `sclk` phase sweep (Test 15i):** Sweeps phase offset `0..18 ns` in 3 ns steps across a 20 ns chip clock at the minimum 4-clock (`80 ns`) `sclk` low phase, verifying bit-exact `ID` readback at every phase.
-- **`tb/chip_e2e_tb.sv` & `tb/chip_gls_tb.sv`:** Full host SPI boot and multi-program streaming over pads `input[2:0]` + `bidir[46]`.
+- **`tb/mailbox_tb.sv`** tests `spi_slave.sv` alongside `mailbox.sv` at fast detuned `sclk` (`~48.5 MHz` vs `50 MHz clk`):
+  - **Mid-frame abort (Test 12):** Clocks 24 bits of a 48-bit frame then raises `cs_n`; verifies no write commits and subsequent frames re-sync cleanly.
+  - **`miso_oe_o` monitor (Test 15g):** Continuously checks `miso_oe_o == 1` only during read data bits (`bits 31..0`), `0` during cmd/dummy/write bits, and `0` whenever `cs_n` is high.
+  - **Overlong 56-clock frame (Test 15h):** Verifies `frame_done_o` pulses **exactly once** (`fdone_cnt == 1`).
+  - **Async `sclk` phase sweep (Test 15i):** Sweeps phase offset `0..18 ns` in 3 ns steps at ~48.5 MHz detuned `sclk`, verifying bit-exact `ID` readback at every phase.
+  - **Back-to-back fast `CMD_READ` overlap (Test 15j):** Streams 3 consecutive `REG_DATA` reads against 25-cycle SDRAM latency with zero errors.
+  - **Empty `cs_n` pulse + aborted mid-read recovery (Test 15k):** Verifies `c_frame_tog` immunity and zero `miso_oe_o` leaks.
+- **`tb/chip_e2e_tb.sv` & `tb/chip_gls_tb.sv`:** Full host SPI boot and multi-program streaming over pads `input[2:0]` + `bidir[46]` at ~38.1 MHz `sclk` (40 MHz `clk`).

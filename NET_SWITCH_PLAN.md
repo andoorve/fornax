@@ -59,11 +59,13 @@ arbiter + push-quiet debounce.
 Delete: deframer/hunt, framer, gap generator, 11-word ingress FIFO, meta
 queue, disposition FSM, `NET_CFG` rank logic, `RING_OK`.
 
-Add — the SPI-slave link engine: two 32-bit shift registers (`sclk` domain)
-+ 2-FF toggle handshakes into `clk` domain + CRC-16 generator on READ
-streams (v2 wire format, verified by switch at ingress). Engine drains a
-queued TX buffer word-at-a-time on command; fills an RX slot word-at-a-time;
-`ENABLE && LINK_OK` gates both TX and RX delivery.
+Add — the SPI-slave link engine: standard Mode-0 (MOSI sampled on `posedge
+sclk`, MISO launched/shifted on `negedge sclk`) 32-bit shift registers
+(`sclk` domain) + 2-FF toggle handshakes into `clk` domain + synchronous
+frame-epoch reset (`c_frame_tog`/`s_frame_seen`, no async `cs_n` reset) +
+CRC-16 generator on READ streams (v2 wire format, verified by switch at
+ingress). Engine drains a queued TX buffer word-at-a-time on command; fills
+an RX slot word-at-a-time; `ENABLE && LINK_OK` gates both TX and RX delivery.
 
 **`SRC_CHIP` stamping moves to the switch.** The NI overwrote the SRC
 placeholder with `RANK` in v2; in v3 the switch stamps it at injection (it
@@ -86,10 +88,12 @@ gone; `LINK_OK` replaces it (§6).
 
 ## 3. SPI link protocol (chip ⇄ switch)
 
-Switch is SPI master (up to 50 MHz), chips are slaves. Full duplex, 32-bit
-words, MSB first, one `cs_n` frame per operation. Every frame starts with
-word 0 = CMD, word 1 = bubble (MISO ignored while `clk` decodes CMD), and
-words 2.. = op data:
+Switch is SPI master (standard Mode 0: MOSI sampled on `posedge sclk`, MISO
+launched on `negedge sclk`; `cs_n` held high `>= 4` chip-clock cycles
+between frames, enforced by `spi_mport`'s 5-cycle `cs_gap`), chips are
+slaves. Full duplex, 32-bit words, MSB first, one `cs_n` frame per operation.
+Every frame starts with word 0 = CMD, word 1 = bubble (MISO ignored while
+`clk` decodes CMD), and words 2.. = op data:
 
 | Op (`CMD[1:0]`) | Switch sends (MOSI, words 2..) | Chip sends (MISO, words 2..) |
 |---|---|---|

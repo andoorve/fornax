@@ -432,8 +432,8 @@ module prog_sdram_tb;
   endtask
 
   // ---- SPI host BFM (mailbox boot). Timing per HOST_IF.md §2: the sclk
-  // low phase spans >= 3 chip clocks of the 50 MHz clk_2x domain (60 ns),
-  // so the chip's 2-FF sync + edge detect + tx load all land in time. ----
+  // Symmetric 48-bit (6-byte) Mode-0 SPI host BFM: {RnW, addr, 8'h00, data}.
+  // sclk runs directly near clk_2x (~48.5 MHz detuned vs 50 MHz clk_2x). ----
   localparam logic [6:0] REG_ID     = 7'h00;
   localparam logic [6:0] REG_STATUS = 7'h04;
   localparam logic [6:0] REG_CMD    = 7'h08;
@@ -443,27 +443,26 @@ module prog_sdram_tb;
 
   task automatic spi_frame(input logic rnw, input logic [6:0] addr,
                            input logic [31:0] wdata, output logic [31:0] rdata);
-    logic [39:0] bits;
+    logic [47:0] bits;
     int k;
     begin
-      bits  = {rnw, addr, wdata};
+      bits  = {rnw, addr, 8'h00, wdata};
       rdata = 32'h0;
       @(negedge clk_2x);
       cs_n = 1'b0;
-      #80;           // cs setup: chip detects cs fall within <= 3 clk
-      for (k = 39; k >= 0; k--) begin
-        mosi = bits[k];
-        #40;
+      mosi = bits[47];
+      #10.3;
+      for (k = 47; k >= 0; k--) begin
         sclk = 1'b1;   // rising edge: chip samples mosi / host samples miso
-        #2;
         if (k < 32) rdata = {rdata[30:0], miso};
-        #60;
-        sclk = 1'b0;   // falling edge: chip shifts miso
-        #80;
+        #10.3;
+        sclk = 1'b0;   // falling edge: chip launches next miso bit
+        mosi = (k > 0) ? bits[k-1] : 1'b0;
+        #10.3;
       end
       cs_n = 1'b1;
       mosi = 1'b0;
-      #100;          // >= 4 chip clocks between frames
+      #100;            // >= 4 chip clocks between frames
     end
   endtask
 
@@ -524,6 +523,8 @@ module prog_sdram_tb;
     $display("SPI boot (HOST_IF.md §5); shared image: %0s", core_hex_names[0]);
 
     chip_warn = 0;
+    rst_n = 1'b1;
+    #1;
     rst_n = 1'b0;
     repeat (4) @(posedge clk);
     rst_n  = 1'b1;
@@ -551,7 +552,11 @@ module prog_sdram_tb;
 
     stage_prog(core_hex_names[0], prog_last);
     spi_write_words(28'd0, prog_last + 1);       // single copy at physical 0x0
-    rd_reg(REG_STATUS, rval32);
+    polls = 0;
+    do begin
+      rd_reg(REG_STATUS, rval32);
+      polls = polls + 1;
+    end while (rval32[0] && polls < 100);
     if (rval32[15:8] != 8'h0 || rval32[0] != 1'b0) begin
       $display("ERROR: mailbox not idle/clean after WRITE stream: STATUS=%08h", rval32);
       $fatal(1);

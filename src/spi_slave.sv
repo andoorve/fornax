@@ -1,129 +1,217 @@
 // SPDX-FileCopyrightText: © 2025 Project Template Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// SPI slave, mode 0 (CPOL=0, CPHA=0), MSB-first (HOST_IF.md §2).
-// Fixed 40-bit frames while spi_cs_n is low: 8-bit command byte (bit7 RnW,
-// bits6:0 register address) + 32-bit data field. sclk/mosi/cs_n are
-// asynchronous to clk: 2-FF synchronizers, edges detected in the chip-clk
-// domain. Host must hold cs_n high >= 4 chip clocks between frames.
+// SPI slave, standard mode 0 (CPOL=0, CPHA=0), MSB-first (HOST_IF.md §2).
+// Symmetric 48-bit (6-byte) frames while cs_n_i is low for BOTH reads and
+// writes:
+//   Byte 0   (bits 47..40): command byte {RnW, addr[6:0]}
+//   Byte 1   (bits 39..32): pad/dummy byte (0x00 on write; 8-sclk CDC
+//                           turnaround window on read)
+//   Bytes 2..5 (bits 31..0): 32-bit data (MOSI on write, MISO on read)
 //
-// Reads: the mailbox latches the register value via tx_load_i/tx_data_i when
-// the command byte completes (byte8_o pulse); miso then shifts MSB-first on
-// each sclk falling edge. Writes: the mailbox consumes rx_data_o on the
-// frame_done_o pulse (a frame aborted by cs_n rising early stores nothing).
+// Clocking & CDC (matches src/net_ni.sv):
+//   - Shift registers run directly in the sclk_i domain (MOSI sampled on
+//     posedge sclk_i, MISO launched/shifted on negedge sclk_i), allowing
+//     sclk_i up to ~clk without per-bit oversampling.
+//   - Synchronous frame-start reset via c_frame_tog/s_frame_seen (no async
+//     cs_n reset): works for both free-running and frame-gated SPI masters as
+//     long as cs_n_i stays high >= 4 clk cycles between frames.
+//   - Whole command byte and completed 32-bit RX word cross to clk via 2-FF
+//     toggle handshakes (s_cmd_req, s_done_req); read data crosses clk -> sclk
+//     through quasi-static xc_tx_data during the 8-sclk dummy byte.
 `default_nettype none
 
 module spi_slave (
     input  wire        clk,
     input  wire        rst_n,
 
-    // Pad-side signals (asynchronous to clk)
+    // Pad-side signals (sclk_i is an asynchronous clock)
     input  wire        sclk_i,
     input  wire        mosi_i,
     input  wire        cs_n_i,
 
-    // Read data path (from mailbox)
+    // Read data path (clk domain, from mailbox)
     input  wire [31:0] tx_data_i,
-    input  wire        tx_load_i,   // pulse: latch tx_data_i, enable MISO
-    output wire        miso_o,      // = tx_sr[31]
-    output wire        miso_oe_o,   // bidir pad output enable
+    input  wire        tx_load_i,   // 1-clk pulse: latch tx_data_i into xc_tx_data
+    output wire        miso_o,      // = s_tx_sr[31] (negedge sclk_i launched)
+    output wire        miso_oe_o,   // bidir pad output enable (read data phase)
 
-    // Decoded frame output (to mailbox)
+    // Decoded frame output (clk domain, to mailbox)
     output reg         byte8_o,     // 1-clk pulse: command byte complete
-    output reg         frame_done_o,// 1-clk pulse: full 40-bit frame received
-    output wire        cmd_rnw_o,   // valid with byte8_o/frame_done_o
-    output wire [ 6:0] cmd_addr_o,  // valid with byte8_o/frame_done_o
+    output reg         frame_done_o,// 1-clk pulse: full 48-bit frame received
+    output wire        cmd_rnw_o,   // valid with byte8_o / frame_done_o
+    output wire [ 6:0] cmd_addr_o,  // valid with byte8_o / frame_done_o
     output wire [31:0] rx_data_o    // valid with frame_done_o
 );
 
-  localparam int FRAME_BITS = 40;
+  localparam int FRAME_BITS = 48;
   localparam int CNT_W      = $clog2(FRAME_BITS + 1);
 
-  // --------------------------------------------------------------------
-  // 3-FF synchronizers (chip-clk domain). Edges are detected ONLY on the
-  // synchronized stages (q[1] vs q[2]) — detecting on q[0] would fan a
-  // potentially metastable bit into the frame logic. mosi_q[1] is
-  // time-aligned with the sclk_q[1] sampling stage.
-  // Host contract (HOST_IF.md §2): sclk low phase >= 4 chip clocks so a
-  // fall is acted on before the next rising edge (3 sync FFs + 1 action
-  // cycle); the first data bit is sampled >= 5 chip clocks after the 8th
-  // rising edge (3 sync + byte8 decode + tx load).
-  // --------------------------------------------------------------------
-  logic [2:0] sclk_q, csn_q;
-  logic [1:0] mosi_q;   // sample stage [1] is time-aligned with sclk_q[1]
+  // ------------------------------------------------------------------
+  // sclk_i domain: shift registers + per-frame toggle handoffs
+  // ------------------------------------------------------------------
+  logic [CNT_W-1:0] s_pos;
+  logic             s_frame_seen;
+  logic [7:0]       s_cmd_sr;
+  logic [31:0]      s_data_sr;
+  logic [7:0]       s_cmd_lat;    // quasi-static after bit 7
+  logic [31:0]      s_rx_lat;     // quasi-static after bit 47
+  logic             s_cmd_req;    // toggle: byte 0 received
+  logic             s_done_req;   // toggle: full 48-bit frame received
+  logic             s_load_miso;  // set on bit 15 posedge for read frames
+  logic             s_rd_data_en; // high across bit 15..46 posedges on reads
+  logic             s_tx_allow;   // enables MISO OE after bit 15 on reads
+  logic [31:0]      s_tx_sr;      // negedge-launched MISO shift register
+  logic             s_tx_active;
 
-  always_ff @(posedge clk) begin
+  // clk -> sclk_i quasi-static handoffs
+  logic [31:0]      xc_tx_data;
+  logic             c_frame_tog;
+
+  wire              s_active    = !cs_n_i;
+  wire              s_new_frame = (c_frame_tog != s_frame_seen);
+  wire [CNT_W-1:0]  s_pos_cur   = s_new_frame ? '0 : s_pos;
+
+  always_ff @(posedge sclk_i or negedge rst_n) begin
     if (!rst_n) begin
-      sclk_q <= 3'b000; mosi_q <= 2'b00; csn_q <= 3'b111;
+      s_pos        <= '0;
+      s_frame_seen <= 1'b0;
+      s_cmd_sr     <= 8'h00;
+      s_data_sr    <= 32'h0;
+      s_cmd_lat    <= 8'h00;
+      s_rx_lat     <= 32'h0;
+      s_cmd_req    <= 1'b0;
+      s_done_req   <= 1'b0;
+      s_load_miso  <= 1'b0;
+      s_rd_data_en <= 1'b0;
+      s_tx_allow   <= 1'b0;
+    end else if (s_active) begin
+      if (s_new_frame) s_frame_seen <= c_frame_tog;
+
+      if (s_pos_cur < CNT_W'(8)) begin
+        s_cmd_sr <= {s_cmd_sr[6:0], mosi_i};
+        if (s_pos_cur == CNT_W'(7)) begin
+          s_cmd_lat <= {s_cmd_sr[6:0], mosi_i};
+          s_cmd_req <= ~s_cmd_req;
+        end
+      end else if (s_pos_cur >= CNT_W'(16) && s_pos_cur < CNT_W'(FRAME_BITS)) begin
+        s_data_sr <= {s_data_sr[30:0], mosi_i};
+        if (s_pos_cur == CNT_W'(FRAME_BITS - 1)) begin
+          s_rx_lat   <= {s_data_sr[30:0], mosi_i};
+          s_done_req <= ~s_done_req;
+        end
+      end
+
+      // Arm negedge MISO load at the end of dummy byte 1 (bit 15) on reads.
+      // s_tx_allow holds OE clean through bit 47 posedge (full hold on bit 0);
+      // s_rd_data_en drops on bit 47 posedge so bit 47 negedge clears s_tx_active.
+      s_load_miso  <= (s_pos_cur == CNT_W'(15)) && s_cmd_lat[7];
+      s_rd_data_en <= (s_pos_cur >= CNT_W'(15)) && (s_pos_cur < CNT_W'(FRAME_BITS - 1)) &&
+                      s_cmd_lat[7];
+      s_tx_allow   <= (s_pos_cur >= CNT_W'(15)) && s_cmd_lat[7];
+      s_pos        <= (s_pos_cur < CNT_W'(FRAME_BITS)) ? (s_pos_cur + CNT_W'(1))
+                                                       : CNT_W'(FRAME_BITS);
     end else begin
-      sclk_q <= {sclk_q[1:0], sclk_i};
-      mosi_q <= {mosi_q[0], mosi_i};
-      csn_q  <= {csn_q[1:0], cs_n_i};
+      // Free-running sclk while cs_n_i is high: clear frame state immediately
+      s_pos        <= '0;
+      s_load_miso  <= 1'b0;
+      s_rd_data_en <= 1'b0;
+      s_tx_allow   <= 1'b0;
     end
   end
 
-  // Edge detect on the synchronized pair (q[1],q[2]): reacts three chip
-  // clocks after the physical edge.
-  wire sclk_rise  =  sclk_q[1] & ~sclk_q[2];
-  wire sclk_fall  = ~sclk_q[1] &  sclk_q[2];
-  wire csn_rise   =  csn_q[1]  & ~csn_q[2];   // frame end (cs_n deasserted)
-  wire csn_active = ~csn_q[1];
+  always_ff @(negedge sclk_i or negedge rst_n) begin
+    if (!rst_n) begin
+      s_tx_sr     <= 32'h0;
+      s_tx_active <= 1'b0;
+    end else if (s_active) begin
+      if (s_new_frame) begin
+        s_tx_sr     <= 32'h0;
+        s_tx_active <= 1'b0;
+      end else if (s_load_miso) begin
+        s_tx_sr     <= xc_tx_data;
+        s_tx_active <= 1'b1;
+      end else if (!s_rd_data_en) begin
+        s_tx_sr     <= 32'h0;
+        s_tx_active <= 1'b0;
+      end else if (s_tx_active) begin
+        s_tx_sr <= {s_tx_sr[30:0], 1'b0};
+      end
+    end else begin
+      s_tx_sr     <= 32'h0;
+      s_tx_active <= 1'b0;
+    end
+  end
 
-  // --------------------------------------------------------------------
-  // Frame shift register: 8-bit command byte, then 32-bit data field
-  // --------------------------------------------------------------------
-  logic [7:0]  cmd_sr;
-  logic [31:0] data_sr;
-  logic [CNT_W-1:0] bit_cnt;
-  logic [31:0] tx_sr;
-  logic        tx_active;
+  assign miso_o    = s_tx_sr[31];
+  assign miso_oe_o = s_active && !s_new_frame && s_tx_allow && s_tx_active;
+
+  // ------------------------------------------------------------------
+  // clk domain: 2-FF toggle & cs_n synchronizers + mailbox handoff
+  // ------------------------------------------------------------------
+  logic [1:0]  cs_sync, seen_sync, cmd_sync, done_sync;
+  logic        cs_last, fr_end_d, cmd_last, done_last;
+  logic [7:0]  cmd_r;
+  logic [31:0] rx_r;
+
+  wire fr_end   = !cs_last && cs_sync[1];
+  wire cmd_evt  = (cmd_sync[1]  != cmd_last);
+  wire done_evt = (done_sync[1] != done_last);
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      cmd_sr <= 8'h00; data_sr <= 32'h0; bit_cnt <= '0;
-      byte8_o <= 1'b0; frame_done_o <= 1'b0;
-      tx_sr <= 32'h0; tx_active <= 1'b0;
+      cs_sync      <= 2'b11;
+      cs_last      <= 1'b1;
+      seen_sync    <= 2'b00;
+      fr_end_d     <= 1'b0;
+      c_frame_tog  <= 1'b0;
+      cmd_sync     <= 2'b00;
+      cmd_last     <= 1'b0;
+      done_sync    <= 2'b00;
+      done_last    <= 1'b0;
+      cmd_r        <= 8'h00;
+      rx_r         <= 32'h0;
+      xc_tx_data   <= 32'h0;
+      byte8_o      <= 1'b0;
+      frame_done_o <= 1'b0;
     end else begin
-      byte8_o     <= 1'b0;
+      byte8_o      <= 1'b0;
       frame_done_o <= 1'b0;
 
-      if (csn_rise) begin
-        cmd_sr <= 8'h00; data_sr <= 32'h0; bit_cnt <= '0; tx_active <= 1'b0;
-      end else if (csn_active) begin
-        if (sclk_rise) begin
-          if (bit_cnt < 6'd8) begin
-            cmd_sr <= {cmd_sr[6:0], mosi_q[1]};
-          end else begin
-            data_sr <= {data_sr[30:0], mosi_q[1]};
-          end
-          if (bit_cnt < CNT_W'(FRAME_BITS)) bit_cnt <= bit_cnt + 6'd1;
-          if (bit_cnt == 6'd7)               byte8_o      <= 1'b1;
-          if (bit_cnt == 6'd39)              frame_done_o <= 1'b1;
-        end
-        // Shift MISO out on the detected sclk fall. The fall of the last
-        // command byte bit (bit_cnt==8 then) must not shift: the host has
-        // not sampled the first data bit yet, and the shift would drop the
-        // MSB just loaded by tx_load.
-        if (sclk_fall && tx_active && bit_cnt >= 6'd9) begin
-          tx_sr <= {tx_sr[30:0], 1'b0};
-        end
+      // Synchronous frame-epoch arm 1 clk after cs_n rise so seen_sync
+      // reflects even a 1-bit aborted frame before c_frame_tog updates.
+      cs_sync   <= {cs_sync[0], cs_n_i};
+      cs_last   <= cs_sync[1];
+      seen_sync <= {seen_sync[0], s_frame_seen};
+      fr_end_d  <= fr_end;
+      if (fr_end_d && cs_sync[1]) c_frame_tog <= ~seen_sync[1];
+
+      cmd_sync  <= {cmd_sync[0],  s_cmd_req};
+      done_sync <= {done_sync[0], s_done_req};
+
+      if (cmd_evt) begin
+        cmd_last <= cmd_sync[1];
+        cmd_r    <= s_cmd_lat;
+        byte8_o  <= 1'b1;
+      end
+      if (done_evt) begin
+        done_last    <= done_sync[1];
+        rx_r         <= s_rx_lat;
+        frame_done_o <= 1'b1;
       end
 
-      // mailbox loads the read value when the command byte is decoded;
-      // load wins over an in-flight shift
       if (tx_load_i) begin
-        tx_sr    <= tx_data_i;
-        tx_active <= 1'b1;
+        xc_tx_data <= tx_data_i;
       end
     end
   end
 
-  assign cmd_rnw_o  = cmd_sr[7];
-  assign cmd_addr_o = cmd_sr[6:0];
-  assign rx_data_o  = data_sr;
+  assign cmd_rnw_o  = cmd_r[7];
+  assign cmd_addr_o = cmd_r[6:0];
+  assign rx_data_o  = rx_r;
 
-  assign miso_o    = tx_sr[31];
-  assign miso_oe_o = tx_active;
+  logic _unused_ok;
+  assign _unused_ok = &{1'b0, s_cmd_sr[7], s_data_sr[31], s_tx_sr[30:0], 1'b1};
 
 endmodule
 

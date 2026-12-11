@@ -12,16 +12,15 @@
 // not fully free), and pushes NET_ID at link-up.
 //
 // Clocking: everything runs in the switch fabric clock, which IS the SCLK
-// driven to the chip (sclk_out = clk).
+// driven to the chip (sclk_out = clk), standard SPI Mode 0:
 //   Start edge (E=0): cs_out <= 0, mosi_word <= CMD, mosi_out <= CMD[31], j <= 0.
 //   Edge E = j+1 (j>=0):
 //     MOSI: chip samples bit (31 - j%32) of word (j/32). Engine drives next
 //           bit mosi_word[31 - (j+1)%32]. At j%32 == 30, engine preloads
 //           mosi_word for word (j/32 + 1) (data words start at word 2, j=62).
-//     MISO: chip launches bit (31 - m) of word k at edge E = 32k+m+1 (j=32k+m);
-//           capture flop samples it at the next edge E = 32k+m+2 (j=32k+m+1).
-//           Captures therefore run at every edge j >= 1; word k completes at
-//           j = 32k+32 (cap_cnt % 32 == 31).
+//     MISO: chip launches bit (31 - m) of word k on the negedge before edge
+//           j = 32k+m; capture flop samples it directly on posedge j = 32k+m.
+//           Word k completes at j = 32k+31 (j % 32 == 31).
 //
 // The engine is word-dumb on purpose: it pulses rx_v per received data
 // word (k >= 2) and lets the fabric parse the header, verify the CRC and
@@ -60,8 +59,8 @@ module spi_mport #(
 
   logic [1:0]  op;
   logic        active;
-  logic [11:0] j;            // engine edge counter (0 = first active chip edge)
-  logic [11:0] cap_cnt;      // captures done (increments at every edge j>=1)
+  logic [2:0]  cs_gap;       // inter-frame cs_n high hold (>= 5 sclk cycles)
+  logic [11:0] j;            // engine edge / bit counter (0 = first active chip edge)
   logic [31:0] mosi_word;    // word currently on the MOSI drive
   logic [30:0] miso_shr;     // capture shift register (31 prev bits + miso_in)
   logic [10:0] total;        // frame word count (READ: from header)
@@ -70,11 +69,11 @@ module spi_mport #(
   logic [9:0]  hdr_len;
 
   assign sclk_out = clk;
-  assign busy = active;
+  assign busy = active || (cs_gap != 3'd0);
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      op <= 2'd0; active <= 1'b0; j <= 12'd0; cap_cnt <= 12'd0;
+      op <= 2'd0; active <= 1'b0; cs_gap <= 3'd0; j <= 12'd0;
       mosi_word <= 32'd0; miso_shr <= 31'd0; total <= 11'd0;
       total_set <= 1'b0; tx_take <= 1'b0;
       mosi_out <= 1'b0; cs_out <= 1'b1;
@@ -85,11 +84,12 @@ module spi_mport #(
 
       if (!active) begin
         cs_out <= 1'b1;
-        if (cmd_poll || cmd_read || cmd_write || cmd_cfg) begin
+        if (cs_gap != 3'd0) begin
+          cs_gap <= cs_gap - 3'd1;
+        end else if (cmd_poll || cmd_read || cmd_write || cmd_cfg) begin
           active    <= 1'b1;
           cs_out    <= 1'b0;
           j         <= 12'd0;
-          cap_cnt   <= 12'd0;
           tx_widx   <= 11'd0;
           op        <= cmd_cfg   ? OP_CFG :
                        cmd_write ? OP_WRITE :
@@ -120,35 +120,31 @@ module spi_mport #(
         // MOSI drive for chip edge j+1: bit = 31 - ((j + 1) % 32)
         mosi_out <= mosi_word[5'd31 - (j[4:0] + 5'd1)];
 
-        // Capture: chip launches bit m of word k at j=32k+m, captured at j=32k+m+1.
-        if (j >= 12'd1) begin
-          miso_shr <= {miso_shr[29:0], miso_in};
-          if (cap_cnt[4:0] == 5'd31) begin
-            cap_cnt <= cap_cnt + 12'd1;
-            if (cap_cnt[11:5] >= 7'd2) begin   // data word (k >= 2)
-              rx_word <= {miso_shr, miso_in};
-              rx_v    <= 1'b1;
-            end
-            if (op == OP_POLL && cap_cnt[11:5] == 7'd2) begin
-              status   <= {miso_shr, miso_in};
-              status_v <= 1'b1;
-            end
-            // READ frame length from the header (word 2 = chip w0)
-            if (op == OP_READ && cap_cnt[11:5] == 7'd2) begin
-              hdr_word  = {miso_shr, miso_in};
-              hdr_len   = (hdr_word[9:0] > 10'(MAX_PAYLOAD_WORDS))
-                          ? 10'(MAX_PAYLOAD_WORDS) : hdr_word[9:0];
-              total     <= 11'd5 + {1'b0, hdr_len};
-              total_set <= 1'b1;
-            end
-          end else begin
-            cap_cnt <= cap_cnt + 12'd1;
+        // Capture: chip launches bit m of word k on negedge before j=32k+m,
+        // captured directly on posedge j=32k+m.
+        miso_shr <= {miso_shr[29:0], miso_in};
+        if (j[4:0] == 5'd31) begin
+          if (j[11:5] >= 7'd2) begin   // data word (k >= 2)
+            rx_word <= {miso_shr, miso_in};
+            rx_v    <= 1'b1;
+          end
+          if (op == OP_POLL && j[11:5] == 7'd2) begin
+            status   <= {miso_shr, miso_in};
+            status_v <= 1'b1;
+          end
+          // READ frame length from the header (word 2 = chip w0)
+          if (op == OP_READ && j[11:5] == 7'd2) begin
+            hdr_word  = {miso_shr, miso_in};
+            hdr_len   = (hdr_word[9:0] > 10'(MAX_PAYLOAD_WORDS))
+                        ? 10'(MAX_PAYLOAD_WORDS) : hdr_word[9:0];
+            total     <= 11'd5 + {1'b0, hdr_len};
+            total_set <= 1'b1;
           end
           // Frame end: completed words == total (READ: after header parsed)
-          if ((cap_cnt[4:0] == 5'd31) && total_set &&
-              ({5'b0, cap_cnt[11:5]} + 12'd1 >= {1'b0, total})) begin
+          if (total_set && ({5'b0, j[11:5]} + 12'd1 >= {1'b0, total})) begin
             active <= 1'b0;
             cs_out <= 1'b1;
+            cs_gap <= 3'd5;
           end
         end
       end

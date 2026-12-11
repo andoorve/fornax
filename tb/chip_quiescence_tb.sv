@@ -65,10 +65,9 @@ module chip_quiescence_tb;
     end
   endtask
 
-  // ---- minimal switch BFM: full-duplex 32-bit word pump over the pads ----
-  // Chip samples MOSI at each sclk posedge; the bit for posedge n is driven
-  // at the negedge before it. Chip output bit j (flat) is visible during
-  // (posedge j, posedge j+1): captured at negedge j+1, word (j)/32.
+  // ---- minimal switch BFM: standard SPI Mode 0 32-bit word pump over pads ----
+  // Chip samples MOSI on sclk posedge and launches MISO on sclk negedge;
+  // master captures MISO on posedge and drives next MOSI on negedge.
   reg [1279:0] cap_bits;
   reg [31:0] cap;
 
@@ -82,21 +81,22 @@ module chip_quiescence_tb;
       @(negedge sclk_gen);
       inputs[5] = 1'b0;
       inputs[4] = drv[31];
-      for (n = 1; n <= 32*nwords; n++) begin
-        @(negedge sclk_gen);
-        w2 = (n-1) / 32;
-        b2 = 31 - ((n-1) % 32);
+      for (n = 0; n < 32*nwords; n++) begin
+        @(posedge sclk_gen);
+        w2 = n / 32;
+        b2 = 31 - (n % 32);
         if (bidir_oe[47] !== 1'b1) $fatal(1, "spi_s_miso_oe not driven during frame");
         cap_bits[32*w2 + b2] = bidir_out[47];  // real chip MISO pad
         if (check_no_done && dut.g_hostif.cluster_done)
           $fatal(1, "DONE asserted while READ still in flight");
-        w2 = n / 32;
-        b2 = 31 - (n % 32);
+        @(negedge sclk_gen);
+        w2 = (n + 1) / 32;
+        b2 = 31 - ((n + 1) % 32);
         inputs[4] = (w2 < nwords) ? drv[32*w2 + b2] : 1'b0;
       end
       inputs[5] = 1'b1;
       inputs[4] = 1'b0;
-      repeat (2) @(negedge sclk_gen);
+      repeat (5) @(posedge clk);
       cap = cap_bits[32*(nwords-1) +: 32]; // last word captured
     end
   endtask

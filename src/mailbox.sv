@@ -224,7 +224,20 @@ module mailbox #(
       // --------------------------------------------------------------
       if (byte8_i && cmd_rnw_i && cmd_addr_i == REG_DATA) begin
         if (state == S_R_WAITDATA) begin
-          // tx already loaded with readback — nothing else to do here
+          // spi_slave latches readback via tx_load_o on this posedge;
+          // start prefetching word k+1 immediately so SDRAM latency overlaps
+          // the remaining 40 sclk cycles (dummy byte + 32-bit shift-out).
+          arg0  <= arg0 + 28'd1;
+          count <= count - 32'd1;
+          if (count > 32'd1) begin
+            state    <= S_R_PRIME;
+            sd_valid <= 1'b1;
+            sd_addr  <= {arg0[25:0], 2'b00} + 28'd4;
+            sd_wmask <= 4'h0;
+            sd_din   <= 32'h0;
+          end else begin
+            state <= S_IDLE;
+          end
         end else if (state == S_R_PRIME) begin
           // shortcut: host streamed a DATA read before the prefetch
           // returned; tx carries stale data. Err so the host re-issues.
@@ -343,25 +356,6 @@ module mailbox #(
 
             default: ; // writes to read-only registers are ignored
           endcase
-        end else begin
-          // Read frame completion: advance the READ window
-          if (cmd_addr_i == REG_DATA) begin
-            if (state == S_R_WAITDATA) begin
-              arg0  <= arg0 + 28'd1;
-              count <= count - 32'd1;
-              if (count > 32'd1) begin
-                state    <= S_R_PRIME;
-                sd_valid <= 1'b1;
-                sd_addr  <= {arg0[25:0], 2'b00} + 28'd4;
-                sd_wmask <= 4'h0;
-                sd_din   <= 32'h0;
-              end else begin
-                state <= S_IDLE;
-              end
-            end
-            // S_R_PRIME: protocol violation (DATA frame before the
-            // prefetch landed); err already set at byte8, no advance.
-          end
         end
       end
 

@@ -96,8 +96,8 @@ end
 
 Because `spi_slave` needs `tx_data_o` immediately at `byte8_i` (bit 7), `mailbox` cannot wait for an SDRAM read after seeing a `REG_DATA` read command. Instead:
 - `CMD_READ` immediately kicks off word 0 (`S_R_PRIME`) and latches `sd_dout` into `readback` (`S_R_WAITDATA`).
-- When the host reads `REG_DATA`, `readback` is already ready at `byte8_i`; on `frame_done_i`, if `count > 1`, the mailbox immediately prefetches `arg0 + 1` (`{arg0[25:0], 2'b00} + 28'd4`).
-- If the host streams a `DATA` read too early (still in `S_R_PRIME`), `mailbox` returns `0` and flags `ERR_DIR` without advancing `arg0`/`count`.
+- When the host reads `REG_DATA`, `spi_slave` latches `readback` via `tx_load_o` at `byte8_i`, and on that same `posedge clk` the mailbox advances `arg0`/`count` and (if `count > 1`) immediately starts prefetching `arg0 + 1` (`{arg0[25:0], 2'b00} + 28'd4`). That overlaps SDRAM read + refresh latency with the remaining 40 `sclk` cycles of the 48-bit frame (8-bit dummy byte + 32-bit MISO shift-out), enabling back-to-back reads near full `clk` speed.
+- If the host streams a `DATA` read too early (still in `S_R_PRIME`, e.g. right after `CMD_READ` before initial word-0 prefetch completes), `mailbox` returns `0` and flags `ERR_DIR` without advancing `arg0`/`count`.
 
 ---
 
@@ -107,5 +107,5 @@ Because `spi_slave` needs `tx_data_o` immediately at `byte8_i` (bit 7), `mailbox
   - Tests 1–6: Reset state (`core_rst_n=0`), `ID`, `STATUS`, `HALT`, 3-word `WRITE` + `ARG0` auto-increment, 3-word `READ` readback.
   - Tests 7–13: Every error code (`ERR_NO_XFER`, `ERR_ILLEGAL`, `ERR_ARG` on count=0 and `RUN >= 0x1000`, `ERR_CMD_BUSY`, `ERR_DIR`), `NOP`/`ACK` error clearing, mid-frame abort + `NOP` abort recovery.
   - Test 14: Full `RUN`/`HALT`/`DONE` matrix — verifies `WRITE`/`READ`/`RUN`/`HALT` all return `ERR_RUN` (`0x06`) while `CORES_RUN` without `DONE`, and that `WRITE`/`READ` stay rejected even when `DONE=1` until `CMD_HALT` completes.
-  - Tests 15a–15f: Stalled-SDRAM FIFO fill/drain (`sd_lat=20`), **exact same-cycle `fifo_push && fifo_pop` race** (`saw_push_pop == 1` asserted!), `ERR_FIFO` overflow (10 words while stalled), `NOP` abort with queued FIFO entries (no stale replay on next `WRITE`), premature `S_R_PRIME` read (`ERR_DIR`), and `REG_NETCFG`/`REG_NETCTL` 1-cycle sideband pulses.
+  - Tests 15a–15k: Stalled-SDRAM FIFO fill/drain (`sd_lat=20`), **exact same-cycle `fifo_push && fifo_pop` race** (`saw_push_pop == 1` asserted!), `ERR_FIFO` overflow (10 words while stalled), `NOP` abort with queued FIFO entries (no stale replay on next `WRITE`), premature `S_R_PRIME` read (`ERR_DIR`), `REG_NETCFG`/`REG_NETCTL` 1-cycle sideband pulses, `miso_oe` discipline, overlong 56-clock frame, fast detuned async `sclk` phase sweep, back-to-back fast `CMD_READ` prefetch overlap (`sd_lat=25`), and empty `cs_n` / aborted-read recovery.
 - **`tb/chip_e2e_tb.sv` & `tb/chip_gls_tb.sv`:** Full host boot, program write + readback verification, `CMD_RUN`, `STATUS.DONE` polling, `CMD_HALT`, result readback, and multi-program back-to-back runs (`make e2e-stress`).

@@ -19,7 +19,7 @@ module chip_core #(
     input logic rst_n, // reset (active low)
 
     /* verilator lint_off SYNCASYNCNET */
-    input  logic [NUM_INPUT_PADS-1:0] input_in,  // Input value (bit 5 = spi_s_cs_n async frame reset)
+    input  logic [NUM_INPUT_PADS-1:0] input_in,  // bits 0,3 = SPI sclk clocks; 1,2,4,5 = data/cs_n
     /* verilator lint_on SYNCASYNCNET */
     output logic [NUM_INPUT_PADS-1:0] input_pu,  // Pull-up
     output logic [NUM_INPUT_PADS-1:0] input_pd,  // Pull-down
@@ -115,7 +115,9 @@ module chip_core #(
   // Synchronize and buffer external reset to isolate rst_n_pad/Y from core fanout
   (* keep *)logic        rst_n_q1;
   (* keep *)logic        rst_n_datapath;
-  (* keep *)logic        rst_n_sdram;
+  /* verilator lint_off SYNCASYNCNET */
+  (* keep *)logic        rst_n_sdram;   // sync reset in clk domain, async reset in SPI sclk domains
+  /* verilator lint_on SYNCASYNCNET */
   (* keep *)logic        clk_div_en;
   logic        clk_cpu;
 
@@ -533,7 +535,7 @@ module chip_core #(
     end
   endgenerate
 
-  // Input pad mapping (all in_c on West when SPI_EN):
+  // Input pad mapping (all in_s Schmitt on North when SPI_EN):
   //   [0] : mailbox spi_sclk (PD, CPOL=0 idle-low)
   //   [1] : mailbox spi_mosi (PD)
   //   [2] : mailbox spi_cs_n (PU, active-low)

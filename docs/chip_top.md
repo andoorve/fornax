@@ -25,7 +25,7 @@
   │  clk_PAD   ──► [ in_s (Schmitt) ] ──────────────────► clk           │
   │  rst_n_PAD ──► [ in_c (CMOS)    ] ──────────────────► rst_n         │
   │                                                                     │
-  │  input_PAD[5:0]   ──► [ in_c x6 ] ◄── PU / PD ──────► input_*       │
+  │  input_PAD[5:0]   ──► [ in_s x6 ] ◄── PU / PD ──────► input_*       │
   │                                                                     │
   │  bidir_PAD[47:0] ◄──► [ bi_24t x48 ] ◄─ A/OE/IE/CS/SL/PU/PD ──►     │
   │                                                      │              │
@@ -60,7 +60,7 @@ When using foundry pads (`PAD_gf180mcu_fd_io`) with `USE_POWER_PINS`, `chip_top.
 ### Pad Cell Choices
 - **`clk_pad` (`in_s`):** Schmitt-trigger input pad (`PU=0, PD=0`) to reject noise on the external clock edge.
 - **`rst_n_pad` (`in_c`):** Standard CMOS input (`PU=0, PD=0`).
-- **`inputs[0..NUM_INPUT_PADS-1]` (`in_c`):** Pull-up/pull-down controlled by `chip_core` (`PD=1` on SPI `sclk`/`mosi` `input[0,1,3,4]`, `PU=1, PD=0` on active-low `cs_n` `input[2,5]` when `SPI_EN = 1`).
+- **`inputs[0..NUM_INPUT_PADS-1]` (`in_s`):** Schmitt-trigger inputs for all 6 SPI signals (matching delay and hysteresis across `sclk`/`mosi`/`cs_n`), with pull-up/pull-down controlled by `chip_core` (`PD=1` on SPI `sclk`/`mosi` `input[0,1,3,4]`, `PU=1, PD=0` on active-low `cs_n` `input[2,5]` when `SPI_EN = 1`).
 - **`bidir[0..NUM_BIDIR_PADS-1]` (`bi_24t`):** 24 mA tri-state bidirectional pads driven by `bidir_out` (`A`), `bidir_oe` (`OE`), `bidir_ie` (`IE`), `bidir_cs` (`CS`), `bidir_sl` (`SL`), `bidir_pu` (`PU`), and `bidir_pd` (`PD`), returning pad state on `bidir_in` (`Y`). Every pad cell carries `(* keep *)` so synthesis never strips padring macros.
 
 ---

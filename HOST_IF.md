@@ -29,25 +29,30 @@ mailbox sideband `0x20` reads `NET_ID` (read-only) and `0x24` reads/writes
 
 ## 2. SPI framing
 
-- Mode 0 (CPOL=0, CPHA=0), MSB-first.
-- Every access is a fixed 40-bit frame while `spi_cs_n` is low:
-  1. **Command byte**: bit 7 = `RnW` (1 = read, 0 = write), bits 6:0 = register
-     address (§3).
-  2. **32-bit data**: on write, host → chip; on read, chip drives `spi_miso`,
-     host may clock don't-care bytes.
+- Standard Mode 0 (CPOL=0, CPHA=0), MSB-first: chip samples `spi_mosi` on
+  `posedge spi_sclk` and launches/shifts `spi_miso` on `negedge spi_sclk`.
+- Every access (both reads and writes) is a symmetric **48-bit (6-byte) frame**
+  while `spi_cs_n` is low:
+  1. **Byte 0 (command byte)**: bit 7 = `RnW` (1 = read, 0 = write), bits 6:0 =
+     register address (§3).
+  2. **Byte 1 (pad / turnaround byte)**: host drives `0x00` on writes; provides
+     an 8-`sclk` CDC turnaround window on reads while the `clk` domain decodes
+     byte 0 and stages the 32-bit read value.
+  3. **Bytes 2–5 (32-bit data)**: on write, host → chip; on read, chip drives
+     `spi_miso` (`miso_oe = 1` across bits 31..0), host may clock don't-care
+     bytes.
 - Byte order within the 32-bit field: big-endian (MSB first), matching the
   MSB-first bit order.
-- `spi_sclk`, `spi_mosi`, `spi_cs_n` are asynchronous to `clk`; the chip
-  synchronizes them with 2-FF synchronizers and samples logic on `clk`. The
-  host must hold each frame's `spi_cs_n` high for at least 4 chip-clock cycles
+- Shift registers run directly in the asynchronous `spi_sclk` domain (up to
+  `spi_sclk <= clk`, free-running or frame-gated) with per-frame 2-FF toggle
+  CDC into `clk` and synchronous frame-epoch reset (no async `cs_n` reset).
+  The host must hold `spi_cs_n` high for at least **4 chip-clock cycles**
   between frames.
-- Because of the synchronizer latency, the **low phase of `spi_sclk` must
-  span at least 3 chip-clock cycles** (the chip shifts `miso` on the
-  detected falling edge, up to 3 clocks after the real edge; the first data
-  bit after the command byte needs the same gap while the mailbox decodes
-  and loads the read value). At `clk` = 50 MHz this caps a 50%-duty SPI
-  clock at ~8 MHz.
-- Reads of `STATUS` (reg 0) are always safe, including while busy.
+- On `CMD_READ`, wait ~32 chip clocks after the `CMD_READ` frame for initial
+  SDRAM word-0 prefetch (covers row-miss + refresh); subsequent words in a
+  multi-word `CMD_READ` prefetch at byte 0 (`byte8_i`) and overlap the
+  remaining 40 `sclk` cycles automatically.
+- Reads of `STATUS` (reg `0x04`) are always safe, including while busy.
 
 ## 3. Register map
 

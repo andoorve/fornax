@@ -28,7 +28,8 @@ module sdram_ctrl #(
     parameter integer KEEP_OPEN_DFLT = 1,
 
     parameter integer READ_NEGEDGE_DFLT   = 1,
-    parameter integer READ_EXTRA_CYC_DFLT = 0
+    parameter integer READ_EXTRA_CYC_DFLT = 0,
+    parameter integer INIT_WAIT_CYC       = 0   // 0 = default 200 us at SDRAM_CLK_FREQ
 ) (
     input logic clk,
     input logic rst_n,
@@ -62,6 +63,17 @@ module sdram_ctrl #(
     input  logic [15:0] sdram_dq_in,
     output logic [15:0] sdram_dq_out,
     output logic        sdram_dq_oe
+`ifdef FORMAL
+    ,
+    input  logic [ 2:0] f_mon_chip,
+    input  logic [ 1:0] f_mon_bank,
+    output logic        f_mon_open,
+    output logic [12:0] f_mon_row,
+    output logic [ 4:0] f_mon_state,
+    output logic [ 4:0] f_mon_ret_state,
+    output logic [ 3:0] f_mon_ref_credit,
+    output logic [15:0] f_mon_ref_timer
+`endif
 );
 
   function automatic integer ns2cyc(input integer ns, input integer f_mhz);
@@ -74,7 +86,7 @@ module sdram_ctrl #(
   endfunction
 
   localparam integer ONE_US_CYC = SDRAM_CLK_FREQ;
-  localparam integer WAIT_200US = 200 * ONE_US_CYC;
+  localparam integer WAIT_200US = (INIT_WAIT_CYC > 0) ? INIT_WAIT_CYC : (200 * ONE_US_CYC);
 
   localparam integer TRP_CYC_DFLT = (ns2cyc(
       TRP_NS, SDRAM_CLK_FREQ
@@ -409,14 +421,16 @@ module sdram_ctrl #(
       open_row_nxt[i] = open_row[i];
     end
 
+    // Refresh timer runs continuously (never paused during PRE_ALL/REFRESH)
+    // with exact period tim_trefi_cyc so average rate never drifts past tREFI
+    // at SDRAM_MIN_CLK_FREQ. Simultaneous timer expiry and REFRESH completion
+    // cancel cleanly without losing a credit.
     ref_credit_nxt = ref_credit;
-    if (state != PRE_ALL && state != REFRESH && !(state == WAIT_STATE && ret_state == REFRESH)) begin
-      ref_timer_nxt = (ref_timer != 0) ? (ref_timer - 1'b1) : tim_trefi_cyc;
-      if (ref_timer == 0) begin
-        if (ref_credit < ref_credits_max) ref_credit_nxt = ref_credit + 1'b1;
-      end
+    if (ref_timer <= 16'd1) begin
+      ref_timer_nxt = tim_trefi_cyc;
+      if (ref_credit < ref_credits_max) ref_credit_nxt = ref_credit + 1'b1;
     end else begin
-      ref_timer_nxt = ref_timer;
+      ref_timer_nxt = ref_timer - 1'b1;
     end
 
     tim_trp_cyc_nxt        = tim_trp_cyc;
@@ -738,7 +752,7 @@ module sdram_ctrl #(
         if (chip_cnt == 3'd7) begin
           chip_cnt_nxt   = 3'd0;
           wait_cnt_nxt   = tim_trfc_cyc;
-          ref_credit_nxt = (ref_credit != 0) ? (ref_credit - 1'b1) : 4'd0;
+          ref_credit_nxt = (ref_credit_nxt != 0) ? (ref_credit_nxt - 1'b1) : 4'd0;
           ret_state_nxt  = IDLE;
           state_nxt      = WAIT_STATE;
         end else begin
@@ -782,6 +796,15 @@ module sdram_ctrl #(
 
   logic _unused_ok;
   assign _unused_ok = &{1'b0, addr[1:0], cfg_wdata[31:16]};
+
+`ifdef FORMAL
+  assign f_mon_open       = bank_open_valid[{f_mon_chip, f_mon_bank}];
+  assign f_mon_row        = open_row[{f_mon_chip, f_mon_bank}];
+  assign f_mon_state      = state;
+  assign f_mon_ret_state  = ret_state;
+  assign f_mon_ref_credit = ref_credit;
+  assign f_mon_ref_timer  = ref_timer;
+`endif
 
 endmodule
 

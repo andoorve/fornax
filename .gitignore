@@ -14,4 +14,6 @@ tb/*.lst
 tb/*.log
 tb/W9825G6KH.v
 tb/Config-AC.v
+formal/sdram_ctrl/
+formal/sdram_ctrl_*/
 *_PLAN.md

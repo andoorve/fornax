@@ -1,0 +1,38 @@
+[tasks]
+prove_c0b0
+prove_c7b3
+bmc
+
+[options]
+prove_c0b0: mode prove
+prove_c7b3: mode prove
+bmc: mode bmc
+bmc: depth 100
+aigsmt none
+
+[engines]
+prove_c0b0: abc pdr
+prove_c7b3: abc pdr
+bmc: abc bmc3
+
+[script]
+read_verilog -sv -formal sdram_ctrl.sv
+prove_c0b0: read_verilog -sv -formal -DPROVE_SAFETY_ONLY sdram_ctrl_props.sv
+prove_c7b3: read_verilog -sv -formal -DPROVE_SAFETY_ONLY sdram_ctrl_props.sv
+bmc: read_verilog -sv -formal sdram_ctrl_props.sv
+prove_c0b0: chparam -set INIT_WAIT_CYC 4 -set TREFI_NS 2000 -set DUT_TREFI_NS 2000 -set MON_C 0 -set MON_B 0 sdram_ctrl_props
+prove_c7b3: chparam -set INIT_WAIT_CYC 4 -set TREFI_NS 2000 -set DUT_TREFI_NS 2000 -set MON_C 7 -set MON_B 3 sdram_ctrl_props
+bmc: chparam -set INIT_WAIT_CYC 4 -set TREFI_NS 2000 -set DUT_TREFI_NS 2000 -set MON_C 7 -set MON_B 3 sdram_ctrl_props
+hierarchy -top sdram_ctrl_props
+proc
+# Initialize DUT flops to exact post-reset state (1 cycle of rst_n=0) so opt
+# folds constant cfg_wr=0 registers (tim_*, pol_*, cap_*, ref_*).
+sim -clock clk -resetn rst_n -rstlen 1 -n 1 -w *sdram_ctrl
+# negedge read-capture FF only feeds dout (unchecked): make it a free signal
+cutpoint */w:dq_negedge
+prep -top sdram_ctrl_props
+opt -full
+
+[files]
+../src/sdram_ctrl.sv
+sdram_ctrl_props.sv

@@ -44,6 +44,12 @@ Run the multi-program back-to-back stress suite:
 make e2e-stress
 ```
 
+Run SymbiYosys formal verification of `sdram_ctrl` (unbounded PDR safety proofs + 100-cycle BMC refresh/latency proof):
+
+```
+make formal
+```
+
 Run post-PnR gate-level simulation (zero-delay or SDF-annotated):
 
 ```

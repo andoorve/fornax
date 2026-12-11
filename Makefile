@@ -160,6 +160,10 @@ test: ## Run unit testbenches, chip quiescence, and the SDRAM halt program
 	SDRAM_MODEL=$(SDRAM_MODEL) bash scripts/test.sh
 .PHONY: test
 
+formal: ## Run SymbiYosys formal verification of sdram_ctrl (prove + BMC)
+	cd formal && sby -f sdram_ctrl.sby
+.PHONY: formal
+
 run-prog: ## Assemble PROG=<file.s> (or use HEX=<file.hex>) and run on 4-core prog_tb
 	@if [ -n "$(PROG)" ]; then python3 scripts/asm.py "$(PROG)" -o tb/prog.hex; fi
 	iverilog -g2012 -I src -I tb -o tb/prog_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv tb/prog_tb.sv

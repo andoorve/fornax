@@ -136,12 +136,22 @@ TECH_LEFS:
 SYNTH_SHARE_RESOURCES: false
 SYNTH_STRATEGY: DELAY 4
 
+# Drop blanket 0.2pF [current_design] cap so OpenSTA/OpenROAD use each cell's
+# real 3.3V Liberty max_capacitance (nand2_1: 0.32pF, inv_2: 0.70pF, buf_4: 1.44pF,
+# buf_8: 2.88pF, clkbuf_16: 5.74pF, bi_24t/in_c pads: 30pF). Eliminates false IO pad
+# and buf_8/clkbuf cap violations and stops repair_design from over-buffering past
+# 81% DPL utilization. Keep MAX_TRANSITION_CONSTRAINT (3.0ns) active for slew.
+MAX_CAPACITANCE_CONSTRAINT: null
+
 # Repeater insertion on die-span nets: 2000um breaks die-span nets while keeping
-# post-GPL repair below 81% DPL utilization (DELAY 4 @ 1500um missed DPL by 1
-# cell at 81.3%). Post-GRT design_repair stays off; post-GRT timing repair stays on.
+# post-GPL repair below 81% DPL utilization. With blanket 0.2pF cap removed,
+# post-GRT design repair (0% extra margin) upsizes weak post-GRT slew outliers
+# without over-buffering healthy buf_4/buf_8 nets.
 DESIGN_REPAIR_MAX_WIRE_LENGTH: 2000
 GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH: 2000
-RUN_POST_GRT_DESIGN_REPAIR: false
+GRT_DESIGN_REPAIR_MAX_CAP_PCT: 0
+GRT_DESIGN_REPAIR_MAX_SLEW_PCT: 0
+RUN_POST_GRT_DESIGN_REPAIR: true
 GRT_DESIGN_REPAIR_RUN_GRT: true
 
 # Resizer corners: optimize setup/slew for 3.3V TT signoff corners + hold for 3.6V FF corners

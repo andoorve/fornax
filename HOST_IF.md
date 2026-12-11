@@ -4,7 +4,7 @@ The 4-core cluster is operated as a co-processor: a host drives it over SPI,
 loads a program into SDRAM, starts the cores, and polls for completion.
 V1 moves data one 32-bit word per mailbox access (no burst DMA engine — that
 is V2). This document is the protocol contract; `src/mailbox.sv` /
-`src/spi_slave.sv` implement it (V1), `scripts/asm.py` programs still assemble
+`src/host_spi_slave.sv` implement it (V1), `scripts/asm.py` programs still assemble
 unchanged.
 
 ## 1. Pin assignment

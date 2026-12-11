@@ -9,7 +9,7 @@
 //                           turnaround window on read)
 //   Bytes 2..5 (bits 31..0): 32-bit data (MOSI on write, MISO on read)
 //
-// Clocking & CDC (matches src/net_ni.sv):
+// Clocking & CDC (matches src/net_spi_slave.sv):
 //   - Shift registers run directly in the sclk_i domain (MOSI sampled on
 //     posedge sclk_i, MISO launched/shifted on negedge sclk_i), allowing
 //     sclk_i up to ~clk without per-bit oversampling.
@@ -21,7 +21,7 @@
 //     through quasi-static xc_tx_data during the 8-sclk dummy byte.
 `default_nettype none
 
-module spi_slave (
+module host_spi_slave (
     input  wire        clk,
     input  wire        rst_n,
 

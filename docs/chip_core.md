@@ -11,7 +11,7 @@
 - **Clock generation:** 2× `clk` → 1× `clk_cpu` via a foundry Integrated Clock Gate (`icgtp_4`).
 - **Dual reset domains:** `rst_n_sdram` (always alive while external `rst_n=1`) vs `rst_n_datapath` (gated by mailbox `RUN`/`HALT`).
 - **Midpoint-only 1:2 clock-ratio bridges** between `datapath` (1×) and both `sdram_ctrl` (2×) and `net_ni` (2×).
-- **Host interface (`g_hostif` when `SPI_EN == 1`):** `spi_slave`, `mailbox`, SDRAM port mux, and `net_ni`.
+- **Host interface (`g_hostif` when `SPI_EN == 1`):** `host_spi_slave`, `mailbox`, SDRAM port mux, `net_spi_slave`, and `net_ni`.
 - **Quiescence & cleanup handshake:** guarantees every in-flight SDRAM and NET transaction drains before `STATUS.DONE` unlocks `CMD_HALT`.
 - **Pad mapping:** assigns all 6 dedicated input pads and 48 bidirectional pads (`sdram_*`, host SPI, switch SPI, spares, pull-ups/downs, `OE`/`IE`).
 
@@ -33,7 +33,7 @@
   │            │ ready(1x)  │ (clk_div_en == 0)   │        ▲         └────────────┘
   │            │            └─────────────────────┘        │ mb_sd_*
   │            │                                     ┌─────┴──────┐
-  │            │  net_req   ┌─────────────────────┐  │  mailbox   │◄── spi_slave (clk & sclk) ◄─► in[2:0], bi[46]
+  │            │  net_req   ┌─────────────────────┐  │  mailbox   │◄── host_spi_slave (clk & sclk) ◄─► in[2:0], bi[46]
   │            ├───────────►│ 1:2 NET Bridge      │  │  (2x clk)  │
   │            │◄───────────┤ midpoint staging    │  └─────┬──────┘
   │            │ net_resp   └─────────┬───────────┘        │ host_we/sel
@@ -73,7 +73,7 @@ clk_cpu    : _|¯|_____|¯|_____|¯|_   (rises only when clk_div_en == 1)
 
 `rst_n_datapath = rst_n_q1 & mb_core_rst_n`, whereas `rst_n_sdram = rst_n_q1`:
 - At power-on, `mailbox` boots with `mb_core_rst_n = 0`, holding the cores in reset while `sdram_ctrl` finishes its 200 µs init and the host loads the program via SPI.
-- When the host issues `CMD_HALT`, `mb_core_rst_n` returns to `0`, resetting only `datapath` (including flushing the I$ and resetting all core PCs) while leaving `sdram_ctrl`, `spi_slave`, `mailbox`, and `net_ni` untouched.
+- When the host issues `CMD_HALT`, `mb_core_rst_n` returns to `0`, resetting only `datapath` (including flushing the I$ and resetting all core PCs) while leaving `sdram_ctrl`, `host_spi_slave`, `mailbox`, `net_spi_slave`, and `net_ni` untouched.
 
 ---
 
@@ -159,7 +159,7 @@ Notice the subtle `net_cleanup_q` lifecycle:
 
 `localparam bit SPI_EN = (NUM_BIDIR_PADS >= 48) && (NUM_INPUT_PADS >= 6);`
 
-- When `SPI_EN == 1` (`SLOT_1X0P5`), `g_hostif` instantiates `spi_slave`, `mailbox`, the NET 1:2 bridge, and (if `NET_RING_EN` is defined) `net_ni`.
+- When `SPI_EN == 1` (`SLOT_1X0P5`), `g_hostif` instantiates `host_spi_slave`, `mailbox`, the NET 1:2 bridge, and (if `NET_RING_EN` is defined) `net_spi_slave` + `net_ni`.
 - When `SPI_EN == 0`, `g_no_hostif` ties `mb_core_rst_n = 1` (cores free-run from `PC = 0`), `mb_busy = 0`, and `net_ready_1x = 1` / `net_rdata_1x = 0`.
 
 | Pad Index | Signal | `OE` | `IE` | `PU` / `PD` |

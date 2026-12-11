@@ -8,7 +8,7 @@
 ## 1. Purpose
 
 `mailbox.sv` is the host's control plane for bringing up, programming, running, halting, and reading results back from the 4-core cluster. It:
-- Exposes 8 host registers over `spi_slave.sv`
+- Exposes 8 host registers over `host_spi_slave.sv`
 - Streams arbitrary-length SDRAM `WRITE` (via an 8-word FIFO) and `READ` (with 1-word prefetch) transfers while cores are halted
 - Controls core execution via `core_rst_n` (`RUN`/`HALT`) and `entry_pc`
 - Sidebands host writes/reads of `NET_CFG` and `NET_CTRL` directly to `net_ni.sv`
@@ -18,7 +18,7 @@
 ## 2. Schematic
 
 ```
-  From spi_slave: byte8_i, frame_done_i, cmd_rnw_i, cmd_addr_i, rx_data_i
+  From host_spi_slave: byte8_i, frame_done_i, cmd_rnw_i, cmd_addr_i, rx_data_i
         │                                                       ▲
         │                                                       │ tx_data_o, tx_load_o
         ▼                                                       │ (comb at byte8_i)
@@ -94,9 +94,9 @@ end
 
 ### 4.2 Prefetch Read Pipeline
 
-Because `spi_slave` needs `tx_data_o` immediately at `byte8_i` (bit 7), `mailbox` cannot wait for an SDRAM read after seeing a `REG_DATA` read command. Instead:
+Because `host_spi_slave` needs `tx_data_o` immediately at `byte8_i` (bit 7), `mailbox` cannot wait for an SDRAM read after seeing a `REG_DATA` read command. Instead:
 - `CMD_READ` immediately kicks off word 0 (`S_R_PRIME`) and latches `sd_dout` into `readback` (`S_R_WAITDATA`).
-- When the host reads `REG_DATA`, `spi_slave` latches `readback` via `tx_load_o` at `byte8_i`, and on that same `posedge clk` the mailbox advances `arg0`/`count` and (if `count > 1`) immediately starts prefetching `arg0 + 1` (`{arg0[25:0], 2'b00} + 28'd4`). That overlaps SDRAM read + refresh latency with the remaining 40 `sclk` cycles of the 48-bit frame (8-bit dummy byte + 32-bit MISO shift-out), enabling back-to-back reads near full `clk` speed.
+- When the host reads `REG_DATA`, `host_spi_slave` latches `readback` via `tx_load_o` at `byte8_i`, and on that same `posedge clk` the mailbox advances `arg0`/`count` and (if `count > 1`) immediately starts prefetching `arg0 + 1` (`{arg0[25:0], 2'b00} + 28'd4`). That overlaps SDRAM read + refresh latency with the remaining 40 `sclk` cycles of the 48-bit frame (8-bit dummy byte + 32-bit MISO shift-out), enabling back-to-back reads near full `clk` speed.
 - If the host streams a `DATA` read too early (still in `S_R_PRIME`, e.g. right after `CMD_READ` before initial word-0 prefetch completes), `mailbox` returns `0` and flags `ERR_DIR` without advancing `arg0`/`count`.
 
 ---

@@ -7,7 +7,7 @@
 // stays alive across RUN/HALT so the host can always regain control; only
 // the external rst_n resets it.
 //
-// Frame handling (from spi_slave):
+// Frame handling (from host_spi_slave):
 //   byte8_i     : command byte decoded; for reads (RnW=1) the mailbox
 //                 combinationally drives tx_data_o/tx_load_o so the SPI
 //                 slave can shift the register value out during the data
@@ -224,7 +224,7 @@ module mailbox #(
       // --------------------------------------------------------------
       if (byte8_i && cmd_rnw_i && cmd_addr_i == REG_DATA) begin
         if (state == S_R_WAITDATA) begin
-          // spi_slave latches readback via tx_load_o on this posedge;
+          // host_spi_slave latches readback via tx_load_o on this posedge;
           // start prefetching word k+1 immediately so SDRAM latency overlaps
           // the remaining 40 sclk cycles (dummy byte + 32-bit shift-out).
           arg0  <= arg0 + 28'd1;

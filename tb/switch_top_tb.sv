@@ -70,28 +70,55 @@ module switch_top_tb;
   genvar g;
   generate
     for (g = 0; g < NPORTS; g++) begin : g_ni
+      wire        ni_cs_active, ni_fr_start, ni_fr_end, ni_wd_evt, ni_lat_evt;
+      wire [ 7:0] ni_wd_idx, ni_lat_idx;
+      wire [31:0] ni_rx_word, ni_tx_word;
+
+      net_spi_slave u_spi (
+          .clk        (ni_clk),
+          .rst_n      (ni_rst_n[g]),
+          .sclk_i     (sclk[g]),
+          .mosi_i     (mosi[g]),
+          .cs_n_i     (cs_n[g]),
+          .miso_o     (miso_raw[g]),
+          .miso_oe_o  (miso_oe[g]),
+          .tx_word_i  (ni_tx_word),
+          .cs_active_o(ni_cs_active),
+          .fr_start_o (ni_fr_start),
+          .fr_end_o   (ni_fr_end),
+          .wd_evt_o   (ni_wd_evt),
+          .wd_idx_o   (ni_wd_idx),
+          .rx_word_o  (ni_rx_word),
+          .lat_evt_o  (ni_lat_evt),
+          .lat_idx_o  (ni_lat_idx)
+      );
+
       net_ni #(.MAX_PAYLOAD_WORDS(MAXP)) u_ni (
-          .clk          (ni_clk),
-          .rst_n        (ni_rst_n[g]),
-          .spi_s_sclk   (sclk[g]),
-          .spi_s_mosi   (mosi[g]),
-          .spi_s_cs_n   (cs_n[g]),
-          .spi_s_miso   (miso_raw[g]),
-          .spi_s_miso_oe(miso_oe[g]),
-          .core_req     (core_req[g]),
-          .core_id      (core_id[g]),
-          .core_we      (core_we[g]),
-          .core_addr    (core_addr[g]),
-          .core_wdata   (core_wdata[g]),
-          .core_rdata   (core_rdata[g]),
-          .core_ready   (core_ready[g]),
-          .quiesce_i    (1'b0),
-          .quiescent_o  (),
-          .host_we      (host_we[g]),
-          .host_sel     (host_sel[g]),
-          .host_wdata   (host_wdata[g]),
-          .cfg_rdata    (cfg_rdata[g]),
-          .ctrl_rdata   (ctrl_rdata[g])
+          .clk        (ni_clk),
+          .rst_n      (ni_rst_n[g]),
+          .cs_active_i(ni_cs_active),
+          .fr_start_i (ni_fr_start),
+          .fr_end_i   (ni_fr_end),
+          .wd_evt_i   (ni_wd_evt),
+          .wd_idx_i   (ni_wd_idx),
+          .rx_word_i  (ni_rx_word),
+          .lat_evt_i  (ni_lat_evt),
+          .lat_idx_i  (ni_lat_idx),
+          .tx_word_o  (ni_tx_word),
+          .core_req   (core_req[g]),
+          .core_id    (core_id[g]),
+          .core_we    (core_we[g]),
+          .core_addr  (core_addr[g]),
+          .core_wdata (core_wdata[g]),
+          .core_rdata (core_rdata[g]),
+          .core_ready (core_ready[g]),
+          .quiesce_i  (1'b0),
+          .quiescent_o(),
+          .host_we    (host_we[g]),
+          .host_sel   (host_sel[g]),
+          .host_wdata (host_wdata[g]),
+          .cfg_rdata  (cfg_rdata[g]),
+          .ctrl_rdata (ctrl_rdata[g])
       );
     end
   endgenerate

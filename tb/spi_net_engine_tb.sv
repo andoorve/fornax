@@ -53,30 +53,57 @@ module spi_net_engine_tb;
   logic       quiesce = 1'b0;
   wire        quiescent;
 
+  wire        ni_cs_active, ni_fr_start, ni_fr_end, ni_wd_evt, ni_lat_evt;
+  wire [ 7:0] ni_wd_idx, ni_lat_idx;
+  wire [31:0] ni_rx_word, ni_tx_word;
+
+  net_spi_slave u_spi (
+      .clk        (clk),
+      .rst_n      (rst_n),
+      .sclk_i     (sclk),
+      .mosi_i     (mosi),
+      .cs_n_i     (cs_n),
+      .miso_o     (miso),
+      .miso_oe_o  (miso_oe),
+      .tx_word_i  (ni_tx_word),
+      .cs_active_o(ni_cs_active),
+      .fr_start_o (ni_fr_start),
+      .fr_end_o   (ni_fr_end),
+      .wd_evt_o   (ni_wd_evt),
+      .wd_idx_o   (ni_wd_idx),
+      .rx_word_o  (ni_rx_word),
+      .lat_evt_o  (ni_lat_evt),
+      .lat_idx_o  (ni_lat_idx)
+  );
+
   net_ni #(
       .MAX_PAYLOAD_WORDS(MAXP)
   ) dut (
-      .clk           (clk),
-      .rst_n         (rst_n),
-      .spi_s_sclk    (sclk),
-      .spi_s_mosi    (mosi),
-      .spi_s_cs_n    (cs_n),
-      .spi_s_miso    (miso),
-      .spi_s_miso_oe (miso_oe),
-      .core_req      (core_req),
-      .core_id       (core_id),
-      .core_we       (core_we),
-      .core_addr     (core_addr),
-      .core_wdata    (core_wdata),
-      .core_rdata    (core_rdata),
-      .core_ready    (core_ready),
-      .quiesce_i     (quiesce),
-      .quiescent_o   (quiescent),
-      .host_we       (host_we),
-      .host_sel      (host_sel),
-      .host_wdata    (host_wdata),
-      .cfg_rdata     (cfg_rdata),
-      .ctrl_rdata    (ctrl_rdata)
+      .clk        (clk),
+      .rst_n      (rst_n),
+      .cs_active_i(ni_cs_active),
+      .fr_start_i (ni_fr_start),
+      .fr_end_i   (ni_fr_end),
+      .wd_evt_i   (ni_wd_evt),
+      .wd_idx_i   (ni_wd_idx),
+      .rx_word_i  (ni_rx_word),
+      .lat_evt_i  (ni_lat_evt),
+      .lat_idx_i  (ni_lat_idx),
+      .tx_word_o  (ni_tx_word),
+      .core_req   (core_req),
+      .core_id    (core_id),
+      .core_we    (core_we),
+      .core_addr  (core_addr),
+      .core_wdata (core_wdata),
+      .core_rdata (core_rdata),
+      .core_ready (core_ready),
+      .quiesce_i  (quiesce),
+      .quiescent_o(quiescent),
+      .host_we    (host_we),
+      .host_sel   (host_sel),
+      .host_wdata (host_wdata),
+      .cfg_rdata  (cfg_rdata),
+      .ctrl_rdata (ctrl_rdata)
   );
 
   // ------------------------------------------------------------------

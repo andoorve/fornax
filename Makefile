@@ -172,7 +172,7 @@ run-prog: ## Assemble PROG=<file.s> (or use HEX=<file.hex>) and run on 4-core pr
 
 run-prog-sdram: ## Same as run-prog but through sdram_ctrl + SDRAM model
 	@if [ -n "$(PROG)" ]; then python3 scripts/asm.py "$(PROG)" -o tb/prog.hex; fi
-	iverilog -g2012 $(SDRAM_FLAGS) -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv src/mailbox.sv src/spi_slave.sv $(SDRAM_MODEL) tb/prog_sdram_tb.sv
+	iverilog -g2012 $(SDRAM_FLAGS) -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv src/mailbox.sv src/host_spi_slave.sv $(SDRAM_MODEL) tb/prog_sdram_tb.sv
 	vvp tb/prog_sdram_tb.vvp +HEX=$(if $(HEX),$(HEX),tb/prog.hex) $(PLUSARGS)
 .PHONY: run-prog-sdram
 

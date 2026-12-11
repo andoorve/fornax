@@ -313,7 +313,7 @@ module chip_core #(
       wire [ 6:0] mb_cmd_addr;
       wire [31:0] mb_rx_data;
 
-      spi_slave u_spi_slave (
+      host_spi_slave u_host_spi_slave (
           .clk         (clk),
           .rst_n       (rst_n_sdram),
           .sclk_i      (input_in[0]),
@@ -463,30 +463,63 @@ module chip_core #(
       end
 
 `ifdef NET_RING_EN
+      wire        ni_cs_active;
+      wire        ni_fr_start;
+      wire        ni_fr_end;
+      wire        ni_wd_evt;
+      wire [ 7:0] ni_wd_idx;
+      wire [31:0] ni_rx_word;
+      wire        ni_lat_evt;
+      wire [ 7:0] ni_lat_idx;
+      wire [31:0] ni_tx_word;
+
+      net_spi_slave u_net_spi_slave (
+          .clk        (clk),
+          .rst_n      (rst_n_sdram),
+          .sclk_i     (input_in[3]),
+          .mosi_i     (input_in[4]),
+          .cs_n_i     (input_in[5]),
+          .miso_o     (spi_s_miso),
+          .miso_oe_o  (spi_s_miso_oe),
+          .tx_word_i  (ni_tx_word),
+          .cs_active_o(ni_cs_active),
+          .fr_start_o (ni_fr_start),
+          .fr_end_o   (ni_fr_end),
+          .wd_evt_o   (ni_wd_evt),
+          .wd_idx_o   (ni_wd_idx),
+          .rx_word_o  (ni_rx_word),
+          .lat_evt_o  (ni_lat_evt),
+          .lat_idx_o  (ni_lat_idx)
+      );
+
       net_ni #(
           .MAX_PAYLOAD_WORDS(6)
       ) u_net_ni (
-          .clk           (clk),
-          .rst_n         (rst_n_sdram),
-          .spi_s_sclk    (input_in[3]),
-          .spi_s_mosi    (input_in[4]),
-          .spi_s_cs_n    (input_in[5]),
-          .spi_s_miso    (spi_s_miso),
-          .spi_s_miso_oe (spi_s_miso_oe),
-          .core_req    (net_req_valid_2x && !net_req_done_2x),
-          .core_id     (net_req_core_2x),
-          .core_we     (net_req_we_2x),
-          .core_addr   (net_req_addr_2x),
-          .core_wdata  (net_req_wdata_2x),
-          .core_rdata  (nr_core_rdata),
-          .core_ready  (nr_core_ready),
-          .quiesce_i   (net_cleanup_q),
-          .quiescent_o (net_quiescent),
-          .host_we     (mb_net_we),
-          .host_sel    (mb_net_sel),
-          .host_wdata  (mb_net_wdata),
-          .cfg_rdata   (net_cfg_rdata),
-          .ctrl_rdata  (net_ctrl_rdata)
+          .clk        (clk),
+          .rst_n      (rst_n_sdram),
+          .cs_active_i(ni_cs_active),
+          .fr_start_i (ni_fr_start),
+          .fr_end_i   (ni_fr_end),
+          .wd_evt_i   (ni_wd_evt),
+          .wd_idx_i   (ni_wd_idx),
+          .rx_word_i  (ni_rx_word),
+          .lat_evt_i  (ni_lat_evt),
+          .lat_idx_i  (ni_lat_idx),
+          .tx_word_o  (ni_tx_word),
+          .core_req   (net_req_valid_2x && !net_req_done_2x),
+          .core_id    (net_req_core_2x),
+          .core_we    (net_req_we_2x),
+          .core_addr  (net_req_addr_2x),
+          .core_wdata (net_req_wdata_2x),
+          .core_rdata (nr_core_rdata),
+          .core_ready (nr_core_ready),
+          .quiesce_i  (net_cleanup_q),
+          .quiescent_o(net_quiescent),
+          .host_we    (mb_net_we),
+          .host_sel   (mb_net_sel),
+          .host_wdata (mb_net_wdata),
+          .cfg_rdata  (net_cfg_rdata),
+          .ctrl_rdata (net_ctrl_rdata)
       );
 `else
       // No NI: NET-window accesses complete immediately with 0 (same

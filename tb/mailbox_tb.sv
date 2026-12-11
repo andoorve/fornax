@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Mailbox V1 unit testbench (HOST_IF.md): SPI host BFM drives the full boot
-// sequence against mailbox + spi_slave, with a behavioral SDRAM responder.
+// sequence against mailbox + host_spi_slave, with a behavioral SDRAM responder.
 // Covers: ID/STATUS reads, HALT/RUN core control, WRITE/READ transfers with
 // ARG0 auto-increment and readback, the §6 error codes, and mid-frame abort.
 `timescale 1ns/1ps
@@ -81,7 +81,7 @@ module mailbox_tb;
   wire [31:0] mb_net_cfg_rdata  = 32'hA5A5_0001;
   wire [31:0] mb_net_ctrl_rdata = 32'hA5A5_0002;
 
-  spi_slave u_spi (
+  host_spi_slave u_spi (
       .clk         (clk),
       .rst_n       (rst_n),
       .sclk_i      (sclk),

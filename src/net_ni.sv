@@ -1,20 +1,21 @@
 // SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
 // SPDX-License-Identifier: Apache-2.0
 //
-// net_ni.sv — chip-side network interface for the off-chip switch (v3,
-// NET_SWITCH_PLAN.md). The die knows no topology and no rank: this module
-// is per-core counted word streams (the v2 §6 contract, unchanged) plus a
-// small SPI-slave link engine. All framing, routing and switch counters live
-// off-chip; this NI regenerates the v2-format CRC-16 word on READ streams.
+// net_ni.sv — pure single-clock (clk domain) chip-side network interface for
+// the off-chip switch (v3). The asynchronous SPI Mode-0 shift registers and
+// CDC synchronizers live in src/net_spi_slave.sv, symmetric with
+// src/host_spi_slave.sv + src/mailbox.sv.
+//
+// The die knows no topology and no rank: this module implements per-core
+// counted word streams (NET_RING.md §6) + link-command engine + v2-format
+// CRC-16 generation on READ streams.
 //
 // Buffers (MAX_PAYLOAD_WORDS=6 as instantiated by chip_core):
 //   4 per-core TX buffers  (MAX_PAYLOAD_WORDS+2 words: header + payload)
 //   4 per-core RX queues   (MAX_PAYLOAD_WORDS+2 words: header + payload)
 //
-// Link protocol (switch = SPI master, chip = slave, full duplex, 32-bit
-// words MSB first, one cs_n frame per operation; works with both free-running
-// and frame-gated sclk):
-//   word 0: CMD   {30'b0, OP[1:0]}   MISO don't-care
+// Link protocol (words delivered by net_spi_slave):
+//   word 0: CMD   {30'b0, OP[1:0]}
 //   word 1: bubble (switch ignores MISO; chip cannot have decoded CMD yet)
 //   word 2..: op data
 //   OP: 0=POLL (1 word: status), 1=READ (LEN+3 words streamed from the
@@ -22,22 +23,6 @@
 //   word), 2=WRITE (LEN+3 words into RX queues, CRC word consumed, commit on
 //   count completion), 3=CFG (2 words: {link_ok, rsvd, board[13:0], rank},
 //   {24'b0, errs[7:0]}).
-//
-// CDC: SPI bits shift in the sclk domain; whole words and word indices cross
-// to clk via 2-FF toggle handshakes (toggle rate <= sclk/32). Data registers
-// (s_rx_word, s_wd_idx, s_lat_idx) are quasi-static for 32 sclk cycles after
-// each toggle and are sampled directly on the synchronized toggle edge.
-//
-// Access contracts (§6 NET_RING.md / §2.3 NET_SWITCH_PLAN.md):
-//   TX: push word 0 (LEN latched), then 1+LEN more words — exactly 2+LEN
-//   pushes queue the buffer. Pushes beyond are ignored while queued;
-//   pushing word 0 while queued (not sending) restarts the count. Pushes
-//   while sending are ignored entirely.
-//   RX: with RX_AVAIL, exactly 2+LEN reads free the slot. The read counter
-//   is persistent: stopping mid-pop leaves the slot occupied (switch holds
-//   future packets — no drops, NET_SWITCH_PLAN §7); over-reads eat the
-//   next packet's header (software bug) and the counter self-heals on the
-//   next delivery.
 //
 // Registers (core MMIO, 3-bit word offset):
 //   0x00 NET_ID     R  {board[15:0], rank[15:0]} (link-written; 0 = unset)
@@ -54,12 +39,16 @@ module net_ni #(
     input  wire        clk,
     input  wire        rst_n,
 
-    // Link pads (switch is SPI master)
-    input  wire        spi_s_sclk,
-    input  wire        spi_s_mosi,
-    input  wire        spi_s_cs_n,      // active-low frame
-    output wire        spi_s_miso,
-    output wire        spi_s_miso_oe,   // driven during frames only
+    // Link-engine interface from net_spi_slave (pure clk domain)
+    input  wire        cs_active_i,
+    input  wire        fr_start_i,
+    input  wire        fr_end_i,
+    input  wire        wd_evt_i,
+    input  wire [ 7:0] wd_idx_i,
+    input  wire [31:0] rx_word_i,
+    input  wire        lat_evt_i,
+    input  wire [ 7:0] lat_idx_i,
+    output wire [31:0] tx_word_o,
 
     // Core MMIO port (clk domain; request held until the 1-clk ready pulse)
     input  wire        core_req,
@@ -101,98 +90,11 @@ module net_ni #(
   localparam [1:0] OP_POLL = 2'd0, OP_READ = 2'd1, OP_WRITE = 2'd2, OP_CFG = 2'd3;
 
   // ------------------------------------------------------------------
-  // sclk domain: standard SPI Mode 0 (CPOL=0, CPHA=0) full-duplex word pump.
-  //   - MOSI sampled on posedge spi_s_sclk
-  //   - MISO launched/shifted on negedge spi_s_sclk
-  //   - Synchronous frame-start reset via c_frame_tog/s_frame_seen (no async
-  //     cs_n reset): works for both free-running and frame-gated SPI masters
-  //     as long as cs_n stays high >= 6 clk cycles between frames.
-  //   - Handoff registers (s_rx_word, s_wd_idx, s_wd_req, s_lat_idx, s_lat_req)
-  //     reset only on !rst_n so the clk domain safely reads the final word
-  //     after cs_n rises.
-  // ------------------------------------------------------------------
-  logic [4:0]  s_pos;        // bit index within the current word (0..31)
-  logic [31:0] s_mosi;       // received shift register
-  logic [31:0] s_miso;       // output shift register (negedge launched)
-  logic [31:0] s_rx_word;    // completed received word (stable 32 sclk cycles)
-  logic        s_frame_seen; // mirrors c_frame_tog at first posedge of a frame
-  logic        s_load_miso;  // set on word-end posedge; consumed on next negedge
-  logic [7:0]  s_wcnt;       // completed words since frame start
-  logic [7:0]  s_wd_idx;     // index of word just completed (stable 32 sclk)
-  logic [7:0]  s_lat_idx;    // index of word just latched (stable 32 sclk)
-  logic        s_wd_req;     // toggle: received word available
-  logic        s_lat_req;    // toggle: miso_shift latched; xc_word free
-
-  // clk -> sclk quasi-static signals
-  logic [31:0] xc_word;      // output word for next slot (latched at word start)
-  logic        c_frame_tog;  // toggled in clk on fr_end_d to arm next frame start
-
-  wire s_active    = !spi_s_cs_n;
-  wire s_new_frame = (c_frame_tog != s_frame_seen);
-  wire [4:0] s_pos_cur  = s_new_frame ? 5'd0 : s_pos;
-  wire [7:0] s_wcnt_cur = s_new_frame ? 8'd0 : s_wcnt;
-
-  always_ff @(posedge spi_s_sclk or negedge rst_n) begin
-    if (!rst_n) begin
-      s_pos        <= 5'd0;
-      s_wcnt       <= 8'd0;
-      s_frame_seen <= 1'b0;
-      s_load_miso  <= 1'b0;
-      s_mosi       <= 32'd0;
-      s_rx_word    <= 32'd0;
-      s_wd_idx     <= 8'd0;
-      s_wd_req     <= 1'b0;
-    end else if (s_active) begin
-      s_mosi <= {s_mosi[30:0], spi_s_mosi};
-      if (s_new_frame) s_frame_seen <= c_frame_tog;
-      if (s_pos_cur == 5'd31) begin
-        s_rx_word   <= {s_mosi[30:0], spi_s_mosi};
-        s_wd_idx    <= s_wcnt_cur;
-        s_wd_req    <= ~s_wd_req;
-        s_wcnt      <= s_wcnt_cur + 8'd1;
-        s_pos       <= 5'd0;
-        s_load_miso <= 1'b1;
-      end else begin
-        s_wcnt      <= s_wcnt_cur;
-        s_pos       <= s_pos_cur + 5'd1;
-        s_load_miso <= 1'b0;
-      end
-    end else begin
-      // Free-running sclk while cs_n is high: clear frame counters immediately
-      s_pos       <= 5'd0;
-      s_wcnt      <= 8'd0;
-      s_load_miso <= 1'b0;
-    end
-  end
-
-  always_ff @(negedge spi_s_sclk or negedge rst_n) begin
-    if (!rst_n) begin
-      s_miso    <= 32'd0;
-      s_lat_idx <= 8'd0;
-      s_lat_req <= 1'b0;
-    end else if (s_active) begin
-      if (s_new_frame) begin
-        // New frame not yet started on posedge: keep word 0 MISO clean 0
-        // and never fire a stale s_lat_req from the previous frame.
-        s_miso <= 32'd0;
-      end else if (s_load_miso) begin
-        s_miso    <= xc_word;
-        s_lat_idx <= s_wcnt;
-        s_lat_req <= ~s_lat_req;
-      end else begin
-        s_miso <= {s_miso[30:0], 1'b0};
-      end
-    end else begin
-      s_miso <= 32'd0;
-    end
-  end
-
-  assign spi_s_miso    = s_miso[31];
-  assign spi_s_miso_oe = s_active;
-
-  // ------------------------------------------------------------------
   // clk domain state
   // ------------------------------------------------------------------
+  logic [31:0] xc_word;
+  assign tx_word_o = xc_word;
+
   // Per-core RX queues
   logic [31:0]          q_buf [0:NUM_CORES-1][0:BUF_WORDS-1];
   logic [BUF_CNT_W-1:0] q_len [0:NUM_CORES-1];
@@ -214,17 +116,6 @@ module net_ni #(
 
   assign cfg_rdata  = {id_board, id_rank};
   assign ctrl_rdata = {31'b0, net_enable};
-
-  // Toggle + cs_n + frame-seen synchronizers
-  logic [1:0] wd_sync, lat_sync, seen_sync;
-  logic       wd_last, lat_last;
-  wire        wd_evt  = (wd_sync[1]  != wd_last);
-  wire        lat_evt = (lat_sync[1] != lat_last);
-  logic [1:0] cs_sync;
-  logic       cs_last;
-  logic       fr_end_d;
-  wire        fr_start = cs_last  && !cs_sync[1];   // falling edge
-  wire        fr_end   = !cs_last &&  cs_sync[1];   // rising edge
 
   // Engine frame state
   logic        op_active;     // live frame in flight (0 when idle)
@@ -269,11 +160,6 @@ module net_ni #(
     end
   endfunction
 
-  // Quasi-static sclk-domain outputs sampled only on synchronized toggle edges
-  wire [31:0] rx_word = s_rx_word;
-  wire [7:0]  wd_idx  = s_wd_idx;
-  wire [7:0]  lat_idx = s_lat_idx;
-
   // Round-robin pick among queued, quiet cores (gated by net_enable & link_ok)
   logic [1:0] rr_ptr;
   logic [1:0] tx_pick;
@@ -305,7 +191,7 @@ module net_ni #(
                              tx_pick, pick_pending};
 
   wire [10:0] s_total = 11'd3 + 11'(t_len[s_core]);   // LEN+3 words (CRC last)
-  wire [10:0] w_dcnt  = 11'(wd_idx) - 11'd2;          // data-word index (word 2 = 0)
+  wire [10:0] w_dcnt  = 11'(wd_idx_i) - 11'd2;        // data-word index (word 2 = 0)
 
   // Core port
   logic        cp_busy;
@@ -319,8 +205,8 @@ module net_ni #(
 
   // Same-cycle race guard: a core re-pushing word 0 on the exact cycle an
   // OP_READ starts draining its buffer is ignored (buffer is now sending).
-  wire rd_start_now = wd_evt && (wd_idx == 8'd0) && !cs_sync[1] &&
-                      (rx_word[1:0] == OP_READ) && tx_pick_v;
+  wire rd_start_now = wd_evt_i && (wd_idx_i == 8'd0) && cs_active_i &&
+                      (rx_word_i[1:0] == OP_READ) && tx_pick_v;
 
   // quiescent: v2 contract + no live TX OP_READ still shifting its CRC word.
   // Ongoing switch OP_POLL / OP_CFG / s_null / discarded OP_WRITE frames must
@@ -331,11 +217,6 @@ module net_ni #(
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      wd_sync <= 2'b00;   wd_last <= 1'b0;
-      lat_sync <= 2'b00;  lat_last <= 1'b0;
-      seen_sync <= 2'b00;
-      cs_sync <= 2'b11;   cs_last <= 1'b1;
-      fr_end_d <= 1'b0;   c_frame_tog <= 1'b0;
       xc_word <= 32'd0;
       op_active <= 1'b0;  fr_valid <= 1'b0;  op <= 2'd0;
       w_len <= 10'd0;     w_msk <= 4'h0;
@@ -355,17 +236,12 @@ module net_ni #(
       cleanup_done_q <= 1'b0;
     end else begin
       // ------------------------------------------------------------
-      // Frame edges (2FF-synced cs_n) + synchronous frame-epoch arm
+      // Frame edges from net_spi_slave
       // ------------------------------------------------------------
-      cs_sync   <= {cs_sync[0], spi_s_cs_n};
-      cs_last   <= cs_sync[1];
-      seen_sync <= {seen_sync[0], s_frame_seen};
-      fr_end_d  <= fr_end;
-      if (fr_end_d && cs_sync[1]) c_frame_tog <= ~seen_sync[1];
-      if (fr_start) begin
+      if (fr_start_i) begin
         fr_valid <= 1'b0;
       end
-      if (fr_end || (fr_start && op_active)) begin
+      if (fr_end_i || (fr_start_i && op_active)) begin
         // Abort an unfinished READ; clean completion already set rd_done.
         if (op == OP_READ && op_active && !s_null && !rd_done) begin
           t_sending[s_core] <= 1'b0;
@@ -376,21 +252,19 @@ module net_ni #(
       end
 
       // ------------------------------------------------------------
-      // wd_req: a word arrived from the switch
+      // wd_evt_i: a 32-bit word arrived from the switch
       // ------------------------------------------------------------
-      wd_sync <= {wd_sync[0], s_wd_req};
-      if (wd_evt) begin
-        wd_last <= wd_sync[1];
-        if (wd_idx == 8'd0) begin
+      if (wd_evt_i) begin
+        if (wd_idx_i == 8'd0) begin
           // CMD word: only start an op while frame is still active.
-          if (!cs_sync[1]) begin
+          if (cs_active_i) begin
             op_active   <= 1'b1;
             fr_valid    <= 1'b1;
-            op          <= rx_word[1:0];
+            op          <= rx_word_i[1:0];
             rd_done     <= 1'b0;
             w_bad       <= 1'b0;
             w_committed <= 1'b0;
-            case (rx_word[1:0])
+            case (rx_word_i[1:0])
               OP_POLL: begin
                 xc_word <= status_word;
               end
@@ -413,29 +287,29 @@ module net_ni #(
               default: xc_word <= 32'h0;
             endcase
           end
-        end else if (wd_idx == 8'd1) begin
+        end else if (wd_idx_i == 8'd1) begin
           // word 1 bubble: word-2 response was loaded at CMD decode
         end else if (fr_valid) begin
-          // data words (frame words 2..; data index = wd_idx - 2).
-          // Keyed on fr_valid so a last-word wd_evt racing 1 clk after fr_end
+          // data words (frame words 2..; data index = wd_idx_i - 2).
+          // Keyed on fr_valid so a last-word wd_evt_i racing 1 clk after fr_end_i
           // still completes OP_CFG / OP_WRITE without re-triggering CMD.
           case (op)
             OP_POLL: xc_word <= 32'h0;
             OP_READ: begin
-              // MOSI don't-care during READ; lat_evt owns xc_word exclusively
+              // MOSI don't-care during READ; lat_evt_i owns xc_word exclusively
             end
             OP_WRITE: begin
               xc_word <= 32'h0;
               if (w_dcnt == 11'd0) begin
                 // header word 0: validate MAGIC + LEN cap, latch LEN + mask
-                w_bad <= (rx_word[31:30] != 2'b10) || (rx_word[9:0] > MAXP_W);
-                w_len <= rx_word[9:0];
-                w_msk <= rx_word[13:10];
-                if ((rx_word[31:30] == 2'b10) && (rx_word[9:0] <= MAXP_W)) begin
+                w_bad <= (rx_word_i[31:30] != 2'b10) || (rx_word_i[9:0] > MAXP_W);
+                w_len <= rx_word_i[9:0];
+                w_msk <= rx_word_i[13:10];
+                if ((rx_word_i[31:30] == 2'b10) && (rx_word_i[9:0] <= MAXP_W)) begin
                   for (int c = 0; c < NUM_CORES; c++) begin
-                    if (rx_word[10 + c] && net_enable && link_ok && !quiesce_i &&
+                    if (rx_word_i[10 + c] && net_enable && link_ok && !quiesce_i &&
                         !q_full[c]) begin
-                      q_buf[c][0] <= rx_word;
+                      q_buf[c][0] <= rx_word_i;
                     end
                   end
                 end
@@ -446,7 +320,7 @@ module net_ni #(
                 for (int c = 0; c < NUM_CORES; c++) begin
                   if (w_msk[c] && net_enable && link_ok && !quiesce_i &&
                       !q_full[c]) begin
-                    q_buf[c][BUF_IDX_W'(w_dcnt)] <= rx_word;
+                    q_buf[c][BUF_IDX_W'(w_dcnt)] <= rx_word_i;
                   end
                 end
                 if (w_dcnt == 11'(w_len) + 11'd1) begin
@@ -466,12 +340,12 @@ module net_ni #(
             OP_CFG: begin
               if (w_dcnt == 11'd0) begin
                 // {link_ok, rsvd, board[13:0], rank[15:0]}
-                id_rank  <= rx_word[15:0];
-                id_board <= {2'b00, rx_word[29:16]};
-                link_ok  <= rx_word[31];
+                id_rank  <= rx_word_i[15:0];
+                id_board <= {2'b00, rx_word_i[29:16]};
+                link_ok  <= rx_word_i[31];
               end else if (w_dcnt == 11'd1) begin
                 // {24'b0, errs[7:0]} — switch-side running count (mirror)
-                link_errs <= rx_word[7:0];
+                link_errs <= rx_word_i[7:0];
               end
               xc_word <= 32'h0;
             end
@@ -481,24 +355,22 @@ module net_ni #(
       end
 
       // ------------------------------------------------------------
-      // lat_req: sclk latched xc_word for this slot; advance OP_READ.
+      // lat_evt_i: sclk latched xc_word for this slot; advance OP_READ.
       // ------------------------------------------------------------
-      lat_sync <= {lat_sync[0], s_lat_req};
-      if (lat_evt) begin
-        lat_last <= lat_sync[1];
-        if (op_active && op == OP_READ && !rd_done && (lat_idx >= 8'd2)) begin
+      if (lat_evt_i) begin
+        if (op_active && op == OP_READ && !rd_done && (lat_idx_i >= 8'd2)) begin
           if (s_null) begin
             xc_word <= 32'h0;
-          end else if ({3'b0, lat_idx} < s_total) begin
-            // lat_idx in 2..LEN+2: supply t_buf[1..LEN+1], fold previous word
-            xc_word   <= t_buf[s_core][BUF_IDX_W'(lat_idx - 8'd1)];
+          end else if ({3'b0, lat_idx_i} < s_total) begin
+            // lat_idx_i in 2..LEN+2: supply t_buf[1..LEN+1], fold previous word
+            xc_word   <= t_buf[s_core][BUF_IDX_W'(lat_idx_i - 8'd1)];
             tx_crc    <= crc_step32(tx_crc, sent_word);
-            sent_word <= t_buf[s_core][BUF_IDX_W'(lat_idx - 8'd1)];
-          end else if ({3'b0, lat_idx} == s_total) begin
-            // lat_idx == LEN+3: fold final word (t_buf[LEN+1]) and emit CRC
+            sent_word <= t_buf[s_core][BUF_IDX_W'(lat_idx_i - 8'd1)];
+          end else if ({3'b0, lat_idx_i} == s_total) begin
+            // lat_idx_i == LEN+3: fold final word (t_buf[LEN+1]) and emit CRC
             xc_word <= {crc_step32(tx_crc, sent_word), 16'h0};
           end else begin
-            // lat_idx == LEN+4 (s_total+1): CRC word latched; send complete
+            // lat_idx_i == LEN+4 (s_total+1): CRC word latched; send complete
             xc_word           <= 32'h0;
             t_sending[s_core] <= 1'b0;
             t_cnt[s_core]     <= '0;
@@ -601,8 +473,7 @@ module net_ni #(
   end
 
   logic _unused_ok;
-  assign _unused_ok = &{1'b0, host_wdata[31:1], s_mosi[31], s_miso[30:0],
-                        1'b1};
+  assign _unused_ok = &{1'b0, host_wdata[31:1], 1'b1};
 
 endmodule
 

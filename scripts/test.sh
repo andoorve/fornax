@@ -27,10 +27,10 @@ declare -A SRC=(
   [lsu]="src/lsu.sv src/scratchpad.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv"
   [datapath]="src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv"
   [arb_starve]="" # set below
-  [mailbox]="src/mailbox.sv src/spi_slave.sv"
-  [spi_net_engine]="src/net_ni.sv"
-  [spi_mport_ni]="src/net_ni.sv switch/spi_mport.sv"
-  [switch_top]="src/net_ni.sv switch/spi_mport.sv switch/switch_top.sv"
+  [mailbox]="src/mailbox.sv src/host_spi_slave.sv"
+  [spi_net_engine]="src/net_spi_slave.sv src/net_ni.sv"
+  [spi_mport_ni]="src/net_spi_slave.sv src/net_ni.sv switch/spi_mport.sv"
+  [switch_top]="src/net_spi_slave.sv src/net_ni.sv switch/spi_mport.sv switch/switch_top.sv"
   [sdram_ctrl]="src/sdram_ctrl.sv $SDRAM_MODEL"
 )
 declare -A FLAGS=([sdram_ctrl]="$SDRAM_FLAGS")
@@ -114,7 +114,7 @@ total=$((total + 1))
 # halt_quiesce program through SDRAM chain (fatal() on failure; PASS marker on success)
 log=tb/halt_quiesce.log
 python3 scripts/asm.py tb/halt_quiesce.s -o tb/prog.hex >"$log" 2>&1 \
-  && iverilog -g2012 $SDRAM_FLAGS -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv src/mailbox.sv src/spi_slave.sv "$SDRAM_MODEL" tb/prog_sdram_tb.sv >>"$log" 2>&1 \
+  && iverilog -g2012 $SDRAM_FLAGS -I src -I tb -o tb/prog_sdram_tb.vvp src/datapath.sv src/collective.sv src/fpu.sv src/fetch.sv src/icache.sv src/cache_sram_I.sv src/sram512_sp.sv src/sram512x8m8wm1_wrapper.sv src/sram256_sp.sv src/sram256x8m8wm1_wrapper.sv src/backend.sv src/decode.sv src/extend.sv src/register_file.sv src/alu.sv src/ctlpath.sv src/lsu.sv src/scratchpad.sv src/sdram_ctrl.sv src/mailbox.sv src/host_spi_slave.sv "$SDRAM_MODEL" tb/prog_sdram_tb.sv >>"$log" 2>&1 \
   && vvp tb/prog_sdram_tb.vvp +HEX=tb/prog.hex +EXPECT_HALT_PENDING >>"$log" 2>&1
 if grep -q 'PASS: host SDRAM read after drained HALT' "$log" && { [ "$VENDOR_SDRAM" -eq 0 ] || ! grep -qi 'violation' "$log"; }; then
   printf 'PASS halt-quiesce-sdram\n'

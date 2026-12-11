@@ -20,14 +20,14 @@ This directory contains a deep-dive guide to every Verilog/SystemVerilog source 
                           │               chip_core.sv                │
                           │  clk (2x) ──► ICG (icgtp_4) ──► clk_cpu   │
                           │                                           │
-   Host SPI pads ◄───────►│ spi_slave ─► mailbox ───┐                 │
-   (in[2:0], bi[46])      │ (sclk/2x)               │ SDRAM mux       │
-                          │                         ▼                 │
+   Host SPI pads ◄───────►│ host_spi_slave ─► mailbox ┐               │
+   (in[2:0], bi[46])      │ (sclk/2x)                 │ SDRAM mux     │
+                          │                           ▼               │
    SDRAM pads ◄──────────►│  sdram_ctrl (2x) ◄── 1:2 bridge ◄──┐      │
    (bi[42:0])             │                                    │      │
                           │                               ┌────┴────┐ │
-   Switch SPI pads ◄─────►│  net_ni (sclk/2x) ◄─ 1:2 br ◄─┤ datapath│ │
-   (in[5:3], bi[47])      │                               │  (1x)   │ │
+   Switch SPI pads ◄─────►│ net_spi_slave ─► net_ni ◄─ br ┤ datapath│ │
+   (in[5:3], bi[47])      │ (sclk/2x)             (2x)    │  (1x)   │ │
                           └───────────────────────────────┴─────────┴─┘
                                                                │
          ┌──────────────────────┬───────────────────────┬──────┴───────────────┐
@@ -68,9 +68,9 @@ This directory contains a deep-dive guide to every Verilog/SystemVerilog source 
 | [sram_wrappers.md](sram_wrappers.md) | `sram256_sp.sv`, `sram512_sp.sv`, `sram256x8m8wm1_wrapper.sv`, `sram512x8m8wm1_wrapper.sv` | `icache_tb.sv`, `lsu_tb.sv` | `chip_gls_tb.sv` (real GF180 macros + SDF) |
 | [collective.md](collective.md) | `collective.sv` | `collective_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
 | [sdram_ctrl.md](sdram_ctrl.md) | `sdram_ctrl.sv` | `sdram_ctrl_tb.sv` (8× `W9825G6KH`) | `prog_sdram_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
-| [spi_slave.md](spi_slave.md) | `spi_slave.sv` | `mailbox_tb.sv` | `prog_sdram_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
+| [host_spi_slave.md](host_spi_slave.md) | `host_spi_slave.sv` | `mailbox_tb.sv` | `prog_sdram_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
 | [mailbox.md](mailbox.md) | `mailbox.sv` | `mailbox_tb.sv` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
-| [net_ni.md](net_ni.md) | `net_ni.sv` | `spi_net_engine_tb.sv`, `spi_mport_ni_tb.sv` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
+| [net_ni.md](net_ni.md) | `net_spi_slave.sv`, `net_ni.sv` | `spi_net_engine_tb.sv`, `spi_mport_ni_tb.sv`, `switch_top_tb.sv` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
 
 ---
 

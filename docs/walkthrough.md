@@ -20,8 +20,8 @@ Everything splits into two synchronous clock domains derived from one external `
 
 | Domain | Clock | Modules | Reset |
 |---|---|---|---|
-| **2×** | `clk` | `sdram_ctrl`, `spi_slave` (clk side), `mailbox`, `net_ni` (clk side), TDM scratchpad SRAMs | `rst_n_sdram` (external `rst_n` only — survives HALT) |
-| **SPI** | `mb_sclk`, `spi_s_sclk` | `spi_slave` & `net_ni` Mode-0 shift registers (2-FF toggle CDC to `clk`) | `rst_n_sdram` (async reset; sync frame-epoch toggle) |
+| **2×** | `clk` | `sdram_ctrl`, `host_spi_slave` (clk side), `mailbox`, `net_spi_slave` (clk side), `net_ni`, TDM scratchpad SRAMs | `rst_n_sdram` (external `rst_n` only — survives HALT) |
+| **SPI** | `mb_sclk`, `spi_s_sclk` | `host_spi_slave` & `net_spi_slave` Mode-0 shift registers (2-FF toggle CDC to `clk`) | `rst_n_sdram` (async reset; sync frame-epoch toggle) |
 | **1×** | `clk_cpu` (ICG `icgtp_4` gated by toggling `clk_div_en`) | `datapath` (4 cores, `icache`, `collective`, arbiters) | `rst_n_datapath = rst_n_q1 & mb_core_rst_n` (held low until host sends `CMD_RUN`) |
 
 **Crossing 1× → 2×:** `chip_core` registers 1× requests (`dp_mem_valid` → `req_valid_2x`, `dp_net_req_valid` → `net_req_valid_2x`) on `clk`.
@@ -53,7 +53,7 @@ A core has **three** disjoint data destinations, chosen by opcode and top addres
 
 ```
 Host SPI pins (input_in[2:0], bidir[46])
-  → spi_slave (sclk / 2× clk)  : Mode-0 48-bit frames (8b cmd + 8b dummy + 32b data), toggle CDC → byte8_i / frame_done_i
+  → host_spi_slave (sclk / 2× clk) : Mode-0 48-bit frames (8b cmd + 8b dummy + 32b data), toggle CDC → byte8_i / frame_done_i
   → mailbox   (2× clk)         : cores are held in reset (mb_core_rst_n = 0)
       • CMD_WRITE + DATA frames → queues words in 8-deep fifo_q → drives mb_sd_valid/addr/din
       • chip_core mux (mb_busy=1) routes mailbox directly to u_sdram_ctrl (no datapath conflict)

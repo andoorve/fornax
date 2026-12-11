@@ -1,7 +1,7 @@
-# `net_ni.sv` — Off-Chip Switch Network Interface
+# `net_spi_slave.sv` & `net_ni.sv` — Off-Chip Switch Network Interface
 
-**Source file:** `src/net_ni.sv`
-**Clock domains:** `spi_s_sclk` (switch SPI master clock) and `clk` (2× chip clock)
+**Source files:** `src/net_spi_slave.sv` (async SPI Mode-0 shift regs + 2-FF toggle CDC), `src/net_ni.sv` (pure single-clock `clk` engine, queues, MMIO, CRC-16)
+**Clock domains:** `spi_s_sclk` (inside `net_spi_slave.sv`) and `clk` (2× chip clock, `net_ni.sv`)
 
 ---
 

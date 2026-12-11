@@ -177,7 +177,7 @@ module prog_sdram_tb;
   wire [ 6:0] mb_cmd_addr;
   wire [31:0] mb_rx_data;
 
-  spi_slave u_spi (
+  host_spi_slave u_spi (
       .clk         (clk_2x),
       .rst_n       (rst_n),
       .sclk_i      (sclk),

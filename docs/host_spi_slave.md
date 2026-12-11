@@ -1,6 +1,6 @@
-# `spi_slave.sv` — Host SPI Slave (Mode 0, 48-Bit Symmetric Frames)
+# `host_spi_slave.sv` — Host SPI Slave (Mode 0, 48-Bit Symmetric Frames)
 
-**Source file:** `src/spi_slave.sv`
+**Source file:** `src/host_spi_slave.sv`
 **Clock domains:** `sclk_i` (host SPI clock) and `clk` (2× chip clock)
 
 ---
@@ -69,7 +69,7 @@ No flip-flop uses `cs_n_i` as an asynchronous reset:
 
 ## 4. Verification
 
-- **`tb/mailbox_tb.sv`** tests `spi_slave.sv` alongside `mailbox.sv` at fast detuned `sclk` (`~48.5 MHz` vs `50 MHz clk`):
+- **`tb/mailbox_tb.sv`** tests `host_spi_slave.sv` alongside `mailbox.sv` at fast detuned `sclk` (`~48.5 MHz` vs `50 MHz clk`):
   - **Mid-frame abort (Test 12):** Clocks 24 bits of a 48-bit frame then raises `cs_n`; verifies no write commits and subsequent frames re-sync cleanly.
   - **`miso_oe_o` monitor (Test 15g):** Continuously checks `miso_oe_o == 1` only during read data bits (`bits 31..0`), `0` during cmd/dummy/write bits, and `0` whenever `cs_n` is high.
   - **Overlong 56-clock frame (Test 15h):** Verifies `frame_done_o` pulses **exactly once** (`fdone_cnt == 1`).

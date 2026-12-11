@@ -11,17 +11,17 @@ import argparse, csv, os, re
 # Functional mapping + cell/pull metadata from src/chip_core.sv & src/chip_top.sv.
 # Keep in sync with src/chip_core.sv pad mapping comments.
 INPUT_INFO = {
-    0: ("mailbox_spi_sclk", "in_c", "PD"),
-    1: ("mailbox_spi_mosi", "in_c", "PD"),
-    2: ("mailbox_spi_cs_n", "in_c", "PU"),
-    3: ("spi_s_sclk",       "in_c", "PD"),
-    4: ("spi_s_mosi",       "in_c", "PD"),
-    5: ("spi_s_cs_n",       "in_c", "PU"),
+    0: ("mailbox_spi_sclk", "in_s", "PD"),
+    1: ("mailbox_spi_mosi", "in_s", "PD"),
+    2: ("mailbox_spi_cs_n", "in_s", "PU"),
+    3: ("spi_s_sclk",       "in_s", "PD"),
+    4: ("spi_s_mosi",       "in_s", "PD"),
+    5: ("spi_s_cs_n",       "in_s", "PU"),
 }
 
 def pad_meta(group, idx):
     if group == "input" and idx is not None:
-        return INPUT_INFO.get(idx, ("?", "in_c", ""))
+        return INPUT_INFO.get(idx, ("?", "in_s", ""))
     if group == "bidir" and idx is not None:
         if idx <= 15: return (f"sdram_dq[{idx}]",       "bi_24t", "")
         if idx <= 28: return (f"sdram_addr[{idx-16}]",  "bi_24t", "")
@@ -203,7 +203,7 @@ def render(W, H, pads, title_sub, out_prefix):
 
     legend = [
         ("#1a6faa", "SDRAM (bi_24t)"),
-        ("#c46200", "SPI inputs (in_c)"),
+        ("#c46200", "SPI inputs (in_s)"),
         ("#7b2cbf", "SPI MISO (bi_24t)"),
         ("#1e8a36", "clk (in_s) / rst_n (in_c)"),
         ("#777777", "Spare (bi_24t, PU)"),

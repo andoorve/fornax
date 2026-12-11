@@ -86,39 +86,32 @@ jobs:
           nix develop --command make clone-pdk
       - name: Run RTL simulation
         run: |
-          nix develop --command make sim
-          # cocotb also returns 0 upon failure
-          # check the simulation results
-          ! grep failure cocotb/sim_build/results.xml
+          nix develop --command make test
+          nix develop --command make e2e-stress
       - name: Implement the Chip
-        if: success() || failure()
         run: |
           nix develop --command make librelane-condensed
       - name: Create summary
-        if: success() || failure()
+        if: always()
         run: |
-          echo "# Manufacturability" >> $GITHUB_STEP_SUMMARY
-          cat librelane/runs/*/*-misc-reportmanufacturability/manufacturability.rpt >> $GITHUB_STEP_SUMMARY
+          rpt=$(ls librelane/runs/*/*-misc-reportmanufacturability/manufacturability.rpt 2>/dev/null | tail -n 1)
+          if [ -n "$rpt" ]; then
+            echo "# Manufacturability" >> $GITHUB_STEP_SUMMARY
+            cat "$rpt" >> $GITHUB_STEP_SUMMARY
+          fi
       - name: Print the hash
-        if: success() || failure()
         run: |
           shasum final/gds/*
       - name: Upload GDS
-        if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.slot }}_${{ matrix.domain }}_gds
           path: final/gds/*
       - name: Upload image
-        if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.slot }}_${{ matrix.domain }}_image
           path: final/render/*.png
       - name: Run GL simulation
-        if: success() || failure()
         run: |
-          nix develop --command make sim-gl
-          # cocotb also returns 0 upon failure
-          # check the simulation results
-          ! grep failure cocotb/sim_build/results.xml
+          nix develop --command make gls GLS_NL=final/nl/chip_top.nl.v

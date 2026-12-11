@@ -39,42 +39,33 @@ make librelane-klayout
 
 ## Verification and Simulation
 
-For the verification of the chip we use [cocotb](https://www.cocotb.org/). Cocotb is a Python-based testbench environment. The simulator that is used by the project template is [Icarus Verilog](https://github.com/steveicarus/iverilog).
+Verification uses SystemVerilog testbenches compiled with [Icarus Verilog](https://github.com/steveicarus/iverilog) and linted with Verilator.
 
-The testbench is located in `cocotb/chip_top_tb.py`. To run the RTL simulation, run the following command:
-
-```
-make sim
-```
-
-To run the GL (gate-level) simulation, run the following command:
+Run the full lint, assembler self-test, unit, quiescence, and E2E RTL regression suite:
 
 ```
-make sim-gl
+make test
+```
+
+Run the multi-program back-to-back stress suite:
+
+```
+make e2e-stress
+```
+
+Run post-PnR gate-level simulation (zero-delay or SDF-annotated):
+
+```
+make gls
+make gls-sdf
 ```
 
 > [!NOTE]
-> You need to have the latest implementation of your design in the `final/` folder. After a run has completed without errors, the final views will be copied to `final/`.
+> Gate-level simulation requires a completed LibreLane run under `librelane/runs/<timestamp>/` (or `GLS_NL=final/nl/chip_top.nl.v`).
 
-In both cases, a waveform file will be generated under `cocotb/sim_build/chip_top.fst`.
-You can view it using a waveform viewer, for example, [GTKWave](https://gtkwave.github.io/gtkwave/).
+## Architecture & Sources
 
-```
-make sim-view
-```
-
-You can now update the testbench according to your design.
-
-## Implementing Your Own Design
-
-The source files for this template can be found in the `src/` directory. `chip_top.sv` defines the top-level ports and instantiates `chip_core`, chip ID (QR code) and the wafer.space logo. To allow for the default bonding setup, do not change the number of pads in order to keep the original bondpad positions. To be compatible with the default breakout PCB, do not change any of the power or ground pads. However, you can change the type of the signal pads, e.g. to bidirectional, input-only or e.g. analog pads. The template provides the `NUM_INPUT` and `NUM_BIDIR` parameters for this purpose.
-
-The actual pad positions are defined in the LibreLane configuration file under `librelane/config.yaml`. The variables `PAD_SOUTH`/`PAD_EAST`/`PAD_NORTH`/`PAD_WEST` determine the respective pad placement. The LibreLane configuration also allows you to customize the flow (enable or disable steps), specify the source files, set various variables for the steps, and instantiate macros. For more information about the configuration, please refer to the LibreLane documentation: https://librelane.readthedocs.io/en/latest/
-
-To implement your own design, simply edit `chip_core.sv`. The `chip_core` module receives the clock and reset, as well as the signals from the pads defined in `chip_top`. As an example, a 42-bit wide counter is implemented.
-
-> [!NOTE]
-> For more comprehensive SystemVerilog support, enable the `USE_SLANG` variable in the LibreLane configuration.
+Source files live in `src/` (see [`docs/README.md`](docs/README.md) for per-module documentation). `chip_top.sv` instantiates the GF180 padring, tapeout ID cells, and `chip_core.sv` — a 4-core RV32I + Zfinx single-precision FP cluster with shared 1 KB instruction cache, 2× TDM scratchpads, collective interconnect, external SDRAM controller, host SPI mailbox, and off-chip SPI network interface (`net_ni`). Default slot is `1x0p5` (6 input pads, 48 bidirectional pads, 3.3 V OCD SRAM macros).
 
 ## Choosing a Different Slot Size
 

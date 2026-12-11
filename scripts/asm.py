@@ -108,7 +108,7 @@ def parse_int(tok, labels, pc, lineno, relative=False):
     if m and not relative:  # la-style %hi/%lo split; absolute only
         val = labels[m.group(2)] if m.group(2) in labels else int(m.group(2), 0)
         if m.group(1) == "hi":
-            return (val + 0x800) >> 12
+            return ((val + 0x800) >> 12) & 0xFFFFF
         lo = val & 0xFFF
         return lo - 0x1000 if lo >= 0x800 else lo
     try:
@@ -448,6 +448,8 @@ skip:   nop
         fcvt.s.w x5, x3
         coll_fadd x6, x5, x0
         coll.fmax x6, x5, x0
+        lui  x1, %hi(0xFFFFF800)
+        addi x1, x1, %lo(0xFFFFF800)
     """
     mem, listing = assemble(src)
     assert any(word == 0x0000007B for word in mem.values()), "listing missing halt"
@@ -489,6 +491,8 @@ skip:   nop
         144: 0xd00182d3,  # fcvt.s.w x5, x3
         145: 0x0402835b,  # coll_fadd x6, x5, x0 (funct7[1:0]=2, f3=0)
         146: 0x0402a35b,  # coll.fmax x6, x5, x0 (f3=2)
+        147: 0x000000b7,  # lui x1, %hi(0xFFFFF800) -> 0
+        148: 0x80008093,  # addi x1, x1, %lo(0xFFFFF800) -> -2048
     }
     for k, exp in expected.items():
         got = mem.get(k)

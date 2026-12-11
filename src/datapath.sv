@@ -496,37 +496,23 @@ module datapath #(
   icache #(
       .NUM_SETS  (64),
       .LINE_BYTES(16),
-      .ADDR_WIDTH(CORE_MEM_W),
-      .TDM_DUAL  (0)
+      .ADDR_WIDTH(CORE_MEM_W)
   ) u_icache (
-      .clk            (clk),
-      .clk_2x         (clk_2x),
-      .clk_div_en     (1'b0),
-      .hold_clk_div_en(1'b0),
-      .rst_n          (rst_n_sync),
-      .rst_n_2x       (rst_n),
+      .clk         (clk),
+      .rst_n       (rst_n_sync),
 `ifdef USE_POWER_PINS
-      .VDD            (VDD),
-      .VSS            (VSS),
+      .VDD         (VDD),
+      .VSS         (VSS),
 `endif
-      .flush          (icache_flush_any),
-      .cpu_halted_i   (&cores_halted),
-      .cpu_addr_i     (ic_addr),
-      .cpu_dout_o     (ic_dout),
-      .cpu_ready_o    (ic_ready),
-      .ram_addr_o     (ic_ram_addr),
-      .ram_rdata_i    (sdram_dout),
-      .ram_valid_o    (ic_ram_valid),
-      .ram_ready_i    (ic_ram_ready),
-      .flush1_i       (1'b0),
-      .cpu1_halted_i  (1'b0),
-      .cpu1_addr_i    ('0),
-      .cpu1_dout_o    (),
-      .cpu1_ready_o   (),
-      .ram1_addr_o    (),
-      .ram1_rdata_i   (32'b0),
-      .ram1_valid_o   (),
-      .ram1_ready_i   (1'b0)
+      .flush       (icache_flush_any),
+      .cpu_halted_i(&cores_halted),
+      .cpu_addr_i  (ic_addr),
+      .cpu_dout_o  (ic_dout),
+      .cpu_ready_o (ic_ready),
+      .ram_addr_o  (ic_ram_addr),
+      .ram_rdata_i (sdram_dout),
+      .ram_valid_o (ic_ram_valid),
+      .ram_ready_i (ic_ram_ready)
   );
 
   // Broadcast response: every live core whose previous-cycle address matched

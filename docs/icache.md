@@ -1,7 +1,7 @@
 # `icache.sv` & `cache_sram_I.sv` — Direct-Mapped Instruction Cache
 
 **Source files:** `src/icache.sv`, `src/cache_sram_I.sv`
-**Clock domain:** `clk` (`clk_cpu`, 1× in `datapath.sv` where `TDM_DUAL = 0`; optional 2× TDM mode when `TDM_DUAL = 1`)
+**Clock domain:** `clk` (`clk_cpu`, 1×)
 
 ---
 
@@ -16,7 +16,7 @@
 
 ```
                           ┌───────────────────────────────────────────────────┐
-                          │               icache.sv (TDM_DUAL=0)              │
+                          │                    icache.sv                      │
   cpu_addr_i [25:0] ─────►├──►(state==S_MREQ ? p0_fill_addr : cpu_addr_i)     │
                           │         │                        │                │
                           │         ▼                        ▼                │
@@ -66,15 +66,15 @@ cpu_addr_i[25:0]:
 
 ### 4.1 Implicit Reads & Certification
 
-The SRAM is read **every cycle** in `S_STREAM`. On cycle N, the metadata for the address being read (`cpu0_addr`) is registered into `pend0_*`:
+The SRAM is read **every cycle** in `S_STREAM`. On cycle N, the metadata for the address being read (`cpu_addr_i`) is registered into `pend0_*`:
 
 ```systemverilog
-pend0_q       <= cpu0_addr;
-pend0_p4_q    <= cpu0_addr + WORD_STEP;
+pend0_q       <= cpu_addr_i;
+pend0_p4_q    <= cpu_addr_i + WORD_STEP;
 pend0_rd_q    <= (state != S_MREQ);
-pend0_valid_q <= valid0[set_idx] ||
+pend0_valid_q <= valid0[cpu_set_idx] ||
                  (cache_we && p0_last_beat && !fill_aborted_q && !flush &&
-                  (p0_saved_idx == set_idx));
+                  (p0_saved_idx == cpu_set_idx));
 flush_q       <= flush;
 ```
 
@@ -92,12 +92,12 @@ Notice the bypass term in `pend0_valid_q`: if beat 3 of a refill commits `valid0
 ### 4.2 Lineage-Qualified Miss Detection
 
 ```systemverilog
-assign p0_cont = (cpu0_addr == pend0_q) || (cpu0_addr == pend0_p4_q);
+assign p0_cont = (cpu_addr_i == pend0_q) || (cpu_addr_i == pend0_p4_q);
 assign p0_miss = (state == S_STREAM) && !flush && !cpu_halted_i &&
                  p0_cont && pend0_rd_q && !p0_cert;
 ```
 
-Why `p0_cont` matters: if a branch redirect or arbiter leader switch just moved `cpu0_addr` away from `pend0_q`, `p0_cont == 0` suppresses triggering a useless SDRAM refill for the abandoned stream. Similarly, `!cpu_halted_i` guarantees halted cores can never start new refills (while any refill already in `S_MREQ` finishes cleanly).
+Why `p0_cont` matters: if a branch redirect or arbiter leader switch just moved `cpu_addr_i` away from `pend0_q`, `p0_cont == 0` suppresses triggering a useless SDRAM refill for the abandoned stream. Similarly, `!cpu_halted_i` guarantees halted cores can never start new refills (while any refill already in `S_MREQ` finishes cleanly).
 
 ### 4.3 4-Word Line Refill & Flush-During-Refill Race Fix
 
@@ -119,20 +119,12 @@ If `FENCE.I` asserts `flush` while `S_MREQ` is mid-fill (even on exact beat 3!),
 
 ---
 
-## 5. Optional Legacy Modes (`HASH_ON`, `TDM_DUAL = 1`)
+## 5. Verification
 
-- **`HASH_ON` (`0` in `datapath.sv`):** Optional XOR tag-folding (`HASH_MODE = 1` slice or `HASH_MODE = 2` folded+rotated) to reduce conflict misses. Forbidden when `TDM_DUAL != 0`.
-- **`TDM_DUAL = 1` (`0` in `datapath.sv`):** Time-division-multiplexes a single 2×-clocked SRAM across two independent cores (Port 0 owns sets `0..31`, Port 1 owns sets `32..63`, via `part_addr`/`unpart_addr` with separate `valid0` halves, separate `flush`/`flush1_i`, and complementary `clk_2x` hold registers `p0_dout_q`/`p1_dout_q`). Retained and still tested by `icache_tb.sv`.
-
----
-
-## 6. Verification
-
-- **`tb/icache_tb.sv`** instantiates **both** a single-port (`TDM_DUAL = 0`) and a dual-port (`TDM_DUAL = 1`) `icache` and checks:
-  - **Single-port (`TDM_DUAL = 0`):**
-    - Cold miss (exact 4 RAM beats) + warm hits across all 4 words of the line (0 RAM beats).
-    - Mid-line cold miss starting at word offset 2 (`0x28`), verifying all 4 words (`0x20..0x2C`) warm up.
-    - Conflict miss (`+0x400`, same set / different tag) and `flush` invalidation.
-    - **Flush-during-refill (`4b`):** Injects `flush` on exact beat `0`, `1`, `2`, and `3` while backing RAM switches from `0xBAD0_xxxx` to `0xC0DE_xxxx`; verifies `fill_aborted_q` never lets stale `0xBAD0` data be certified and forces a clean 4-beat re-miss.
-  - **TDM dual-port (`TDM_DUAL = 1`):** Simultaneous cold misses, concurrent warm hits, non-blocking P0 miss during P1 hits (and vice versa), `ready` stability across peer traffic, isolated `flush0`/`flush1_i`, separate address spaces, and `cpu_halted` suppressing new misses while completing already-accepted refills.
+- **`tb/icache_tb.sv`** checks:
+  - Cold miss (exact 4 RAM beats) + warm hits across all 4 words of the line (0 RAM beats).
+  - Mid-line cold miss starting at word offset 2 (`0x28`), verifying all 4 words (`0x20..0x2C`) warm up.
+  - Conflict miss (`+0x400`, same set / different tag) and `flush` invalidation.
+  - **Flush-during-refill (`4b`):** Injects `flush` on exact beat `0`, `1`, `2`, and `3` while backing RAM switches from `0xBAD0_xxxx` to `0xC0DE_xxxx`; verifies `fill_aborted_q` never lets stale `0xBAD0` data be certified and forces a clean 4-beat re-miss.
+  - **Halt behavior (`5`):** `cpu_halted_i` suppresses new misses while letting an already-accepted refill finish cleanly.
 - **`tb/datapath_tb.sv` & `tb/stress_smc_fencei.s`:** Full self-modifying code + staggered `FENCE.I` through the broadcast arbiter.

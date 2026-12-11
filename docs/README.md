@@ -2,6 +2,8 @@
 
 This directory contains a deep-dive guide to every Verilog/SystemVerilog source file in `src/` — including block schematics, timing waveforms, exact RTL snippets, subtle design invariants, and how the testbenches in `tb/` verify each behavior.
 
+> **New to the chip?** Start with **[walkthrough.md](walkthrough.md)** — it traces 5 end-to-end flows (boot, I$ broadcast, scratchpad/SDRAM/NET loads, cohorts/collectives, HALT) across modules with exact RTL signal names before you dive into per-module docs.
+
 ---
 
 ## System Overview
@@ -76,8 +78,8 @@ The chip is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF1
 
 | Command | What It Runs |
 |---|---|
-| `make test` | Runs `scripts/test.sh`: all 16 unit testbenches + `chip_quiescence_tb` + `chip_e2e_tb` + `halt_quiesce.s` on `prog_sdram_tb` (19 checks total). Regenerates `tb/fpu_vecs.hex` first. |
-| `make lint` | `verilator --lint-only -Wall` with `chip_core` as top (`NUM_INPUT_PADS=6`, `NUM_BIDIR_PADS=48`). |
+| `make test` | Runs `scripts/test.sh`: all 16 unit testbenches + `verilator-lint` (`chip_core` + `spi_mport`) + `asm.py --self-test` + `chip_quiescence_tb` + `chip_e2e_tb` + `halt_quiesce.s` on `prog_sdram_tb` (21 checks total). Regenerates `tb/fpu_vecs.hex` first. |
+| `make lint` | `verilator --lint-only -Wall` on `chip_core` (`NUM_INPUT_PADS=6`, `NUM_BIDIR_PADS=48`) and `switch/spi_mport.sv`. |
 | `make e2e` | Full-chip RTL simulation (`chip_e2e_tb.sv` + `chip_e2e_env.svh`) with zero `force` statements, 2× `W9825G6KH` SDRAM models, SPI mailbox boot, and `spi_mport` NET loopback. |
 | `make e2e-stress` | Runs `stress_hazards.s`, `stress_stagger_net.s`, and `stress_smc_fencei.s` back-to-back in one chip session without resetting between programs. |
 | `make halt-quiesce-check` | Runs `chip_quiescence_tb` + `halt_quiesce.s` (`+EXPECT_HALT_PENDING`) on `prog_sdram_tb`. |

@@ -49,8 +49,33 @@ done
 
 total=${#order[@]}
 
-# chip_quiescence_tb: full chip, all src/*.sv except chip_top
+# Verilator lint (chip_core + switch/spi_mport)
 SRCD="$(ls src/*.sv | grep -v chip_top.sv)"
+log=tb/lint.log
+verilator --lint-only -Wall -Wno-PINCONNECTEMPTY \
+  --top-module chip_core -Isrc \
+  -GNUM_INPUT_PADS=6 -GNUM_BIDIR_PADS=48 \
+  $SRCD >"$log" 2>&1 \
+  && verilator --lint-only -Wall --top-module spi_mport switch/spi_mport.sv >>"$log" 2>&1
+if [ $? -eq 0 ]; then
+  printf 'PASS verilator-lint\n'
+else
+  printf 'FAIL verilator-lint (see %s)\n' "$log"
+  failed+=(verilator-lint)
+fi
+total=$((total + 1))
+
+# Assembler encoding self-test
+log=tb/asm_selftest.log
+if python3 scripts/asm.py --self-test >"$log" 2>&1; then
+  printf 'PASS asm-selftest\n'
+else
+  printf 'FAIL asm-selftest (see %s)\n' "$log"
+  failed+=(asm-selftest)
+fi
+total=$((total + 1))
+
+# chip_quiescence_tb: full chip, all src/*.sv except chip_top
 log=tb/chip_quiescence_tb.log
 iverilog -g2012 -I src -I tb -s chip_quiescence_tb -o tb/chip_quiescence_tb.vvp $SRCD tb/chip_quiescence_tb.sv >"$log" 2>&1 \
   && vvp tb/chip_quiescence_tb.vvp >>"$log" 2>&1
@@ -96,6 +121,8 @@ else
   for t in "${failed[@]}"; do
     log=tb/${t}_tb.log
     case $t in
+      verilator-lint)     log=tb/lint.log ;;
+      asm-selftest)       log=tb/asm_selftest.log ;;
       chip-quiescence)    log=tb/chip_quiescence_tb.log ;;
       chip-e2e)           log=tb/chip_e2e_tb.log ;;
       halt-quiesce-sdram) log=tb/halt_quiesce.log ;;

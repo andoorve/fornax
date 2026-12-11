@@ -65,8 +65,9 @@ module spi_mport #(
   logic [30:0] miso_shr;     // capture shift register (31 prev bits + miso_in)
   logic [10:0] total;        // frame word count (READ: from header)
   logic        total_set;    // total valid (READ learns it at word 2)
-  logic [31:0] hdr_word;
-  logic [9:0]  hdr_len;
+  wire  [9:0]  rx_len_raw = {miso_shr[8:0], miso_in};
+  wire  [9:0]  rx_len_cap = (rx_len_raw > 10'(MAX_PAYLOAD_WORDS))
+                            ? 10'(MAX_PAYLOAD_WORDS) : rx_len_raw;
 
   assign sclk_out = clk;
   assign busy = active || (cs_gap != 3'd0);
@@ -134,10 +135,7 @@ module spi_mport #(
           end
           // READ frame length from the header (word 2 = chip w0)
           if (op == OP_READ && j[11:5] == 7'd2) begin
-            hdr_word  = {miso_shr, miso_in};
-            hdr_len   = (hdr_word[9:0] > 10'(MAX_PAYLOAD_WORDS))
-                        ? 10'(MAX_PAYLOAD_WORDS) : hdr_word[9:0];
-            total     <= 11'd5 + {1'b0, hdr_len};
+            total     <= 11'd5 + {1'b0, rx_len_cap};
             total_set <= 1'b1;
           end
           // Frame end: completed words == total (READ: after header parsed)

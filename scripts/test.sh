@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
+# SPDX-License-Identifier: Apache-2.0
 # Run all SystemVerilog testbenches; print one status line per test and a summary.
 # Full sim output kept in tb/<name>.log; failing logs shown in full.
 set -u
@@ -20,6 +22,7 @@ declare -A SRC=(
   [mailbox]="src/mailbox.sv src/spi_slave.sv"
   [spi_net_engine]="src/net_ni.sv"
   [spi_mport_ni]="src/net_ni.sv switch/spi_mport.sv"
+  [switch_top]="src/net_ni.sv switch/spi_mport.sv switch/switch_top.sv"
   [sdram_ctrl]="src/sdram_ctrl.sv tb/W9825G6KH.v"
 )
 declare -A FLAGS=([sdram_ctrl]="-DT5CL2")
@@ -29,7 +32,7 @@ SRC[arb_starve]="$SRCD"
 # Generate deterministic IEEE-754 binary32 FTZ+RNE golden vectors for fpu_tb
 python3 scripts/gen_fpu_vecs.py >/dev/null
 
-order=(fpu alu register_file decode ctlpath backend fetch icache collective lsu datapath arb_starve mailbox spi_net_engine spi_mport_ni sdram_ctrl)
+order=(fpu alu register_file decode ctlpath backend fetch icache collective lsu datapath arb_starve mailbox spi_net_engine spi_mport_ni switch_top sdram_ctrl)
 failed=()
 
 for t in "${order[@]}"; do
@@ -49,14 +52,14 @@ done
 
 total=${#order[@]}
 
-# Verilator lint (chip_core + switch/spi_mport)
+# Verilator lint (chip_core + switch/switch_top + switch/spi_mport)
 SRCD="$(ls src/*.sv | grep -v chip_top.sv)"
 log=tb/lint.log
 verilator --lint-only -Wall -Wno-PINCONNECTEMPTY \
   --top-module chip_core -Isrc \
   -GNUM_INPUT_PADS=6 -GNUM_BIDIR_PADS=48 \
   $SRCD >"$log" 2>&1 \
-  && verilator --lint-only -Wall --top-module spi_mport switch/spi_mport.sv >>"$log" 2>&1
+  && verilator --lint-only -Wall --top-module switch_top switch/spi_mport.sv switch/switch_top.sv >>"$log" 2>&1
 if [ $? -eq 0 ]; then
   printf 'PASS verilator-lint\n'
 else

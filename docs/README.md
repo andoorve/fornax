@@ -78,8 +78,8 @@ The chip is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF1
 
 | Command | What It Runs |
 |---|---|
-| `make test` | Runs `scripts/test.sh`: all 16 unit testbenches + `verilator-lint` (`chip_core` + `spi_mport`) + `asm.py --self-test` + `chip_quiescence_tb` + `chip_e2e_tb` + `halt_quiesce.s` on `prog_sdram_tb` (21 checks total). Regenerates `tb/fpu_vecs.hex` first. |
-| `make lint` | `verilator --lint-only -Wall` on `chip_core` (`NUM_INPUT_PADS=6`, `NUM_BIDIR_PADS=48`) and `switch/spi_mport.sv`. |
+| `make test` | Runs `scripts/test.sh`: all 17 unit/fabric testbenches + `verilator-lint` (`chip_core` + `switch_top`/`spi_mport`) + `asm.py --self-test` + `chip_quiescence_tb` + `chip_e2e_tb` + `halt_quiesce.s` on `prog_sdram_tb` (22 checks total). Regenerates `tb/fpu_vecs.hex` first. |
+| `make lint` | `verilator --lint-only -Wall` on `chip_core` (`NUM_INPUT_PADS=6`, `NUM_BIDIR_PADS=48`) and `switch/switch_top.sv` + `switch/spi_mport.sv`. |
 | `make e2e` | Full-chip RTL simulation (`chip_e2e_tb.sv` + `chip_e2e_env.svh`) with zero `force` statements, 2× `W9825G6KH` SDRAM models, SPI mailbox boot, and `spi_mport` NET loopback. |
 | `make e2e-stress` | Runs `stress_hazards.s`, `stress_stagger_net.s`, and `stress_smc_fencei.s` back-to-back in one chip session without resetting between programs. |
 | `make halt-quiesce-check` | Runs `chip_quiescence_tb` + `halt_quiesce.s` (`+EXPECT_HALT_PENDING`) on `prog_sdram_tb`. |

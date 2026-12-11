@@ -130,12 +130,12 @@ librelane-padring: clone-pdk defines ## Only create the padring
 
 SRC_FILES := $(filter-out src/chip_top.sv,$(wildcard src/*.sv))
 
-lint: ## Lint SystemVerilog sources with Verilator (chip_core + spi_mport)
+lint: ## Lint SystemVerilog sources with Verilator (chip_core + switch_top/spi_mport)
 	verilator --lint-only -Wall -Wno-PINCONNECTEMPTY \
 		--top-module chip_core -Isrc \
 		-GNUM_INPUT_PADS=6 -GNUM_BIDIR_PADS=48 \
 		$(SRC_FILES)
-	verilator --lint-only -Wall --top-module spi_mport switch/spi_mport.sv
+	verilator --lint-only -Wall --top-module switch_top switch/spi_mport.sv switch/switch_top.sv
 .PHONY: lint
 
 FORMAT_FILES := $(filter-out src/chip_top.sv src/chip_core.sv,$(wildcard src/*.sv)) $(wildcard tb/*.sv)

@@ -1,0 +1,22 @@
+[tasks]
+prove
+
+[options]
+mode prove
+aigsmt none
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv -formal mailbox.sv
+read_verilog -sv -formal mailbox_props.sv
+hierarchy -top mailbox_props
+proc
+sim -clock clk -resetn rst_n -rstlen 1 -n 1 -w mailbox
+prep -top mailbox_props
+opt -full
+
+[files]
+../src/mailbox.sv
+mailbox_props.sv

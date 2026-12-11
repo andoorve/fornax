@@ -42,6 +42,15 @@ module host_spi_slave (
     output wire        cmd_rnw_o,   // valid with byte8_o / frame_done_o
     output wire [ 6:0] cmd_addr_o,  // valid with byte8_o / frame_done_o
     output wire [31:0] rx_data_o    // valid with frame_done_o
+`ifdef FORMAL
+    ,
+    output wire [ 5:0] f_s_pos_cur,
+    output wire        f_s_new_frame,
+    output wire        f_c_frame_tog,
+    output wire        f_s_frame_seen,
+    output wire        f_s_tx_active,
+    output wire        f_s_tx_epoch
+`endif
 );
 
   localparam int FRAME_BITS = 48;
@@ -197,6 +206,15 @@ module host_spi_slave (
   assign cmd_rnw_o  = cmd_r[7];
   assign cmd_addr_o = cmd_r[6:0];
   assign rx_data_o  = rx_r;
+
+`ifdef FORMAL
+  assign f_s_pos_cur    = s_pos_cur;
+  assign f_s_new_frame  = s_new_frame;
+  assign f_c_frame_tog  = c_frame_tog;
+  assign f_s_frame_seen = s_frame_seen;
+  assign f_s_tx_active  = s_tx_active;
+  assign f_s_tx_epoch   = s_tx_epoch;
+`endif
 
   logic _unused_ok;
   assign _unused_ok = &{1'b0, s_tx_sr[30:0], 1'b1};

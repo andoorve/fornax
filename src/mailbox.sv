@@ -63,6 +63,14 @@ module mailbox #(
     // Observability (testbench/debug)
     output wire        busy,
     output wire [ 7:0] err
+`ifdef FORMAL
+    ,
+    output wire [ 1:0] f_state,
+    output wire [ 3:0] f_fifo_cnt,
+    output wire [ 2:0] f_fifo_wp,
+    output wire [ 2:0] f_fifo_rp,
+    output wire [27:0] f_arg0
+`endif
 );
 
   // ------------------------------------------------------------------
@@ -151,6 +159,13 @@ module mailbox #(
   assign core_rst_n = core_rst_n_q;
   assign entry_pc   = {4'b0000, entry_w, 2'b00};
   assign sd_burst4  = 1'b0;
+`ifdef FORMAL
+  assign f_state    = state;
+  assign f_fifo_cnt = fifo_cnt;
+  assign f_fifo_wp  = fifo_wp;
+  assign f_fifo_rp  = fifo_rp;
+  assign f_arg0     = arg0;
+`endif
 
 
   // ------------------------------------------------------------------

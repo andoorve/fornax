@@ -69,6 +69,24 @@ module net_ni #(
     input  wire [31:0] host_wdata,
     output wire [31:0] cfg_rdata,       // NET_ID readback {board, rank}
     output wire [31:0] ctrl_rdata       // {31'b0, enable}
+`ifdef FORMAL
+    ,
+    input  wire [ 1:0] f_core,
+    output wire [ 3:0] f_q_full,
+    output wire [ 3:0] f_t_queued,
+    output wire [ 3:0] f_t_sending,
+    output wire        f_op_active,
+    output wire [ 1:0] f_op,
+    output wire        f_s_null,
+    output wire        f_w_bad,
+    output wire        f_w_committed,
+    output wire        f_link_ok,
+    output wire        f_net_enable,
+    output wire        f_cp_busy,
+    output wire [ 9:0] f_t_len_c,
+    output wire [ 3:0] f_t_cnt_c,
+    output wire [ 3:0] f_q_len_c
+`endif
 );
 
   // ------------------------------------------------------------------
@@ -356,8 +374,10 @@ module net_ni #(
 
       // ------------------------------------------------------------
       // lat_evt_i: sclk latched xc_word for this slot; advance OP_READ.
+      // Gated by !fr_end_i so an ending/aborted frame never leaves stale
+      // t_buf data in xc_word if lat_evt_i resolves on the same clk edge.
       // ------------------------------------------------------------
-      if (lat_evt_i) begin
+      if (lat_evt_i && !fr_end_i) begin
         if (op_active && op == OP_READ && !rd_done && (lat_idx_i >= 8'd2)) begin
           if (s_null) begin
             xc_word <= 32'h0;
@@ -474,6 +494,23 @@ module net_ni #(
 
   logic _unused_ok;
   assign _unused_ok = &{1'b0, host_wdata[31:1], 1'b1};
+
+`ifdef FORMAL
+  assign f_q_full      = q_full;
+  assign f_t_queued    = t_queued;
+  assign f_t_sending   = t_sending;
+  assign f_op_active   = op_active;
+  assign f_op          = op;
+  assign f_s_null      = s_null;
+  assign f_w_bad       = w_bad;
+  assign f_w_committed = w_committed;
+  assign f_link_ok     = link_ok;
+  assign f_net_enable  = net_enable;
+  assign f_cp_busy     = cp_busy;
+  assign f_t_len_c     = t_len[f_core];
+  assign f_t_cnt_c     = 4'(t_cnt[f_core]);
+  assign f_q_len_c     = 4'(q_len[f_core]);
+`endif
 
 endmodule
 

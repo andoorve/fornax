@@ -44,7 +44,7 @@ Run the multi-program back-to-back stress suite:
 make e2e-stress
 ```
 
-Run SymbiYosys formal verification of `sdram_ctrl` (unbounded PDR safety proofs + 100-cycle BMC refresh/latency proof):
+Run all SymbiYosys formal verification suites (`mailbox`, `net_ni`, `host_spi_slave`, `net_spi_slave`, `fetch`, `icache`, `sdram_ctrl`):
 
 ```
 make formal

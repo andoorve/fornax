@@ -1,0 +1,21 @@
+[tasks]
+prove
+
+[options]
+mode prove
+aigsmt none
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv -formal net_ni.sv
+read_verilog -sv -formal net_ni_props.sv
+hierarchy -top net_ni_props
+proc
+prep -top net_ni_props
+opt -full
+
+[files]
+../src/net_ni.sv
+net_ni_props.sv

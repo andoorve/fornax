@@ -1,0 +1,23 @@
+[tasks]
+prove
+
+[options]
+mode prove
+multiclock on
+aigsmt none
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv -formal net_spi_slave.sv
+read_verilog -sv -formal net_spi_slave_props.sv
+hierarchy -top net_spi_slave_props
+proc
+clk2fflogic
+prep -top net_spi_slave_props
+opt -full
+
+[files]
+../src/net_spi_slave.sv
+net_spi_slave_props.sv

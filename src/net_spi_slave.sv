@@ -39,6 +39,12 @@ module net_spi_slave (
     output wire [31:0] rx_word_o,    // received 32-bit word (valid on wd_evt_o)
     output wire        lat_evt_o,    // 1-clk pulse: tx_word_i latched into MISO SR
     output wire [ 7:0] lat_idx_o     // frame word index just latched for MISO
+`ifdef FORMAL
+    ,
+    output wire [ 4:0] f_s_pos_cur,
+    output wire [ 7:0] f_s_wcnt_cur,
+    output wire        f_s_new_frame
+`endif
 );
 
   // ------------------------------------------------------------------
@@ -81,7 +87,7 @@ module net_spi_slave (
         s_rx_word   <= {s_mosi[30:0], mosi_i};
         s_wd_idx    <= s_wcnt_cur;
         s_wd_req    <= ~s_wd_req;
-        s_wcnt      <= s_wcnt_cur + 8'd1;
+        s_wcnt      <= (s_wcnt_cur == 8'hFF) ? 8'hFF : (s_wcnt_cur + 8'd1);
         s_pos       <= 5'd0;
         s_load_miso <= 1'b1;
       end else begin
@@ -164,6 +170,12 @@ module net_spi_slave (
 
   logic _unused_ok;
   assign _unused_ok = &{1'b0, s_mosi[31], s_miso[30:0], 1'b1};
+
+`ifdef FORMAL
+  assign f_s_pos_cur   = s_pos_cur;
+  assign f_s_wcnt_cur  = s_wcnt_cur;
+  assign f_s_new_frame = s_new_frame;
+`endif
 
 endmodule
 

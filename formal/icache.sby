@@ -1,0 +1,21 @@
+[tasks]
+prove
+
+[options]
+mode prove
+aigsmt none
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv -formal icache.sv
+read_verilog -sv -formal icache_props.sv
+hierarchy -top icache_props
+proc
+prep -top icache_props
+opt -full
+
+[files]
+../src/icache.sv
+icache_props.sv

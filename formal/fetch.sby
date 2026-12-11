@@ -1,0 +1,21 @@
+[tasks]
+prove
+
+[options]
+mode prove
+aigsmt none
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv -formal fetch.sv
+read_verilog -sv -formal fetch_props.sv
+hierarchy -top fetch_props
+proc
+prep -top fetch_props
+opt -full
+
+[files]
+../src/fetch.sv
+fetch_props.sv

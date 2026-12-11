@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
 # SPDX-License-Identifier: Apache-2.0
-"""Assembler for the 4-core RV32I + Scratchpad + Collective processor.
+"""Assembler for the Fornax 4-core RV32I + Scratchpad + Collective + Zfinx FP cluster.
 
 Outputs $readmemh-compatible hex files (one 32-bit word per line).
 Usage:
@@ -503,7 +503,7 @@ skip:   nop
 
 
 def main():
-    ap = argparse.ArgumentParser(description="RV32I + Scratchpad + Collective + Zfinx FP Assembler")
+    ap = argparse.ArgumentParser(description="Fornax RV32I + Scratchpad + Collective + Zfinx FP Assembler")
     ap.add_argument("input", nargs="?", help="Input assembly file (.s)")
     ap.add_argument("-o", "--output", help="Output hex file (.hex), default stdout")
     ap.add_argument("--lst", nargs="?", const="", metavar="FILE",

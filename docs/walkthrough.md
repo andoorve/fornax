@@ -1,4 +1,4 @@
-# End-to-End Walkthrough (`docs/walkthrough.md`)
+# Fornax — End-to-End Walkthrough (`docs/walkthrough.md`)
 
 Read this before diving into individual module docs. It explains the whole chip by tracing **five concrete flows** across modules using exact RTL signal names from `src/`.
 
@@ -6,7 +6,7 @@ Read this before diving into individual module docs. It explains the whole chip 
 
 ## 1. The Whole Chip in 30 Seconds
 
-The chip is a **4-core RV32I + Zfinx FP cluster** (`chip_top` → `chip_core` → `datapath`) that shares almost everything expensive:
+**Fornax** is a **4-core RV32I + Zfinx FP cluster** (`chip_top` → `chip_core` → `datapath`) that shares almost everything expensive:
 
 - **1 shared instruction cache** (`icache`, 1 KB direct-mapped) feeding all 4 cores via a broadcast fetch arbiter + peer-mask cohort lockstep.
 - **2 shared scratchpads** (`SMEM0` for Cores 0–1, `SMEM1` for Cores 2–3), each a single 512×32 SRAM macro time-division-multiplexed at 2× clock (256 words / 1 KB private per core).

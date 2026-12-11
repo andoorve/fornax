@@ -199,7 +199,7 @@ def render(W, H, pads, title_sub, out_prefix):
         f'<rect x="{X(442):.1f}" y="{Y(2089):.1f}" width="{(3490-442)*SCALE:.1f}" '
         f'height="{(2089-442)*SCALE:.1f}" fill="#eef1f5" stroke="#aab" stroke-width="1" stroke-dasharray="6,4"/>',
         # title & legend in die center
-        f'<text x="{X(W/2):.1f}" y="{Y(H/2)-44:.1f}" text-anchor="middle" font-size="18" font-weight="bold" fill="#222">chip_top Padframe ({title_sub})</text>',
+        f'<text x="{X(W/2):.1f}" y="{Y(H/2)-44:.1f}" text-anchor="middle" font-size="18" font-weight="bold" fill="#222">Fornax chip_top Padframe ({title_sub})</text>',
         f'<text x="{X(W/2):.1f}" y="{Y(H/2)-22:.1f}" text-anchor="middle" font-size="12" fill="#555">Die {W:.0f} x {H:.0f} um  |  {len(pads)} pads  |  format: pad_symbol : signal [cell, pull]</text>',
     ]
 

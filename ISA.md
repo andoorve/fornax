@@ -1,4 +1,4 @@
-# ISA Reference — 4-core RV32I + Zfinx FP Cluster
+# Fornax ISA Reference — 4-Core RV32I + Zfinx FP Cluster
 
 4-core RV32I compute cluster with per-core 1 KB scratchpads (SMEM), Zfinx
 single-precision FP, a 1-cycle Fast Collective Interconnect (with FP

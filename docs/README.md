@@ -1,4 +1,4 @@
-# RTL Architecture & Module Documentation (`docs/`)
+# Fornax — RTL Architecture & Module Documentation (`docs/`)
 
 This directory contains a deep-dive guide to every Verilog/SystemVerilog source file in `src/` — including block schematics, timing waveforms, exact RTL snippets, subtle design invariants, and how the testbenches in `tb/` verify each behavior.
 
@@ -8,7 +8,7 @@ This directory contains a deep-dive guide to every Verilog/SystemVerilog source 
 
 ## System Overview
 
-The chip is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF180MCU (`wafer.space` MPW, default slot `1x0p5` with 6 input pads and 48 bidirectional pads).
+**Fornax** is a **4-core RV32I + Zfinx single-precision FP cluster** targeting GF180MCU (`wafer.space` MPW, default slot `1x0p5` with 6 input pads and 48 bidirectional pads).
 
 ```
                           ┌───────────────────────────────────────────┐

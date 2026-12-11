@@ -1,4 +1,4 @@
-# Host Interface Specification — v1 (mailbox, word-at-a-time)
+# Fornax Host Interface Specification — v1 (mailbox, word-at-a-time)
 
 The 4-core cluster is operated as a co-processor: a host drives it over SPI,
 loads a program into SDRAM, starts the cores, and polls for completion.

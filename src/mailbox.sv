@@ -131,6 +131,31 @@ module mailbox #(
   // byte-addressed (chip=addr[27:25], bank=addr[22:21], col=addr[10:2])
   wire [27:0] arg0_byte = {arg0[25:0], 2'b00};
 
+  // Balanced 4x7-bit parallel-prefix incrementer for arg0+1 (avoids 28-deep
+  // ripple AND chain on 2x clk_PAD; reused for both arg0++ and sd_addr+4).
+  logic [2:0]  arg0_gp;
+  logic [3:0]  arg0_gc;
+  logic [27:0] arg0_next;
+  always_comb begin
+    arg0_gp[0] = &arg0[6:0];
+    arg0_gp[1] = &arg0[13:7];
+    arg0_gp[2] = &arg0[20:14];
+    arg0_gc[0] = 1'b1;
+    arg0_gc[1] = arg0_gp[0];
+    arg0_gc[2] = arg0_gp[0] & arg0_gp[1];
+    arg0_gc[3] = arg0_gp[0] & arg0_gp[1] & arg0_gp[2];
+    for (int g = 0; g < 4; g++) begin
+      arg0_next[g*7 + 0] = arg0[g*7 + 0] ^  arg0_gc[g];
+      arg0_next[g*7 + 1] = arg0[g*7 + 1] ^ (arg0_gc[g] &  arg0[g*7 + 0]);
+      arg0_next[g*7 + 2] = arg0[g*7 + 2] ^ (arg0_gc[g] & (&arg0[g*7 +: 2]));
+      arg0_next[g*7 + 3] = arg0[g*7 + 3] ^ (arg0_gc[g] & (&arg0[g*7 +: 3]));
+      arg0_next[g*7 + 4] = arg0[g*7 + 4] ^ (arg0_gc[g] & (&arg0[g*7 +: 4]));
+      arg0_next[g*7 + 5] = arg0[g*7 + 5] ^ (arg0_gc[g] & (&arg0[g*7 +: 5]));
+      arg0_next[g*7 + 6] = arg0[g*7 + 6] ^ (arg0_gc[g] & (&arg0[g*7 +: 6]));
+    end
+  end
+  wire [27:0] arg0_next_byte = {arg0_next[25:0], 2'b00};
+
   logic       net_we_q;
   logic       net_sel_q;
   logic [31:0] net_wdata_q;
@@ -242,12 +267,12 @@ module mailbox #(
           // host_spi_slave latches readback via tx_load_o on this posedge;
           // start prefetching word k+1 immediately so SDRAM latency overlaps
           // the remaining 40 sclk cycles (dummy byte + 32-bit shift-out).
-          arg0  <= arg0 + 28'd1;
+          arg0  <= arg0_next;
           count <= count - 32'd1;
           if (count > 32'd1) begin
             state    <= S_R_PRIME;
             sd_valid <= 1'b1;
-            sd_addr  <= {arg0[25:0], 2'b00} + 28'd4;
+            sd_addr  <= arg0_next_byte;
             sd_wmask <= 4'h0;
             sd_din   <= 32'h0;
           end else begin
@@ -359,7 +384,7 @@ module mailbox #(
                   fifo_q[fifo_wp] <= {arg0_byte, rx_data_i};
                   fifo_wp  <= fifo_wp + 3'd1;
                 end
-                arg0  <= arg0 + 28'd1;
+                arg0  <= arg0_next;
                 count <= count - 32'd1;
                 if (count == 32'd1) state <= S_IDLE;
               end else if (state == S_R_PRIME || state == S_R_WAITDATA) begin

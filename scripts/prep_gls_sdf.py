@@ -4,17 +4,18 @@
 """Prepare a flat post-PnR OpenSTA SDF for Icarus Verilog -gspecify GLS.
 
 - Switches (DIVIDER .) -> (DIVIDER /) so flat escaped instance names containing
-  literal dots (e.g. clkbuf_leaf_*_i_chip_core.clk_cpu_regs, bidir[0].pad)
-  resolve inside dut rather than as nested scopes.
-- Keeps clock-tree buffers, ICG, TDM phase FFs, SRAM macros, and IO pads
-  (~900 cells) so Icarus VPI O(N^2) annotation completes in <1s while retaining
-  real post-CTS clock skew, clk_PAD->clk_cpu skew, ICG, and SRAM CLK->Q delays.
+  literal dots (e.g. clkbuf_leaf_*_i_chip_core.clk_cpu_regs) resolve inside dut
+  rather than as nested scopes.
+- Keeps clock-tree buffers, ICG, and TDM phase FFs (~830 cells) so Icarus VPI
+  annotation finishes in <1s with zero SDF parse aborts (Icarus rejects bit-
+  selected IOPATH Q[0] on SRAM macros and IO pads have specify stripped), while
+  retaining real post-CTS clock skew, clk_PAD->clk_cpu skew, and ICG delays.
 """
 import sys
 
 KEEP = (
     "clkbuf", "delaybuf", "u_cpu_clk_gate", "u_sp_clk_div",
-    "u_sp_hold_clk_div", "u_prim", "bidir", "inputs", "clk_pad", "rst_n_pad",
+    "u_sp_hold_clk_div",
 )
 
 
@@ -57,7 +58,7 @@ def main():
                     buf = []
                 continue
             fo.write(line)
-    print(f"prep_gls_sdf: kept {kept} clock-tree/ICG/SRAM/pad cells -> {dst}")
+    print(f"prep_gls_sdf: kept {kept} clock-tree/ICG/TDM cells -> {dst}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,22 @@
+[tasks]
+prove
+
+[options]
+mode prove
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv -formal -I. alu.sv
+read_verilog -sv -formal -I. decode.sv
+read_verilog -sv -formal -I. extend.sv
+read_verilog -sv -formal -I. opt_equiv_props.sv
+prep -top opt_equiv_props
+
+[files]
+../src/core_defines.svh
+../src/alu.sv
+../src/decode.sv
+../src/extend.sv
+opt_equiv_props.sv

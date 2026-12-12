@@ -69,13 +69,25 @@ module host_spi_slave (
   logic             s_rd_data_en; // high across bit 15..46 posedges on reads
   logic [31:0]      s_tx_sr;      // negedge-launched MISO shift register
   logic             s_tx_active;
+  logic             s_miso_oe_active;  // dedicated fanout-1 replica of s_tx_active for miso_oe_o
   logic             s_tx_epoch;   // frame epoch captured on read load (glitch-free OE)
 
   // clk -> sclk_i quasi-static handoffs
   logic [31:0]      xc_tx_data;
   logic             c_frame_tog;
 
-  wire              s_active    = !cs_n_i;
+  // Hard inv_8 under SYNTHESIS confines inputs[2].pad/Y (in_s max_fanout=1) to
+  // a single load, preventing OpenROAD's 7-deep buf_3 fanout daisy-chain on cs_n_i.
+  wire              s_active;
+`ifdef SYNTHESIS
+  (* keep *)
+  gf180mcu_fd_sc_mcu7t5v0__inv_8 u_cs_inv (
+      .I (cs_n_i),
+      .ZN(s_active)
+  );
+`else
+  assign s_active = !cs_n_i;
+`endif
   wire              s_new_frame = (c_frame_tog != s_frame_seen);
   wire [CNT_W-1:0]  s_pos_cur   = s_new_frame ? '0 : s_pos;
 
@@ -118,30 +130,51 @@ module host_spi_slave (
   always_ff @(negedge sclk_i or negedge rst_n) begin
     if (!rst_n) begin
       s_tx_sr     <= 32'h0;
-      s_tx_active <= 1'b0;
       s_tx_epoch  <= 1'b0;
     end else if (s_active) begin
       if (s_new_frame) begin
         s_tx_sr     <= 32'h0;
-        s_tx_active <= 1'b0;
       end else if (s_load_miso) begin
         s_tx_sr     <= xc_tx_data;
-        s_tx_active <= 1'b1;
         s_tx_epoch  <= s_frame_seen;
       end else if (!s_rd_data_en) begin
         s_tx_sr     <= 32'h0;
-        s_tx_active <= 1'b0;
       end else if (s_tx_active) begin
         s_tx_sr <= {s_tx_sr[30:0], 1'b0};
       end
     end else begin
       s_tx_sr     <= 32'h0;
+    end
+  end
+
+  // Keep s_tx_active (32-bit shift enable) and s_miso_oe_active (fanout-1 pad OE)
+  // as separate flip-flops so miso_oe_o does not ride the 32-FF buffer tree.
+  (* keep *) always_ff @(negedge sclk_i or negedge rst_n) begin
+    if (!rst_n) begin
+      s_tx_active <= 1'b0;
+    end else if (s_active) begin
+      if (s_new_frame)        s_tx_active <= 1'b0;
+      else if (s_load_miso)   s_tx_active <= 1'b1;
+      else if (!s_rd_data_en) s_tx_active <= 1'b0;
+    end else begin
       s_tx_active <= 1'b0;
     end
   end
 
+  (* keep *) always_ff @(negedge sclk_i or negedge rst_n) begin
+    if (!rst_n) begin
+      s_miso_oe_active <= 1'b0;
+    end else if (s_active) begin
+      if (s_new_frame)        s_miso_oe_active <= 1'b0;
+      else if (s_load_miso)   s_miso_oe_active <= 1'b1;
+      else if (!s_rd_data_en) s_miso_oe_active <= 1'b0;
+    end else begin
+      s_miso_oe_active <= 1'b0;
+    end
+  end
+
   assign miso_o    = s_tx_sr[31];
-  assign miso_oe_o = s_active && s_tx_active && (s_tx_epoch == c_frame_tog);
+  assign miso_oe_o = s_active && s_miso_oe_active && (s_tx_epoch == c_frame_tog);
 
   // ------------------------------------------------------------------
   // clk domain: 2-FF toggle & cs_n synchronizers + mailbox handoff
@@ -177,7 +210,7 @@ module host_spi_slave (
 
       // Synchronous frame-epoch arm 1 clk after cs_n rise so seen_sync
       // reflects even a 1-bit aborted frame before c_frame_tog updates.
-      cs_sync   <= {cs_sync[0], cs_n_i};
+      cs_sync   <= {cs_sync[0], !s_active};
       cs_last   <= cs_sync[1];
       seen_sync <= {seen_sync[0], s_frame_seen};
       fr_end_d  <= fr_end;

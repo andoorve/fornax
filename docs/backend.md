@@ -49,13 +49,13 @@
 
 ## 3. Notable Implementation Details
 
-### 3.1 Branch Condition Resolution via the ALU
+### 3.1 Branch Condition Resolution
 
-Branches already drive `rd1` and `rd2` directly into the ALU (`rs1_pc_sel = 0`, `rs2_imm_sel = 0`), and `decode.sv` selects `SUB` (`BEQ`/`BNE`), `SLT` (`BLT`/`BGE`), or `SLTU` (`BLTU`/`BGEU`). `backend.sv` reads the branch outcome off `alu_result`, avoiding a duplicate 32-bit magnitude comparator:
+`BEQ`/`BNE` compare `rd1 == rd2` directly (bypassing ALU subtraction and the 12:1 ALU result mux on the branch-redirect critical path), while `BLT`/`BGE`/`BLTU`/`BGEU` reuse the ALU's `SLT`/`SLTU` output (`alu_result[0]`), avoiding a duplicate 32-bit magnitude comparator (`formal/opt_equiv.sby` proves equivalence under `decode.sv` + `alu.sv`):
 
 ```systemverilog
 logic br_eq;
-assign br_eq = (alu_result == 32'b0);  // only meaningful when ctrl == SUB
+assign br_eq = (rd1 == rd2);
 
 always_comb begin
   case (funct3)

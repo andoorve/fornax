@@ -40,7 +40,7 @@ This directory contains a deep-dive guide to every Verilog/SystemVerilog source 
 
 ### Key Architectural Themes
 
-1. **Two Clock Domains (`clk` @ 2× and `clk_cpu` @ 1×):** External `clk` (31.25 MHz / 32 ns signoff; SDRAM parameterized for 20–40 MHz) drives the SDRAM controller, host SPI mailbox, network interface, and the 2× TDM scratchpad macros. An Integrated Clock Gate (`icgtp_4`) divides it cleanly to `clk_cpu` (1×) for the 4 cores, shared I$, and arbiters. Responses crossing back from 2× to 1× stage on the **midpoint edge** (`clk_div_en == 0`) to eliminate ICG hold-skew hazards.
+1. **Two Clock Domains (`clk` @ 2× and `clk_cpu` @ 1×):** External `clk` (40 MHz / 25 ns signoff; SDRAM parameterized for 20–40 MHz) drives the SDRAM controller, host SPI mailbox, network interface, and the 2× TDM scratchpad macros. An Integrated Clock Gate (`icgtp_4`) divides it cleanly to `clk_cpu` (1×, 20 MHz) for the 4 cores, shared I$, and arbiters. Responses crossing back from 2× to 1× stage on the **midpoint edge** (`clk_div_en == 0`) to eliminate ICG hold-skew hazards.
 2. **One Shared I$ Serving 4 Cores (`datapath.sv` + `icache.sv` + `fetch.sv`):** Rather than 4 instruction caches, a broadcast arbiter presents one leader's address to a single 1 KB direct-mapped I$ and broadcasts certified words to every core whose previous-cycle address matched. A 20-FF **peer-mask cohort** layer keeps cores executing the same PC lockstepped across asymmetric LSU/SDRAM stalls.
 3. **2-Stage Pipeline (IF → ID/EX/WB) with Multi-Cycle Stalls:** `fetch.sv` pipelines instruction fetch ahead of execution across the skew-1 synchronous I$ (`inst_r`/`pc_r`/`vld_r` IF/EX register, uniform 2-cycle redirect penalty on taken branches/jumps) to sustain 1 CPI on sequential ALU/branch/scratchpad-store streams. Because decode, execute, and writeback all complete in one unpipelined backend stage, no data-hazard forwarding muxes are needed; multi-cycle operations (loads, SDRAM/NET accesses, collectives, FP add/mul/cvt) simply stall `fetch` until completion.
 4. **Bank-Striped SDRAM & Off-Chip Switch Networking:** Each core owns a private SDRAM bank (`bank = core_id`) while code refills live in fixed bank 0. Ordinary `LW`/`SW` to `0xF000_0000` route to `net_ni` instead of SDRAM for multi-chip messaging through an off-chip SPI switch.
@@ -54,13 +54,13 @@ This directory contains a deep-dive guide to every Verilog/SystemVerilog source 
 | [defines.md](defines.md) | `core_defines.svh`, `slot_defines.svh`, `generated_defines.svh` | `decode_tb.sv` | All TBs |
 | [chip_top.md](chip_top.md) | `chip_top.sv` | `chip_gls_tb.sv` | `make gls`, `make gls-sdf` |
 | [chip_core.md](chip_core.md) | `chip_core.sv` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv` | `chip_gls_tb.sv`, `prog_sdram_tb.sv` |
-| [datapath.md](datapath.md) | `datapath.sv` | `datapath_tb.sv`, `arb_starve_tb.sv` | `prog_tb.sv`, `prog_sdram_tb.sv`, `chip_e2e_tb.sv` |
-| [fetch.md](fetch.md) | `fetch.sv` | `fetch_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
-| [icache.md](icache.md) | `icache.sv`, `cache_sram_I.sv` | `icache_tb.sv` | `datapath_tb.sv`, `prog_sdram_tb.sv`, `chip_e2e_tb.sv` |
+| [datapath.md](datapath.md) | `datapath.sv` | `datapath_tb.sv`, `arb_starve_tb.sv`, `formal/opt_equiv.sby` | `prog_tb.sv`, `prog_sdram_tb.sv`, `chip_e2e_tb.sv` |
+| [fetch.md](fetch.md) | `fetch.sv` | `fetch_tb.sv`, `formal/fetch.sby` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
+| [icache.md](icache.md) | `icache.sv`, `cache_sram_I.sv` | `icache_tb.sv`, `formal/icache.sby` | `datapath_tb.sv`, `prog_sdram_tb.sv`, `chip_e2e_tb.sv` |
 | [decode.md](decode.md) | `decode.sv`, `extend.sv` | `decode_tb.sv` | `backend_tb.sv`, `datapath_tb.sv` |
 | [register_file.md](register_file.md) | `register_file.sv` | `register_file_tb.sv` | `backend_tb.sv`, `datapath_tb.sv` |
-| [alu.md](alu.md) | `alu.sv` | `alu_tb.sv` | `backend_tb.sv`, `datapath_tb.sv` |
-| [backend.md](backend.md) | `backend.sv` | `backend_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
+| [alu.md](alu.md) | `alu.sv` | `alu_tb.sv`, `formal/opt_equiv.sby` | `backend_tb.sv`, `datapath_tb.sv` |
+| [backend.md](backend.md) | `backend.sv` | `backend_tb.sv`, `formal/opt_equiv.sby` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
 | [ctlpath.md](ctlpath.md) | `ctlpath.sv` | `ctlpath_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
 | [fpu.md](fpu.md) | `fpu.sv` | `fpu_tb.sv` (`tb/fpu_vecs.hex`) | `backend_tb.sv`, `collective_tb.sv`, `chip_e2e_tb.sv` |
 | [lsu.md](lsu.md) | `lsu.sv` | `lsu_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
@@ -79,7 +79,7 @@ This directory contains a deep-dive guide to every Verilog/SystemVerilog source 
 | Command | What It Runs |
 |---|---|
 | `make test` | Runs `scripts/test.sh`: all 17 unit/fabric testbenches + `verilator-lint` (`chip_core` + `switch_top`/`spi_mport`) + `asm.py --self-test` + `chip_quiescence_tb` + `chip_e2e_tb` + `halt_quiesce.s` on `prog_sdram_tb` (22 checks total). Regenerates `tb/fpu_vecs.hex` first. |
-| `make formal` | Runs all 10 SymbiYosys formal verification suites (12 tasks: `mailbox`, `net_ni`, `host_spi_slave`, `net_spi_slave`, `fetch`, `icache`, `chip_core_bridges`, `lsu_scratchpad`, `collective`, `sdram_ctrl`). |
+| `make formal` | Runs all 11 SymbiYosys formal verification suites (13 tasks: `mailbox`, `net_ni`, `host_spi_slave`, `net_spi_slave`, `fetch`, `icache`, `chip_core_bridges`, `lsu_scratchpad`, `collective`, `sdram_ctrl`, `opt_equiv`). |
 | `make lint` | `verilator --lint-only -Wall` on `chip_core` (`NUM_INPUT_PADS=6`, `NUM_BIDIR_PADS=48`) and `switch/switch_top.sv` + `switch/spi_mport.sv`. |
 | `make e2e` | Full-chip RTL simulation (`chip_e2e_tb.sv` + `chip_e2e_env.svh`) with zero `force` statements, 2× SDR SDRAM models (`tb/sdram_model.sv`, overridable via `SDRAM_MODEL=...`), SPI mailbox boot, and `spi_mport` NET loopback. |
 | `make e2e-stress` | Runs `stress_hazards.s`, `stress_stagger_net.s`, and `stress_smc_fencei.s` back-to-back in one chip session without resetting between programs. |

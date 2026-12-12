@@ -40,7 +40,7 @@ Performs all 32-bit integer arithmetic, bitwise, shift, compare, branch-conditio
 | `4'hA` | `ALU_CTRL_SLTU_SLTIU` | `{31'b0, a < b}` | `SLTU`, `SLTIU`, `BLTU`, `BGEU` (`alu_result[0]`) |
 | `4'hB` | `ALU_CTRL_LUI` | `b` | `LUI` |
 
-Notice all shift ops mask the shift amount to `b[4:0]` per RV32I (ignoring `b[31:5]`, which for `SRAI` holds `funct7 = 7'h20` inside the I-type immediate).
+Notice all shift ops mask the shift amount to `b[4:0]` per RV32I (ignoring `b[31:5]`, which for `SRAI` holds `funct7 = 7'h20` inside the I-type immediate). `SLT` shares `lt_u` via `(a[31] != b[31]) ? a[31] : lt_u`, and `SLL`/`SLLI` uses an explicit 5-stage barrel shifter so Yosys's `share` pass cannot merge `u_alu.$shl` with `u_fpu.$shl` into a cross-op supercell (`formal/opt_equiv.sby` proves bit-exact equivalence over all operands and opcodes).
 
 ---
 

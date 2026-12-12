@@ -44,7 +44,7 @@ Run the multi-program back-to-back stress suite:
 make e2e-stress
 ```
 
-Run all 10 SymbiYosys formal verification suites (`mailbox`, `net_ni`, `host_spi_slave`, `net_spi_slave`, `fetch`, `icache`, `chip_core` 1:2 bridges, `lsu` + 2× TDM `scratchpad`, `collective`, `sdram_ctrl`):
+Run all 11 SymbiYosys formal verification suites (`mailbox`, `net_ni`, `host_spi_slave`, `net_spi_slave`, `fetch`, `icache`, `chip_core` 1:2 bridges, `lsu` + 2× TDM `scratchpad`, `collective`, `sdram_ctrl`, `opt_equiv`):
 
 ```
 make formal

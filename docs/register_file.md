@@ -14,15 +14,15 @@ Implements the architectural RISC-V integer register file (`x0`–`x31`) for eac
 ## 2. Schematic
 
 ```
-               ┌──────────────────────────────────┐
-  A1[4:0] ────►│ (A1 != 0) ? registers[A1] : 0   ├──► rd1[31:0]  (combinational)
-  A2[4:0] ────►│ (A2 != 0) ? registers[A2] : 0   ├──► rd2[31:0]  (combinational)
-               │                                  │
-  A3[4:0] ────►│  31 x 32-bit Flip-Flop Array     │
-  wd[31:0] ───►│  registers[1:31]                 │
-  we ─────────►│  if (we && A3 != 0)              │
-  clk ────────►│    registers[A3] <= wd;          │
-               └──────────────────────────────────┘
+               ┌────────────────────────────────────────────┐
+  A1_rep[19:0]►│ 4x 8-bit slices:                           ├──► rd1[31:0]  (combinational)
+  A2_rep[19:0]►│   (a_s != 0) ? registers[a_s][s*8 +: 8] : 0├──► rd2[31:0]  (combinational)
+               │                                            │
+  A3[4:0] ────►│  31 x 32-bit Flip-Flop Array               │
+  wd[31:0] ───►│  registers[1:31]                           │
+  we ─────────►│  if (we && A3 != 0)                        │
+  clk ────────►│    registers[A3] <= wd;                    │
+               └────────────────────────────────────────────┘
 ```
 
 ---
@@ -38,9 +38,19 @@ always_ff @(posedge clk) begin
   end
 end
 
-assign rd1 = (A1 != 5'd0) ? registers[A1] : 32'b0;
-assign rd2 = (A2 != 5'd0) ? registers[A2] : 32'b0;
+genvar s;
+generate
+  for (s = 0; s < 4; s++) begin : gen_slice
+    logic [4:0] a1_s, a2_s;
+    assign a1_s = A1_rep[s*5 +: 5];
+    assign a2_s = A2_rep[s*5 +: 5];
+    assign rd1[s*8 +: 8] = (a1_s != 5'd0) ? registers[a1_s][s*8 +: 8] : 8'b0;
+    assign rd2[s*8 +: 8] = (a2_s != 5'd0) ? registers[a2_s][s*8 +: 8] : 8'b0;
+  end
+endgenerate
 ```
+
+- **Replicated byte-slice selects (`A1_rep`/`A2_rep`):** `fetch.sv` supplies 4 `(* keep *)` 5-bit flip-flop copies of `rs1` (`inst[19:15]`) and `rs2` (`inst[24:20]`), one per 8-bit read slice. This splits the ~291-load 32:1 mux select tree into 4 local cones (~60–72 loads, buffer depth 3) so OpenROAD places each select register beside its slice.
 
 - **Storage:** Only `registers[1:31]` are instantiated (31 × 32 = 992 flip-flops per core); `x0` is hardwired to zero on both read and write.
 - **No reset:** Deliberately has no `rst_n` input to avoid a 992-FF reset tree per core (~4,000 FFs chip-wide). Software initializes registers before reading them (with `x0` always 0).

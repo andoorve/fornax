@@ -96,7 +96,7 @@ end
 
 Because `host_spi_slave` needs `tx_data_o` immediately at `byte8_i` (bit 7), `mailbox` cannot wait for an SDRAM read after seeing a `REG_DATA` read command. Instead:
 - `CMD_READ` immediately kicks off word 0 (`S_R_PRIME`) and latches `sd_dout` into `readback` (`S_R_WAITDATA`).
-- When the host reads `REG_DATA`, `host_spi_slave` latches `readback` via `tx_load_o` at `byte8_i`, and on that same `posedge clk` the mailbox advances `arg0`/`count` and (if `count > 1`) immediately starts prefetching `arg0 + 1` (`{arg0[25:0], 2'b00} + 28'd4`). That overlaps SDRAM read + refresh latency with the remaining 40 `sclk` cycles of the 48-bit frame (8-bit dummy byte + 32-bit MISO shift-out), enabling back-to-back reads near full `clk` speed.
+- When the host reads `REG_DATA`, `host_spi_slave` latches `readback` via `tx_load_o` at `byte8_i`, and on that same `posedge clk` the mailbox advances `arg0`/`count` and (if `count > 1`) immediately starts prefetching `arg0 + 1` (`{arg0_next[25:0], 2'b00}`, computed via a balanced 4×7-bit parallel-prefix incrementer shared with `arg0 <= arg0_next` to meet 40 MHz `clk` timing; proven equivalent to `arg0 + 28'd1` and `{arg0[25:0], 2'b00} + 28'd4` in `formal/opt_equiv.sby`). That overlaps SDRAM read + refresh latency with the remaining 40 `sclk` cycles of the 48-bit frame (8-bit dummy byte + 32-bit MISO shift-out), enabling back-to-back reads near full `clk` speed.
 - If the host streams a `DATA` read too early (still in `S_R_PRIME`, e.g. right after `CMD_READ` before initial word-0 prefetch completes), `mailbox` returns `0` and flags `ERR_DIR` without advancing `arg0`/`count`.
 
 ---

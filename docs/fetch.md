@@ -48,15 +48,16 @@ The instruction memory promises:
 
 Let `want` be the PC of the next instruction fetch needs to latch into `inst_r`:
 ```systemverilog
-assign can_accept    = !vld_r || !stall;
-assign want          = vld_r ? (pc_r + 32'd4) : pc_r;
-assign inst_latch_en = imem_ready && can_accept && aligned_r && !branch_taken;
-assign want_next     = branch_taken  ? branch_target :
-                       inst_latch_en ? (want + 32'd4) : want;
-assign vld_next      = !branch_taken && (inst_latch_en || (vld_r && stall));
+assign can_accept     = !vld_r || !stall;
+assign want           = vld_r ? (pc_r + 32'd4) : pc_r;
+assign inst_latch_en  = imem_ready && can_accept && aligned_r && !branch_taken;
+assign want_next_nobr = (imem_ready && can_accept && aligned_r) ? (want + 32'd4) : want;
+assign aligned_nobr   = (imem_addr_r == want_next_nobr);
+assign aligned_br     = (imem_addr_r == branch_target);
+assign vld_next       = !branch_taken && (inst_latch_en || (vld_r && stall));
 ```
 
-Because the skew-1 memory guarantees next cycle's `imem_rdata` equals `mem[imem_addr_r]`, whether the arriving word will match `want` next cycle is simply a comparison of fetch's own registers:
+Because the skew-1 memory guarantees next cycle's `imem_rdata` equals `mem[imem_addr_r]`, whether the arriving word will match `want` next cycle is simply a comparison of fetch's own registers (precomputed for both non-branch and branch paths so late `branch_taken` hits only a final 2:1 mux):
 
 ```systemverilog
 always_ff @(posedge clk) begin
@@ -71,10 +72,12 @@ always_ff @(posedge clk) begin
     imem_addr_r <= branch_taken ? branch_target : imem_addr_nobr;
     pc_r        <= branch_taken ? branch_target : pc_nobr;
     vld_r       <= vld_next;
-    aligned_r   <= (imem_addr_r == want_next);
+    aligned_r   <= branch_taken ? aligned_br : aligned_nobr;
   end
 end
 ```
+
+In parallel with `inst_r`, four `(* keep *)` 5-bit flip-flop banks (`rf_rs1_rep[19:0]`, `rf_rs2_rep[19:0]`) latch `imem_rdata[19:15]` and `imem_rdata[24:20]` on the same `inst_latch_en` (resetting to `5'd0` to match the NOP) so each 8-bit register-file read slice gets a local select driver. `formal/fetch.sby` proves unboundedly that all 4 copies match `inst[19:15]` / `inst[24:20]` on every cycle.
 
 ---
 
@@ -94,7 +97,7 @@ Cycle | present (pc_r/vld) | want | imem_addr_r | imem_rdata (arriving) | aligne
 ### 4.2 Stall / Miss Rewind (Bus Parking)
 
 ```systemverilog
-assign rewind = aligned_r && !branch_taken && (imem_addr_r != want) &&
+assign rewind = aligned_r && (imem_addr_r != want) &&
                 ((vld_r && stall) || !imem_ready);
 
 assign imem_addr_nobr = rewind ? want :

@@ -80,7 +80,7 @@ assign add_same   = {1'b0, big27} + {1'b0, ali27};
 assign add_diff   = {1'b0, big27} - {1'b0, ali27} - {27'b0, ali_sticky};
 ```
 
-In `S_A`, if `add_sum_q[27]` (carry out), `mant27` shifts right by 1 (`exp + 1`) and folds `add_sum_q[0]` into sticky; otherwise `clz27` normalizes left (`exp - add_lzc`). Exact cancellation (`add_sum_q == 0`) outputs `+0.0`.
+In `S_A`, if `add_sum_q[27]` (carry out), `mant27` shifts right by 1 (`exp + 1`) and folds `add_sum_q[0]` into sticky; otherwise `clz27` normalizes left (`exp - add_lzc`) via an explicit 5-stage 27-bit barrel shifter (preventing Yosys `share` from merging `fadd` `S_A` with issue-stage `i2f` `$shl`; proven equivalent to `<<` in `formal/opt_equiv.sby`). Exact cancellation (`add_sum_q == 0`) outputs `+0.0`.
 
 ### 3.3 Area-Efficient 3-Cycle 24×8 Horner Multiplier (`g_mul`)
 

@@ -101,6 +101,7 @@ module host_spi_slave (
       s_done_req   <= 1'b0;
       s_load_miso  <= 1'b0;
       s_rd_data_en <= 1'b0;
+      s_tx_epoch   <= 1'b0;
     end else if (s_active) begin
       if (s_new_frame) s_frame_seen <= c_frame_tog;
 
@@ -113,8 +114,10 @@ module host_spi_slave (
       end
 
       // Arm negedge MISO load at the end of dummy byte 1 (bit 15) on reads;
-      // s_rd_data_en drops on bit 47 posedge so bit 47 negedge clears s_tx_active.
+      // capture s_tx_epoch on posedge (half-cycle earlier) to keep xor2 off
+      // the 12.5ns negedge->bidir_PAD[46] OE path (s_miso_oe_active is 0 until negedge).
       s_load_miso  <= (s_pos_cur == CNT_W'(15)) && s_cmd_sr[7];
+      if ((s_pos_cur == CNT_W'(15)) && s_cmd_sr[7]) s_tx_epoch <= s_frame_seen;
       s_rd_data_en <= (s_pos_cur >= CNT_W'(15)) && (s_pos_cur < CNT_W'(FRAME_BITS - 1)) &&
                       s_cmd_sr[7];
       s_pos        <= (s_pos_cur < CNT_W'(FRAME_BITS)) ? (s_pos_cur + CNT_W'(1))
@@ -130,13 +133,11 @@ module host_spi_slave (
   always_ff @(negedge sclk_i or negedge rst_n) begin
     if (!rst_n) begin
       s_tx_sr     <= 32'h0;
-      s_tx_epoch  <= 1'b0;
     end else if (s_active) begin
       if (s_new_frame) begin
         s_tx_sr     <= 32'h0;
       end else if (s_load_miso) begin
         s_tx_sr     <= xc_tx_data;
-        s_tx_epoch  <= s_frame_seen;
       end else if (!s_rd_data_en) begin
         s_tx_sr     <= 32'h0;
       end else if (s_tx_active) begin

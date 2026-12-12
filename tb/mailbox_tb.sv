@@ -9,7 +9,7 @@
 
 module mailbox_tb;
 
-  localparam logic [31:0] ID_VAL = 32'h434C_5354;
+  localparam logic [31:0] ID_VAL = 32'h4652_4E58;
 
   logic clk = 1'b0;
   logic rst_n = 1'b0;
@@ -242,7 +242,7 @@ module mailbox_tb;
 
     // 2. READ ID
     rd_reg(REG_ID, rval);
-    check(rval == ID_VAL, $sformatf("ID == CLST (got %h)", rval));
+    check(rval == ID_VAL, $sformatf("ID == FRNX (got %h)", rval));
 
     // 3. READ STATUS: no errors, not busy; MEM_RDY tied high here
     rd_reg(REG_STATUS, rval);

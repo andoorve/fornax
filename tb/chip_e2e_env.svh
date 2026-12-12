@@ -8,7 +8,7 @@
 //   - Verified switch/spi_mport.sv loopback master on input_PAD[5:3] + bidir_PAD[47]
 // Zero `force` statements, zero internal signal dependencies.
 
-  localparam logic [31:0] ID_VAL = 32'h434C_5354;
+  localparam logic [31:0] ID_VAL = 32'h4652_4E58;
   localparam integer      MAX_PROG = 4096;  // 16 KB (matches mailbox PROG_END)
 
   // Chip clock (configurable via +CLK_HALF or default 12.5ns = 40 MHz / 25ns period,
@@ -480,7 +480,7 @@
 
     // 1. Check mailbox ID over real SPI pads
     rd_reg(REG_ID, rval);
-    chk("SPI boot: ID == CLST", rval, ID_VAL);
+    chk("SPI boot: ID == FRNX", rval, ID_VAL);
 
     // 2. Poll STATUS.MEM_RDY (real 200us SDRAM power-up init!)
     polls = 0;

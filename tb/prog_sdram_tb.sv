@@ -195,7 +195,7 @@ module prog_sdram_tb;
   );
 
   mailbox #(
-      .ID_VAL(32'h434C_5354)
+      .ID_VAL(32'h4652_4E58)
   ) u_mailbox (
       .clk         (clk_2x),
       .rst_n       (rst_n),
@@ -535,8 +535,8 @@ module prog_sdram_tb;
 
     // ---- SPI boot per HOST_IF.md §5 ----
     rd_reg(REG_ID, rval32);
-    if (rval32 !== 32'h434C_5354) begin
-      $display("ERROR: ID read %08h, expected 434c5354", rval32);
+    if (rval32 !== 32'h4652_4E58) begin
+      $display("ERROR: ID read %08h, expected 46524e58", rval32);
       $fatal(1);
     end
 

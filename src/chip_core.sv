@@ -390,7 +390,7 @@ module chip_core #(
       end
 
       mailbox #(
-          .ID_VAL(32'h434C_5354)
+          .ID_VAL(32'h4652_4E58)
       ) u_mailbox (
           .clk         (clk),
           .rst_n       (rst_n_sdram),

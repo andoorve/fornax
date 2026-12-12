@@ -232,7 +232,7 @@ module host_spi_slave (
   assign rx_data_o    = 32'd0;
 endmodule
 
-module mailbox #(parameter logic [31:0] ID_VAL = 32'h434C_5354) (
+module mailbox #(parameter logic [31:0] ID_VAL = 32'h4652_4E58) (
     input  wire         clk,
     input  wire         rst_n,
     input  wire         byte8_i,

@@ -25,7 +25,7 @@
   ┌─────────────────────────────────────────────────────────────┴──────┐
   │                         mailbox.sv                                 │
   │                                                                    │
-  │  Registers: ID("CLST"), STATUS, ARG0[27:0], ARG1[31:0], err_q      │
+  │  Registers: ID("FRNX"), STATUS, ARG0[27:0], ARG1[31:0], err_q      │
   │  Core Ctl:  core_rst_n_q (0=HALT, 1=RUN), entry_w -> entry_pc      │
   │                                                                    │
   │  FSM: S_IDLE ──(CMD_WRITE)──► S_W_WAIT ──► [ 8-entry Write FIFO ]──┼──► sd_valid/addr/
@@ -47,7 +47,7 @@
 
 | Addr | Name | R/W | Contents / Behavior |
 |---|---|---|---|
-| `0x00` | `REG_ID` | R | `32'h434C_5354` (`"CLST"`) |
+| `0x00` | `REG_ID` | R | `32'h4652_4E58` (`"FRNX"`) |
 | `0x04` | `REG_STATUS` | R | `{16'h0, err_q[7:0], 4'b0, (core_rst_n_q & done_i), mem_rdy_i, core_rst_n_q, busy_c}` |
 | `0x08` | `REG_CMD` | W | Command opcode in `rx_data_i[7:0]` |
 | `0x0C` | `REG_ARG0` | R/W | 28-bit **word address** (`sd_addr = {arg0[25:0], 2'b00}`); auto-increments on each `DATA` word |

@@ -62,7 +62,7 @@ All registers are 32-bit. Addresses are 7-bit register indices.
 
 | Addr | Name | R/W | Reset | Description |
 |---|---|---|---|---|
-| 0x00 | `ID` | R | `0x434C5354` | `"CLST"`. Presence/health check. |
+| 0x00 | `ID` | R | `0x46524E58` | `"FRNX"`. Presence/health check. |
 | 0x04 | `STATUS` | R | 0 | bit0 `BUSY` (command in flight), bit1 `CORES_RUN`, bit2 `MEM_RDY` (SDRAM init complete), bit3 `DONE` (cores halted and local work drained, §5), bits[15:8] `ERR` code (§6) |
 | 0x08 | `CMD` | W | — | write executes a command (§4). Write while `BUSY` is an error. |
 | 0x0C | `ARG0` | W | 0 | command argument 0 |
@@ -150,7 +150,7 @@ Boot sequence:
 
 ```
 1. reset chip (rst_n)
-2. READ  ID  → expect 0x434C5354
+2. READ  ID  → expect 0x46524E58
 3. poll STATUS until `MEM_RDY` (bit2) — SDRAM init takes ~200 µs; writes
    issued earlier queue in an 8-word FIFO and overflow (`ERR=0x05`)
 4. CMD=HALT                        (ensure cores in reset)

@@ -216,6 +216,8 @@ module datapath #(
       // (or is halted) decode/execute side effects are suppressed.
       assign inst_vld_exec[c] = inst_vld[c] && !lane_done_q[c] && !cores_halted[c];
 
+      logic [11:0] rf_rs1_lo_c, rf_rs2_lo_c;
+
       fetch u_fetch (
           .clk          (clk),
           .rst_n        (core_rst_n),
@@ -227,6 +229,8 @@ module datapath #(
           .imem_ready   (imem_ready[c] && !halted_q),
           .inst_vld     (inst_vld[c]),
           .inst         (inst[c]),
+          .rf_rs1_lo    (rf_rs1_lo_c),
+          .rf_rs2_lo    (rf_rs2_lo_c),
           .pc           (pc[c]),
           .entry_pc     (entry_pc)
       );
@@ -235,6 +239,8 @@ module datapath #(
           .clk          (clk),
           .rst_n        (core_rst_n),
           .inst         (inst[c]),
+          .rf_rs1_lo    (rf_rs1_lo_c),
+          .rf_rs2_lo    (rf_rs2_lo_c),
           .pc           (pc[c]),
           .inst_vld     (inst_vld_exec[c]),
           .reg_wen      (reg_wen[c]),

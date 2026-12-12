@@ -25,6 +25,8 @@ module fetch_props (
   logic [31:0] imem_rdata;
   logic        inst_vld;
   logic [31:0] inst;
+  logic [11:0] rf_rs1_lo;
+  logic [11:0] rf_rs2_lo;
   logic [31:0] pc;
 
   // Skew-1 certified imem model:
@@ -69,6 +71,8 @@ module fetch_props (
       .imem_ready   (imem_ready),
       .inst_vld     (inst_vld),
       .inst         (inst),
+      .rf_rs1_lo    (rf_rs1_lo),
+      .rf_rs2_lo    (rf_rs2_lo),
       .pc           (pc),
       .entry_pc     (entry_pc)
   );
@@ -94,6 +98,9 @@ module fetch_props (
     if (f_live) begin
       // 1. Core correctness: every presented instruction matches its PC
       if (inst_vld) assert (inst == (pc ^ SALT));
+      // 1b. Replicated RF select bits always match inst[17:15] / inst[22:20]
+      assert (rf_rs1_lo == {4{inst[17:15]}});
+      assert (rf_rs2_lo == {4{inst[22:20]}});
 
       // 2. Word alignment preserved
       assert (pc[1:0] == 2'b00);

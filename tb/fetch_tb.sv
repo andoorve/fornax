@@ -25,6 +25,7 @@ module fetch_tb;
 
   logic        inst_vld;
   logic [31:0] inst;
+  logic [11:0] rf_rs1_lo, rf_rs2_lo;
   logic [31:0] pc;
 
   always_ff @(posedge clk) begin
@@ -56,6 +57,8 @@ module fetch_tb;
       .imem_ready   (imem_ready),
       .inst_vld     (inst_vld),
       .inst         (inst),
+      .rf_rs1_lo    (rf_rs1_lo),
+      .rf_rs2_lo    (rf_rs2_lo),
       .pc           (pc),
       .entry_pc     (32'h0000_0000)
   );
@@ -69,9 +72,10 @@ module fetch_tb;
         @(posedge clk);
         @(negedge clk);
       end
-      if (pc !== exp_pc || inst !== (32'hA000_0000 | exp_pc)) begin
-        $display("FAIL retire: got pc=%h inst=%h, exp pc=%h inst=%h", pc, inst, exp_pc,
-                 32'hA000_0000 | exp_pc);
+      if (pc !== exp_pc || inst !== (32'hA000_0000 | exp_pc) ||
+          rf_rs1_lo !== {4{inst[17:15]}} || rf_rs2_lo !== {4{inst[22:20]}}) begin
+        $display("FAIL retire: got pc=%h inst=%h rs1=%h rs2=%h, exp pc=%h inst=%h",
+                 pc, inst, rf_rs1_lo, rf_rs2_lo, exp_pc, 32'hA000_0000 | exp_pc);
         errors = errors + 1;
       end
       @(posedge clk);

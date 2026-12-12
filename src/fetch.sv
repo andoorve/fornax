@@ -49,6 +49,8 @@ module fetch (
     // To decode
     output logic        inst_vld,
     output logic [31:0] inst,
+    output logic [11:0] rf_rs1_lo, // 4x3b replicated inst[17:15] for RF byte slices
+    output logic [11:0] rf_rs2_lo, // 4x3b replicated inst[22:20] for RF byte slices
     output logic [31:0] pc,        // pc of the presented word
     input  wire  [31:0] entry_pc   // reset PC, latched from mailbox RUN
 );
@@ -58,6 +60,8 @@ module fetch (
 
   // --- present registers (decode-facing) ---
   logic [31:0] inst_r;  // Presented word
+  logic [ 2:0] rs1_lo_r0, rs1_lo_r1, rs1_lo_r2, rs1_lo_r3;
+  logic [ 2:0] rs2_lo_r0, rs2_lo_r1, rs2_lo_r2, rs2_lo_r3;
   logic [31:0] pc_r;  // Presented PC when vld_r=1; wanted PC when vld_r=0
   logic        vld_r;  // Presented word valid
 
@@ -73,6 +77,8 @@ module fetch (
   assign imem_addr  = imem_addr_r;
   assign inst_vld   = vld_r;
   assign inst       = inst_r;
+  assign rf_rs1_lo  = {rs1_lo_r3, rs1_lo_r2, rs1_lo_r1, rs1_lo_r0};
+  assign rf_rs2_lo  = {rs2_lo_r3, rs2_lo_r2, rs2_lo_r1, rs2_lo_r0};
   assign pc         = pc_r;
 
   assign can_accept    = !vld_r || !stall;
@@ -122,6 +128,45 @@ module fetch (
       pc_r        <= branch_taken ? branch_target : pc_nobr;
       vld_r       <= vld_next;
       aligned_r   <= (imem_addr_r == want_next);
+    end
+  end
+
+  // Replicated low 3b of rs1/rs2 loaded in parallel with inst_r (reset NOP has
+  // bits [17:15]=0 and [22:20]=0); (* keep *) on each block prevents opt_merge.
+  (* keep *) always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      rs1_lo_r0 <= 3'b000;
+      rs2_lo_r0 <= 3'b000;
+    end else if (inst_latch_en) begin
+      rs1_lo_r0 <= imem_rdata[17:15];
+      rs2_lo_r0 <= imem_rdata[22:20];
+    end
+  end
+  (* keep *) always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      rs1_lo_r1 <= 3'b000;
+      rs2_lo_r1 <= 3'b000;
+    end else if (inst_latch_en) begin
+      rs1_lo_r1 <= imem_rdata[17:15];
+      rs2_lo_r1 <= imem_rdata[22:20];
+    end
+  end
+  (* keep *) always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      rs1_lo_r2 <= 3'b000;
+      rs2_lo_r2 <= 3'b000;
+    end else if (inst_latch_en) begin
+      rs1_lo_r2 <= imem_rdata[17:15];
+      rs2_lo_r2 <= imem_rdata[22:20];
+    end
+  end
+  (* keep *) always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      rs1_lo_r3 <= 3'b000;
+      rs2_lo_r3 <= 3'b000;
+    end else if (inst_latch_en) begin
+      rs1_lo_r3 <= imem_rdata[17:15];
+      rs2_lo_r3 <= imem_rdata[22:20];
     end
   end
 

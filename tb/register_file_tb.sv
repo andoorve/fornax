@@ -16,14 +16,16 @@ module register_file_tb;
   logic [31:0] rd2;
 
   register_file u_dut (
-      .clk(clk),
-      .we (we),
-      .A1 (A1),
-      .A2 (A2),
-      .A3 (A3),
-      .wd (wd),
-      .rd1(rd1),
-      .rd2(rd2)
+      .clk      (clk),
+      .we       (we),
+      .A1_hi    (A1[4:3]),
+      .A2_hi    (A2[4:3]),
+      .A1_lo_rep({4{A1[2:0]}}),
+      .A2_lo_rep({4{A2[2:0]}}),
+      .A3       (A3),
+      .wd       (wd),
+      .rd1      (rd1),
+      .rd2      (rd2)
   );
 
   integer i, errors = 0;

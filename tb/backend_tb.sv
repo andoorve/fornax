@@ -41,6 +41,8 @@ module backend_tb;
       .clk          (clk),
       .rst_n        (rst_n),
       .inst         (inst),
+      .rf_rs1_lo    ({4{inst[17:15]}}),
+      .rf_rs2_lo    ({4{inst[22:20]}}),
       .pc           (pc),
       .inst_vld     (inst_vld),
       .reg_wen      (reg_wen),

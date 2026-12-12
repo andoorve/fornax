@@ -195,6 +195,7 @@ Notice the subtle `net_cleanup_q` lifecycle:
     4. Across `HALT` (`running=0`), `net_cleanup_q` stays asserted; on the next `RUN` (`running=1`), `net_cleanup_q` cleanly releases.
 - **`tb/chip_e2e_tb.sv` + `tb/chip_e2e_env.svh`** (`make e2e`, `make e2e-stress`):
   - Zero-force full-chip verification over external pads: real 200 µs SDRAM init, SPI mailbox program load + readback, 4-core execution of `e2e_prog.s` (SMEM, FPU, collectives, NET loopback, SDRAM stores, `FENCE.I`, `HALT`), `CMD_HALT`, host readback of all 28 result words, and a second `CMD_RUN` restart without resetting the chip.
-  - Monitors every output pad for `X`-leaks (`x_leaks == 0`) and checks `W9825G6KH` AC timing errors (`== 0`).
+  - Monitors every output pad for `X`-leaks (`x_leaks == 0`) and checks SDR SDRAM model AC timing errors (`== 0`).
+- **`formal/chip_core_bridges.sby`** (`make formal`): unbounded multiclock `abc pdr` proof of the 1:2 SDRAM/NET staging FFs, zero `mb_busy` cross-leak, and `cluster_done` quiescence safety.
 - **`tb/prog_sdram_tb.sv`** (`make run-prog-sdram PROG=tb/halt_quiesce.s PLUSARGS=+EXPECT_HALT_PENDING`):
   - Replicates `chip_core`'s 1:2 bridge and verifies that halting at the end of a cache line while a prefetched refill is in flight never asserts `DONE` early and hands SDRAM cleanly back to the host.

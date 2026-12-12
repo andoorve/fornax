@@ -22,7 +22,7 @@
 
 ```
                ┌────────────────────────────────────────────────────────┐
-               │       Shared 1KB I$ (icache, TDM_DUAL=0, 1x clk)       │
+               │         Shared 1KB I$ (icache, 1x clk)                 │
                │        ▲ ic_addr                │ ic_dout, ic_ready    │
                └────────┼────────────────────────┼──────────────────────┘
                         │                        │ broadcast + addr_match_q[c]

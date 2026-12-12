@@ -129,7 +129,7 @@ Addresses `0x00`–`0x0D` read/write all 7 timing counters (`tRP`, `tRCD`, `tMRD
 
 ## 5. Verification
 
-- **`tb/sdram_ctrl_tb.sv`** connects `sdram_ctrl` to **8 real Winbond `W9825G6KH` vendor models** behind a 3-to-8 CS decoder at 50 MHz (`-DT5CL2`):
+- **`tb/sdram_ctrl_tb.sv`** connects `sdram_ctrl` to **8 × 16-bit SDR SDRAM models** (`tb/sdram_model.sv` by default, or unpatched vendor models via `SDRAM_MODEL=...`) behind a 3-to-8 CS decoder at 50 MHz (`-DT5CL2`):
   1. Waits through the real 200 µs power-up & init sequence, then checks all 15 `cfg_*` default readbacks.
   2. Single-word write/read and open-page same-row hits (`col 0x00, 0x01, 0x7F, 0xFF`).
   3. All 6 byte/halfword `wmask` patterns (`0001`, `0010`, `0100`, `1000`, `0011`, `1100`) verifying `DQM`.
@@ -138,5 +138,6 @@ Addresses `0x00`–`0x0D` read/write all 7 timing counters (`tRP`, `tRCD`, `tMRD
   6. Accelerated `tREFI = 10` forcing refreshes under continuous traffic without data loss.
   7. All 8 chips (`ch = 0..7`) concurrent open-row interleaving & chip-select isolation.
   8. `burst4` 4-word reads (open-page hit, row-conflict, and closed-page), explicitly asserting exact `(2, 2, 2)` cycle inter-beat spacing even after `valid` drops on beat 0.
-  9. Checks `timing_errors == 0` across **all 8** `W9825G6KH` models (verifying every AC timing & JEDEC protocol rule).
-- **`tb/prog_sdram_tb.sv`, `tb/chip_e2e_tb.sv`, `tb/chip_gls_tb.sv`:** Full-chip runs against real `W9825G6KH` models (checking `timing_errors == 0`).
+  9. Checks `timing_errors == 0` across **all 8** SDRAM models (verifying every AC timing & JEDEC protocol rule).
+- **`formal/sdram_ctrl.sby`** (`make formal`): unbounded `abc pdr` (`prove_c0b0`, `prove_c7b3`) + depth-100 `bmc` proving JEDEC command timing (`tRP`/`tRCD`/`tRAS`/`tRC`/`tWR`/`tRFC`), bank-state legality, refresh cadence, and credit invariants.
+- **`tb/prog_sdram_tb.sv`, `tb/chip_e2e_tb.sv`, `tb/chip_gls_tb.sv`:** Full-chip runs against SDR SDRAM models (checking `timing_errors == 0`).

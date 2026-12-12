@@ -67,10 +67,10 @@ This directory contains a deep-dive guide to every Verilog/SystemVerilog source 
 | [scratchpad.md](scratchpad.md) | `scratchpad.sv` | `lsu_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
 | [sram_wrappers.md](sram_wrappers.md) | `sram256_sp.sv`, `sram512_sp.sv`, `sram256x8m8wm1_wrapper.sv`, `sram512x8m8wm1_wrapper.sv` | `icache_tb.sv`, `lsu_tb.sv` | `chip_gls_tb.sv` (real GF180 macros + SDF) |
 | [collective.md](collective.md) | `collective.sv` | `collective_tb.sv` | `datapath_tb.sv`, `chip_e2e_tb.sv` |
-| [sdram_ctrl.md](sdram_ctrl.md) | `sdram_ctrl.sv` | `sdram_ctrl_tb.sv` (8× `W9825G6KH`) | `prog_sdram_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
-| [host_spi_slave.md](host_spi_slave.md) | `host_spi_slave.sv` | `mailbox_tb.sv` | `prog_sdram_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
-| [mailbox.md](mailbox.md) | `mailbox.sv` | `mailbox_tb.sv` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
-| [net_ni.md](net_ni.md) | `net_spi_slave.sv`, `net_ni.sv` | `spi_net_engine_tb.sv`, `spi_mport_ni_tb.sv`, `switch_top_tb.sv` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
+| [sdram_ctrl.md](sdram_ctrl.md) | `sdram_ctrl.sv` | `sdram_ctrl_tb.sv` (8× `sdram_model.sv`), `formal/sdram_ctrl.sby` | `prog_sdram_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
+| [host_spi_slave.md](host_spi_slave.md) | `host_spi_slave.sv` | `mailbox_tb.sv`, `formal/host_spi_slave.sby` | `prog_sdram_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
+| [mailbox.md](mailbox.md) | `mailbox.sv` | `mailbox_tb.sv`, `formal/mailbox.sby` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
+| [net_ni.md](net_ni.md) | `net_spi_slave.sv`, `net_ni.sv` | `spi_net_engine_tb.sv`, `spi_mport_ni_tb.sv`, `switch_top_tb.sv`, `formal/net_spi_slave.sby`, `formal/net_ni.sby` | `chip_quiescence_tb.sv`, `chip_e2e_tb.sv`, `chip_gls_tb.sv` |
 
 ---
 
@@ -79,10 +79,11 @@ This directory contains a deep-dive guide to every Verilog/SystemVerilog source 
 | Command | What It Runs |
 |---|---|
 | `make test` | Runs `scripts/test.sh`: all 17 unit/fabric testbenches + `verilator-lint` (`chip_core` + `switch_top`/`spi_mport`) + `asm.py --self-test` + `chip_quiescence_tb` + `chip_e2e_tb` + `halt_quiesce.s` on `prog_sdram_tb` (22 checks total). Regenerates `tb/fpu_vecs.hex` first. |
+| `make formal` | Runs all 10 SymbiYosys formal verification suites (12 tasks: `mailbox`, `net_ni`, `host_spi_slave`, `net_spi_slave`, `fetch`, `icache`, `chip_core_bridges`, `lsu_scratchpad`, `collective`, `sdram_ctrl`). |
 | `make lint` | `verilator --lint-only -Wall` on `chip_core` (`NUM_INPUT_PADS=6`, `NUM_BIDIR_PADS=48`) and `switch/switch_top.sv` + `switch/spi_mport.sv`. |
-| `make e2e` | Full-chip RTL simulation (`chip_e2e_tb.sv` + `chip_e2e_env.svh`) with zero `force` statements, 2× `W9825G6KH` SDRAM models, SPI mailbox boot, and `spi_mport` NET loopback. |
+| `make e2e` | Full-chip RTL simulation (`chip_e2e_tb.sv` + `chip_e2e_env.svh`) with zero `force` statements, 2× SDR SDRAM models (`tb/sdram_model.sv`, overridable via `SDRAM_MODEL=...`), SPI mailbox boot, and `spi_mport` NET loopback. |
 | `make e2e-stress` | Runs `stress_hazards.s`, `stress_stagger_net.s`, and `stress_smc_fencei.s` back-to-back in one chip session without resetting between programs. |
 | `make halt-quiesce-check` | Runs `chip_quiescence_tb` + `halt_quiesce.s` (`+EXPECT_HALT_PENDING`) on `prog_sdram_tb`. |
 | `make run-prog PROG=foo.s` | Assembles and runs a custom program on 4-core `prog_tb.sv` (ideal SDRAM model). |
-| `make run-prog-sdram PROG=foo.s` | Same, through real `sdram_ctrl` + `mailbox` + `W9825G6KH` models. |
+| `make run-prog-sdram PROG=foo.s` | Same, through real `sdram_ctrl` + `mailbox` + SDR SDRAM models (`tb/sdram_model.sv` by default). |
 | `make gls` / `make gls-sdf` | Post-PnR gate-level simulation (zero-delay or SDF-annotated) of `chip_top.nl.v` using the exact same pad-level harness (`chip_e2e_env.svh`). |

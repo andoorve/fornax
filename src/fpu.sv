@@ -466,13 +466,22 @@ module fpu #(parameter ENABLE_MUL = 1) (
   logic        add_g, add_r, add_s;
   logic [31:0] add_res;
 
-  assign add_lzc = clz27(add_sum_q[26:0]);
+  // Explicit 5-stage 27-bit barrel shifter: prevents Yosys unconditional
+  // `share` pass from merging S_A fadd normalizer with issue-stage i2f $shl.
+  logic [26:0] add_sh1, add_sh2, add_sh4, add_sh8, add_sh16;
+  assign add_lzc  = clz27(add_sum_q[26:0]);
+  assign add_sh1  = add_lzc[0] ? {add_sum_q[25:0], 1'b0}  : add_sum_q[26:0];
+  assign add_sh2  = add_lzc[1] ? {add_sh1[24:0],   2'b0}  : add_sh1;
+  assign add_sh4  = add_lzc[2] ? {add_sh2[22:0],   4'b0}  : add_sh2;
+  assign add_sh8  = add_lzc[3] ? {add_sh4[18:0],   8'b0}  : add_sh4;
+  assign add_sh16 = add_lzc[4] ? {add_sh8[10:0],   16'b0} : add_sh8;
+
   always_comb begin
     if (add_sum_q[27]) begin
       mant27   = add_sum_q[27:1];
       add_nexp = $signed({1'b0, add_exp_q}) + 10'sd1;
     end else begin
-      mant27   = add_sum_q[26:0] << add_lzc;
+      mant27   = add_sh16;
       add_nexp = $signed({1'b0, add_exp_q}) - $signed({5'b0, add_lzc});
     end
   end

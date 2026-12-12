@@ -17,7 +17,16 @@ module alu (
   logic lt_s;
 
   assign lt_u = (a < b);
-  assign lt_s = ($signed(a) < $signed(b));
+  assign lt_s = (a[31] != b[31]) ? a[31] : lt_u;
+
+  // Explicit 5-stage barrel left shifter: avoids Yosys unconditional `share`
+  // pass merging u_alu.$shl with u_fpu.$shl into a cross-op supercell.
+  logic [31:0] sll1, sll2, sll4, sll8, sll_res;
+  assign sll1    = b[0] ? {a[30:0],    1'b0}  : a;
+  assign sll2    = b[1] ? {sll1[29:0], 2'b0}  : sll1;
+  assign sll4    = b[2] ? {sll2[27:0], 4'b0}  : sll2;
+  assign sll8    = b[3] ? {sll4[23:0], 8'b0}  : sll4;
+  assign sll_res = b[4] ? {sll8[15:0], 16'b0} : sll8;
 
   always_comb begin
     case (alucontrol)
@@ -26,7 +35,7 @@ module alu (
       `ALU_CTRL_XOR_XORI:                  result = a ^ b;
       `ALU_CTRL_OR_ORI:                    result = a | b;
       `ALU_CTRL_AND_ANDI:                  result = a & b;
-      `ALU_CTRL_SLL_SLLI:                  result = a << b[4:0];
+      `ALU_CTRL_SLL_SLLI:                  result = sll_res;
       `ALU_CTRL_SRL_SRLI:                  result = a >> b[4:0];
       `ALU_CTRL_SRA_SRAI:                  result = $signed(a) >>> b[4:0];
       `ALU_CTRL_SLT_SLTI:                  result = {31'b0, lt_s};

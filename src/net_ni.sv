@@ -150,8 +150,19 @@ module net_ni #(
   logic [1:0]  s_core;        // core being drained (valid when !s_null)
   logic        s_null;        // no eligible core: stream zeros (MAGIC fail)
   logic        rd_done;       // CRC word latched: READ stream finished cleanly
+  logic [10:0] s_total_q;     // registered LEN+3 for active OP_READ
   logic [15:0] tx_crc;        // CRC-16/CCITT-FALSE over stream words 0..LEN+1
   logic [31:0] sent_word;     // last produced stream word (for CRC chain)
+
+  // 2-stage OP_READ pipeline for lat_evt_i (breaks spi_s_sclk->clk CDC index
+  // cone and clk-domain t_buf mux + CRC-16 cone; 32 sclk cycles per word).
+  localparam [1:0] LA_NULL = 2'd0, LA_WORD = 2'd1, LA_CRC = 2'd2, LA_DONE = 2'd3;
+  logic        lat_p1;
+  logic [ 7:0] lat_idx_p1;
+  logic        lat_p2;
+  logic [ 1:0] lat_act_p2;
+  logic [31:0] lat_word_p2;
+  logic [15:0] lat_crc_p2;
 
   function [15:0] crc_step2;
     input [15:0] c;
@@ -208,7 +219,6 @@ module net_ni #(
   wire [31:0] status_word = {13'b0, net_enable, link_ok, ~q_full,
                              tx_pick, pick_pending};
 
-  wire [10:0] s_total = 11'd3 + 11'(t_len[s_core]);   // LEN+3 words (CRC last)
   wire [10:0] w_dcnt  = 11'(wd_idx_i) - 11'd2;        // data-word index (word 2 = 0)
 
   // Core port
@@ -240,7 +250,11 @@ module net_ni #(
       w_len <= 10'd0;     w_msk <= 4'h0;
       w_bad <= 1'b0;      w_committed <= 1'b0;
       s_core <= 2'd0;     s_null <= 1'b0;    rd_done <= 1'b0;
+      s_total_q <= 11'd0;
       tx_crc <= 16'hFFFF; sent_word <= 32'd0;
+      lat_p1 <= 1'b0;     lat_idx_p1 <= 8'd0;
+      lat_p2 <= 1'b0;     lat_act_p2 <= LA_NULL;
+      lat_word_p2 <= 32'd0; lat_crc_p2 <= 16'hFFFF;
       rr_ptr <= 2'd0;
       id_rank <= 16'h0;   id_board <= 16'h0;
       link_ok <= 1'b0;    link_errs <= 8'd0; net_enable <= 1'b0;
@@ -267,6 +281,8 @@ module net_ni #(
         end
         op_active <= 1'b0;
         xc_word   <= 32'd0;
+        lat_p1    <= 1'b0;
+        lat_p2    <= 1'b0;
       end
 
       // ------------------------------------------------------------
@@ -280,6 +296,8 @@ module net_ni #(
             fr_valid    <= 1'b1;
             op          <= rx_word_i[1:0];
             rd_done     <= 1'b0;
+            lat_p1      <= 1'b0;
+            lat_p2      <= 1'b0;
             w_bad       <= 1'b0;
             w_committed <= 1'b0;
             case (rx_word_i[1:0])
@@ -290,6 +308,7 @@ module net_ni #(
                 if (tx_pick_v) begin
                   s_core             <= tx_pick;
                   s_null             <= 1'b0;
+                  s_total_q          <= pick_pending;
                   t_queued[tx_pick]  <= 1'b0;
                   t_sending[tx_pick] <= 1'b1;
                   rr_ptr             <= tx_pick + 2'd1;
@@ -373,29 +392,62 @@ module net_ni #(
       end
 
       // ------------------------------------------------------------
-      // lat_evt_i: sclk latched xc_word for this slot; advance OP_READ.
-      // Gated by !fr_end_i so an ending/aborted frame never leaves stale
-      // t_buf data in xc_word if lat_evt_i resolves on the same clk edge.
+      // lat_evt_i: 2-stage OP_READ pipeline.
+      //   Stage 1 (lat_p1): register CDC lat_idx_i immediately on lat_evt_i.
+      //   Stage 2 (lat_p2): compare against s_total_q, read t_buf, fold CRC.
+      //   Publish: update xc_word/sent_word/tx_crc/rd_done from stage-2 regs.
+      // Frame end/start or a new CMD cancels pending stage work above.
       // ------------------------------------------------------------
-      if (lat_evt_i && !fr_end_i) begin
-        if (op_active && op == OP_READ && !rd_done && (lat_idx_i >= 8'd2)) begin
+      if (!fr_end_i && !(fr_start_i && op_active) &&
+          !(wd_evt_i && (wd_idx_i == 8'd0) && cs_active_i)) begin
+        // Default: consume stage pulses unless re-armed below
+        lat_p1 <= 1'b0;
+        lat_p2 <= 1'b0;
+
+        if (lat_evt_i && op_active && (op == OP_READ) && !rd_done) begin
+          lat_p1     <= 1'b1;
+          lat_idx_p1 <= lat_idx_i;
+        end
+
+        if (lat_p1 && op_active && (op == OP_READ) && !rd_done && (lat_idx_p1 >= 8'd2)) begin
+          lat_p2 <= 1'b1;
           if (s_null) begin
-            xc_word <= 32'h0;
-          end else if ({3'b0, lat_idx_i} < s_total) begin
-            // lat_idx_i in 2..LEN+2: supply t_buf[1..LEN+1], fold previous word
-            xc_word   <= t_buf[s_core][BUF_IDX_W'(lat_idx_i - 8'd1)];
-            tx_crc    <= crc_step32(tx_crc, sent_word);
-            sent_word <= t_buf[s_core][BUF_IDX_W'(lat_idx_i - 8'd1)];
-          end else if ({3'b0, lat_idx_i} == s_total) begin
-            // lat_idx_i == LEN+3: fold final word (t_buf[LEN+1]) and emit CRC
-            xc_word <= {crc_step32(tx_crc, sent_word), 16'h0};
+            lat_act_p2 <= LA_NULL;
+          end else if ({3'b0, lat_idx_p1} < s_total_q) begin
+            // lat_idx_p1 in 2..LEN+2: fetch t_buf[1..LEN+1] and fold previous word
+            lat_act_p2  <= LA_WORD;
+            lat_word_p2 <= t_buf[s_core][BUF_IDX_W'(lat_idx_p1 - 8'd1)];
+            lat_crc_p2  <= crc_step32(tx_crc, sent_word);
+          end else if ({3'b0, lat_idx_p1} == s_total_q) begin
+            // lat_idx_p1 == LEN+3: fold final word (t_buf[LEN+1]) for CRC word
+            lat_act_p2 <= LA_CRC;
+            lat_crc_p2 <= crc_step32(tx_crc, sent_word);
           end else begin
-            // lat_idx_i == LEN+4 (s_total+1): CRC word latched; send complete
-            xc_word           <= 32'h0;
-            t_sending[s_core] <= 1'b0;
-            t_cnt[s_core]     <= '0;
-            rd_done           <= 1'b1;
+            // lat_idx_p1 == LEN+4 (s_total_q+1): CRC word latched; send complete
+            lat_act_p2 <= LA_DONE;
           end
+        end
+
+        if (lat_p2 && op_active && (op == OP_READ) && !rd_done) begin
+          case (lat_act_p2)
+            LA_NULL: begin
+              xc_word <= 32'h0;
+            end
+            LA_WORD: begin
+              xc_word   <= lat_word_p2;
+              tx_crc    <= lat_crc_p2;
+              sent_word <= lat_word_p2;
+            end
+            LA_CRC: begin
+              xc_word <= {lat_crc_p2, 16'h0};
+            end
+            LA_DONE: begin
+              xc_word           <= 32'h0;
+              t_sending[s_core] <= 1'b0;
+              t_cnt[s_core]     <= '0;
+              rd_done           <= 1'b1;
+            end
+          endcase
         end
       end
 

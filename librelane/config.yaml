@@ -136,12 +136,11 @@ TECH_LEFS:
 SYNTH_SHARE_RESOURCES: false
 SYNTH_STRATEGY: DELAY 4
 
-# Drop blanket 0.2pF [current_design] cap so OpenSTA/OpenROAD use each cell's
-# real 3.3V Liberty max_capacitance (eliminates 141 fake IO pad & ~1900 buf_8/clkbuf
-# cap violations and frees ~1.6% DPL utilization). Tighten MAX_TRANSITION_CONSTRAINT
-# to 2.5ns with 20% pre-GPL and post-GRT slew margin (2.0ns target) so high-cap
-# critical nets are split by slew before DRT/OpenRCX without throttling clkbuf_16/buf_8.
-MAX_CAPACITANCE_CONSTRAINT: null
+# Hard 0.35pF cap + 2.5ns slew (with 20% pre-GPL / post-GRT slew margin and 10%
+# post-GRT cap margin): 5.3x fewer internal cap violators than PDK's 0.20pF default
+# (505 vs 2,688) so post-GRT design repair fits inside the ~81% DPL budget while
+# splitting >0.35pF critical nets (_170549_/Q 0.375pF, _120330_/Z 0.591pF) pre-DRT.
+MAX_CAPACITANCE_CONSTRAINT: 0.35
 MAX_TRANSITION_CONSTRAINT: 2.5
 
 # Repeater insertion on die-span nets: 2000um breaks die-span nets while keeping

@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: © 2025-2026 Murali Andoorveedu
 # SPDX-License-Identifier: Apache-2.0
-"""Prepare a flat post-PnR OpenSTA SDF for Icarus Verilog -gspecify GLS.
+"""Prepare a flat post-PnR OpenSTA SDF (and temp NL) for Icarus -gspecify GLS.
 
-- Switches (DIVIDER .) -> (DIVIDER /) so flat escaped instance names containing
-  literal dots (e.g. clkbuf_leaf_*_i_chip_core.clk_cpu_regs) resolve inside dut
-  rather than as nested scopes.
-- Keeps clock-tree buffers, ICG, and TDM phase FFs (~830 cells) so Icarus VPI
+- Keeps clock-tree buffers, ICG, and TDM phase FFs (~840 cells) so Icarus VPI
   annotation finishes in <1s with zero SDF parse aborts (Icarus rejects bit-
-  selected IOPATH Q[0] on SRAM macros and IO pads have specify stripped), while
-  retaining real post-CTS clock skew, clk_PAD->clk_cpu skew, and ICG delays.
+  selected IOPATH Q[0] on SRAM macros and IO pads have specify stripped).
+- Sanitizes escaped instance names containing dots/brackets (e.g.
+  `\\clkbuf_leaf_0_i_chip_core.clk_cpu_regs `) to plain identifiers in both the
+  filtered SDF and a temporary netlist copy so Icarus resolves every clk_cpu,
+  ICG, and TDM instance with zero SDF ERRORs.
 """
+import re
 import sys
 
 KEEP = (
@@ -19,10 +20,16 @@ KEEP = (
 )
 
 
+def clean_name(raw):
+    s = raw.replace(r"\.", ".").replace(r"\[", "[").replace(r"\]", "]")
+    return re.sub(r"[.\[\]]", "_", s)
+
+
 def main():
-    if len(sys.argv) != 3:
-        sys.exit("usage: prep_gls_sdf.py <in.sdf> <out.sdf>")
+    if len(sys.argv) not in (3, 5):
+        sys.exit("usage: prep_gls_sdf.py <in.sdf> <out.sdf> [<in.nl.v> <out.nl.v>]")
     src, dst = sys.argv[1], sys.argv[2]
+    sanitize = (len(sys.argv) == 5)
     kept = 0
     with open(src) as fi, open(dst, "w") as fo:
         in_cell = False
@@ -52,12 +59,28 @@ def main():
                                 if b == "  )\n":
                                     skip_tc = False
                                 continue
+                            if sanitize and "(INSTANCE " in b:
+                                b = re.sub(
+                                    r"\(INSTANCE ([^)]+)\)",
+                                    lambda m: f"(INSTANCE {clean_name(m.group(1))})",
+                                    b,
+                                )
                             fo.write(b)
                         kept += 1
                     in_cell = False
                     buf = []
                 continue
             fo.write(line)
+    if sanitize:
+        nl_in, nl_out = sys.argv[3], sys.argv[4]
+        nl = open(nl_in).read()
+        def fix_inst(m):
+            cell, name = m.group(1), m.group(2)
+            if any(k in name for k in KEEP):
+                return f"{cell} {clean_name(name)} ("
+            return m.group(0)
+        nl2 = re.sub(r"^(\s*gf180mcu\S+\s+)\\(\S+)\s+\(", fix_inst, nl, flags=re.M)
+        open(nl_out, "w").write(nl2)
     print(f"prep_gls_sdf: kept {kept} clock-tree/ICG/TDM cells -> {dst}")
 
 

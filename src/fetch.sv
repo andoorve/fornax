@@ -69,7 +69,9 @@ module fetch (
   logic        inst_latch_en;
   logic        rewind;
   logic [31:0] want;  // PC of the next word fetch needs to latch
-  logic [31:0] want_next;
+  logic [31:0] want_next_nobr;
+  logic        aligned_nobr;
+  logic        aligned_br;
   logic        vld_next;
   (* keep *) logic [31:0] imem_addr_nobr;
   (* keep *) logic [31:0] pc_nobr;
@@ -86,15 +88,17 @@ module fetch (
   // branch_taken guards the latch: on the redirect cycle the pipe still
   // offers the pre-redirect stream's next word (the fall-through), which the
   // decoded branch abandons — taking it would label the wrong instruction.
-  assign inst_latch_en = imem_ready && can_accept && aligned_r && !branch_taken;
-  assign want_next     = branch_taken ? branch_target :
-                         inst_latch_en ? (want + 32'd4) : want;
-  assign vld_next      = !branch_taken && (inst_latch_en || (vld_r && stall));
+  assign inst_latch_en  = imem_ready && can_accept && aligned_r && !branch_taken;
+  assign want_next_nobr = (imem_ready && can_accept && aligned_r) ? (want + 32'd4) : want;
+  assign aligned_nobr   = (imem_addr_r == want_next_nobr);
+  assign aligned_br     = (imem_addr_r == branch_target);
+  assign vld_next       = !branch_taken && (inst_latch_en || (vld_r && stall));
 
   // Bus park: when the consumer stalls or the pipe is not delivering, park
   // the bus at `want` so the needed word is first in line at un-stall (no-op
-  // if already there). The aligned qualifier only skips redundant parks.
-  assign rewind = aligned_r && !branch_taken && (imem_addr_r != want) &&
+  // if already there). Only consumed when !branch_taken (via imem_addr_nobr),
+  // so keeping branch_taken out of rewind keeps imem_addr_nobr off the branch cone.
+  assign rewind = aligned_r && (imem_addr_r != want) &&
                   ((vld_r && stall) || !imem_ready);
 
   // Pre-compute non-branch next-state values so late-arriving branch_taken
@@ -127,7 +131,7 @@ module fetch (
       imem_addr_r <= branch_taken ? branch_target : imem_addr_nobr;
       pc_r        <= branch_taken ? branch_target : pc_nobr;
       vld_r       <= vld_next;
-      aligned_r   <= (imem_addr_r == want_next);
+      aligned_r   <= branch_taken ? aligned_br : aligned_nobr;
     end
   end
 

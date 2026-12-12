@@ -138,14 +138,12 @@ module backend (
       .busy   (fpu_busy)
   );
 
-  // Branch condition resolved through the ALU:
-  //   BEQ/BNE: ctrl=SUB,    eq = (rs1-rs2)==0
-  //   BLT/BGE: ctrl=SLT,    result[0] = signed lt
-  //   BLTU/BGEU: ctrl=SLTU, result[0] = unsigned lt
+  // Branch condition: direct rd1==rd2 for BEQ/BNE (bypasses ALU subtract +
+  // 16:1 result mux); BLT/BGE/BLTU/BGEU keep sharing ALU's SLT/SLTU output.
   logic br_cond_true;
 
   logic br_eq;
-  assign br_eq = (alu_result == 32'b0);  // only meaningful when ctrl==SUB
+  assign br_eq = (rd1 == rd2);
 
   always_comb begin
     case (funct3)

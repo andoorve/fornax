@@ -153,6 +153,8 @@ module datapath #(
   logic [NUM_CORES-1:0] halted_next;
   logic [NUM_CORES-1:0] core_br_taken;
   logic [NUM_CORES-1:0] eff_br_taken;
+  logic [31:0]          fall_pc          [0:NUM_CORES-1];
+  logic [NUM_CORES-1:0] fall_park;
   logic [31:0]          eff_next_pc      [0:NUM_CORES-1];
   logic [NUM_CORES-1:0] cohort_release;
   logic [NUM_CORES-1:0] releasing_live;
@@ -160,7 +162,9 @@ module datapath #(
   logic [NUM_CORES*NUM_CORES-1:0] next_mask;
   logic [NUM_CORES-1:0] cross_join;
   logic [NUM_CORES*NUM_CORES-1:0] pair_match;
-  logic [NUM_CORES-1:0] fbt_or;
+  logic [NUM_CORES*NUM_CORES-1:0] fall_pair_ok;
+  logic [NUM_CORES*NUM_CORES-1:0] fall_join_pair;
+  logic [NUM_CORES-1:0] fall_join;
   logic [NUM_CORES*NUM_CORES-1:0] pair_new;
   logic [NUM_CORES-1:0] fetch_stall;
   logic [NUM_CORES-1:0] fetch_br_taken;
@@ -550,7 +554,9 @@ module datapath #(
       // A waiting lane already retired its (is_mem, br_taken=0) instruction;
       // its join PC is the fall-through.
       assign eff_br_taken[gc]      = !lane_done_q[gc] && core_br_taken[gc];
-      assign eff_next_pc[gc]       = eff_br_taken[gc] ? branch_target[gc] : (pc[gc] + 32'd4);
+      assign fall_pc[gc]           = pc[gc] + 32'd4;
+      assign fall_park[gc]         = (imem_addr[gc] == fall_pc[gc]);
+      assign eff_next_pc[gc]       = eff_br_taken[gc] ? branch_target[gc] : fall_pc[gc];
       // Collective bypass: coll_ready is software-bounded (the group
       // completes only when every lane in its effective mask arrives, and
       // masked lanes may sit in other cohorts), so waiting on it from inside
@@ -564,8 +570,9 @@ module datapath #(
                                      (lane_done_q[gc] || lane_complete_now[gc]) && !halted_next[gc];
       assign fetch_stall[gc]       = !cohort_release[gc];
       assign fetch_br_target[gc]   = eff_next_pc[gc];
-      assign fbt_or[gc]            = eff_br_taken[gc] || cross_join[gc];
-      assign fetch_br_taken[gc]    = cohort_release[gc] && fbt_or[gc];
+      // Redirect depends only on own branch or fall-through cross-join (a taken
+      // branch already redirects, so taken-branch joins cannot alter redirect).
+      assign fetch_br_taken[gc]    = cohort_release[gc] && (eff_br_taken[gc] || fall_join[gc]);
       assign icache_flush_bus[gc]  = icache_flush[gc];
     end
     // Next-cohort partition over the releasing lanes. Same-cohort mates merge
@@ -577,6 +584,14 @@ module datapath #(
     // branch redirect.
     for (gc = 0; gc < NUM_CORES; gc++) begin : gen_pair_a
       for (gk = 0; gk < NUM_CORES; gk++) begin : gen_pair_b
+        // Precomputed fall-through pair geometry (depends only on registered
+        // pc/imem_addr/cohort_mask_q, off the branch-resolution critical path).
+        assign fall_pair_ok[gc*NUM_CORES + gk] = (gc != gk) && !cohort_mask_q[gc*NUM_CORES + gk] &&
+                                    (fall_pc[gk] == fall_pc[gc]) &&
+                                    (fall_park[gc] == fall_park[gk]);
+        assign fall_join_pair[gc*NUM_CORES + gk] = fall_pair_ok[gc*NUM_CORES + gk] &&
+                                    releasing_live[gc] && releasing_live[gk] &&
+                                    !eff_br_taken[gc] && !eff_br_taken[gk];
         assign pair_match[gc*NUM_CORES + gk] = (gc != gk) && releasing_live[gc] && releasing_live[gk] &&
                                     (eff_next_pc[gk] == eff_next_pc[gc]) &&
                                     (eff_br_taken[gk] == eff_br_taken[gc]) &&
@@ -589,6 +604,7 @@ module datapath #(
                    releasing_live[gc] ? (({{(NUM_CORES-1){1'b0}},1'b1} << gc)
                                         | pair_match[gc*NUM_CORES +: NUM_CORES]) : '0;
       assign cross_join[gc] = |pair_new[gc*NUM_CORES +: NUM_CORES];
+      assign fall_join[gc]  = |fall_join_pair[gc*NUM_CORES +: NUM_CORES];
     end
   endgenerate
 

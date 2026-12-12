@@ -8,10 +8,8 @@
 module register_file (
     input  logic        clk,
     input  logic        we,
-    input  logic [ 1:0] A1_hi,
-    input  logic [ 1:0] A2_hi,
-    input  logic [11:0] A1_lo_rep,
-    input  logic [11:0] A2_lo_rep,
+    input  logic [19:0] A1_rep,
+    input  logic [19:0] A2_rep,
     input  logic [ 4:0] A3,
     input  logic [31:0] wd,
     output logic [31:0] rd1,
@@ -29,8 +27,8 @@ module register_file (
   generate
     for (s = 0; s < 4; s++) begin : gen_slice
       logic [4:0] a1_s, a2_s;
-      assign a1_s = {A1_hi, A1_lo_rep[s*3 +: 3]};
-      assign a2_s = {A2_hi, A2_lo_rep[s*3 +: 3]};
+      assign a1_s = A1_rep[s*5 +: 5];
+      assign a2_s = A2_rep[s*5 +: 5];
       assign rd1[s*8 +: 8] = (a1_s != 5'd0) ? registers[a1_s][s*8 +: 8] : 8'b0;
       assign rd2[s*8 +: 8] = (a2_s != 5'd0) ? registers[a2_s][s*8 +: 8] : 8'b0;
     end

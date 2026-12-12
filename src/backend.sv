@@ -12,8 +12,8 @@ module backend (
 
     // From fetch
     input logic [31:0] inst,
-    input logic [11:0] rf_rs1_lo,
-    input logic [11:0] rf_rs2_lo,
+    input logic [19:0] rf_rs1_rep,
+    input logic [19:0] rf_rs2_rep,
     input logic [31:0] pc,
 
     // From ctlpath
@@ -98,16 +98,14 @@ module backend (
   logic [31:0] wb_data;
 
   register_file u_regfile (
-      .clk      (clk),
-      .we       (reg_wen),
-      .A1_hi    (reg_s1[4:3]),
-      .A2_hi    (reg_s2[4:3]),
-      .A1_lo_rep(rf_rs1_lo),
-      .A2_lo_rep(rf_rs2_lo),
-      .A3       (reg_d),
-      .wd       (wb_data),
-      .rd1      (rd1),
-      .rd2      (rd2)
+      .clk   (clk),
+      .we    (reg_wen),
+      .A1_rep(rf_rs1_rep),
+      .A2_rep(rf_rs2_rep),
+      .A3    (reg_d),
+      .wd    (wb_data),
+      .rd1   (rd1),
+      .rd2   (rd2)
   );
 
   logic [31:0] alu_a;

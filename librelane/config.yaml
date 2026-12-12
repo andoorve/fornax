@@ -137,20 +137,19 @@ SYNTH_SHARE_RESOURCES: false
 SYNTH_STRATEGY: DELAY 4
 
 # Drop blanket 0.2pF [current_design] cap so OpenSTA/OpenROAD use each cell's
-# real 3.3V Liberty max_capacitance (nand2_1: 0.32pF, inv_2: 0.70pF, buf_4: 1.44pF,
-# buf_8: 2.88pF, clkbuf_16: 5.74pF, bi_24t/in_c pads: 30pF). Eliminates false IO pad
-# and buf_8/clkbuf cap violations and stops repair_design from over-buffering past
-# 81% DPL utilization. Keep MAX_TRANSITION_CONSTRAINT (3.0ns) active for slew.
+# real 3.3V Liberty max_capacitance (eliminates 141 fake IO pad & ~1900 buf_8/clkbuf
+# cap violations and frees ~1.6% DPL utilization). Tighten MAX_TRANSITION_CONSTRAINT
+# to 2.5ns with 20% pre-GPL and post-GRT slew margin (2.0ns target) so high-cap
+# critical nets are split by slew before DRT/OpenRCX without throttling clkbuf_16/buf_8.
 MAX_CAPACITANCE_CONSTRAINT: null
+MAX_TRANSITION_CONSTRAINT: 2.5
 
 # Repeater insertion on die-span nets: 2000um breaks die-span nets while keeping
-# post-GPL repair below 81% DPL utilization. With blanket 0.2pF cap removed,
-# post-GRT design repair (0% extra margin) upsizes weak post-GRT slew outliers
-# without over-buffering healthy buf_4/buf_8 nets.
+# post-GPL repair below 81% DPL utilization.
 DESIGN_REPAIR_MAX_WIRE_LENGTH: 2000
 GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH: 2000
-GRT_DESIGN_REPAIR_MAX_CAP_PCT: 0
-GRT_DESIGN_REPAIR_MAX_SLEW_PCT: 0
+GRT_DESIGN_REPAIR_MAX_CAP_PCT: 10
+GRT_DESIGN_REPAIR_MAX_SLEW_PCT: 20
 RUN_POST_GRT_DESIGN_REPAIR: true
 GRT_DESIGN_REPAIR_RUN_GRT: true
 

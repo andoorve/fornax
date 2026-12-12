@@ -160,7 +160,9 @@ module datapath #(
   logic [NUM_CORES-1:0] releasing_live;
   logic [NUM_CORES-1:0] releasing_any;
   logic [NUM_CORES*NUM_CORES-1:0] next_mask;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [NUM_CORES-1:0] cross_join;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [NUM_CORES*NUM_CORES-1:0] pair_match;
   logic [NUM_CORES*NUM_CORES-1:0] fall_pair_ok;
   logic [NUM_CORES*NUM_CORES-1:0] fall_join_pair;

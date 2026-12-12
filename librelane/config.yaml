@@ -93,10 +93,9 @@ IGNORE_DISCONNECTED_MODULES:
 # Clock
 CLOCK_PORT: clk_PAD
 CLOCK_NET: clk_pad/Y
-# 32 -> 34: max_tt mul_acc reg-reg loop was -2.26ns at 32ns (32.5MHz clk_PAD
-# per SIGNOFF_PLAN precheck target); 34ns closes it with margin. SS corner
-# (-67ns) stays open regardless — RSZ_CORNERS already excludes it.
-CLOCK_PERIOD: 32
+# Target 40 MHz clk_PAD (25ns) / 20 MHz clk_cpu (50ns) across TT+FF corners.
+# SS corner stays excluded from RSZ_CORNERS (3.0V/125C thick-oxide library).
+CLOCK_PERIOD: 25
 
 # 3.3V Timing Corners & Liberty Models (for 5V-capable mcu7t5v0 stdcells + 3.3V SRAMs)
 VDD_PIN_VOLTAGE: 3.30

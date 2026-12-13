@@ -97,3 +97,13 @@ Because `op_is_net` is qualified by `!req_scratchpad`, a scratchpad access whose
   2. **Scratchpad 0-gap back-to-back `SWS → LWS`:** Verifies exact **1-cycle store** and **3-cycle load** latency at the real writeback `posedge clk` on both Port 0 and Port 1, port isolation, and `LBS`/`LBUS`/`LHS`/`LHUS`/`SBS`/`SHS`.
   3. **Concurrent cross-port TDM stress:** Port 0 streams `SWS` every single cycle while Port 1 executes `LWS` (and vice versa).
   4. **`sdram_is_net` decode:** Verifies `1` for `0xF000_0020` non-SP load, `0` for normal SDRAM load, and `0` for `0xF000_0020` scratchpad load.
+
+---
+
+## 5. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_datapath.gen_core[0].u_lsu.*`:
+
+- **1-cycle SMEM store & 3-cycle b2b load (`362.14 – 363.59 µs`):** `sws x3, 32(x0)` asserts `sp_store_1cyc = 1` at `362.19 µs` without leaving `S_IDLE (0)`. The immediately following `lws x8, 32(x0)` steps `state: 0 → 3 (S_SPWAIT) → 2 (S_RESP) → 0` (`362.34 – 362.44 µs`). Repeat for `sbs` (`363.19 µs`) + `lbus` (`363.34 – 363.44 µs`, unsigned byte-2 extract `0x0000_00A0`).
+- **SDRAM path (`370.04 – 382.09 µs`):** `sw`/`lw` to `0x400..0x1000` hold `state = 1 (S_MEM)` with `sdram_is_net = 0` until the 5-port arbiter returns `sdram_ready`.
+- **NET MMIO diversion (`382.14 – 391.14 µs`):** `lw`/`sw` to `0xF000_0000` (`NET_ID` / `NET_TX_DATA`) enter `S_MEM` with `sdram_is_net = 1`, routing into `u_datapath.net_req_valid` instead of SDRAM.

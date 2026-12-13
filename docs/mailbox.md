@@ -109,3 +109,13 @@ Because `host_spi_slave` needs `tx_data_o` immediately at `byte8_i` (bit 7), `ma
   - Test 14: Full `RUN`/`HALT`/`DONE` matrix — verifies `WRITE`/`READ`/`RUN`/`HALT` all return `ERR_RUN` (`0x06`) while `CORES_RUN` without `DONE`, and that `WRITE`/`READ` stay rejected even when `DONE=1` until `CMD_HALT` completes.
   - Tests 15a–15k: Stalled-SDRAM FIFO fill/drain (`sd_lat=20`), **exact same-cycle `fifo_push && fifo_pop` race** (`saw_push_pop == 1` asserted!), `ERR_FIFO` overflow (10 words while stalled), `NOP` abort with queued FIFO entries (no stale replay on next `WRITE`), premature `S_R_PRIME` read (`ERR_DIR`), `REG_NETCFG`/`REG_NETCTL` 1-cycle sideband pulses, `miso_oe` discipline, overlong 56-clock frame, fast detuned async `sclk` phase sweep, back-to-back fast `CMD_READ` prefetch overlap (`sd_lat=25`), and empty `cs_n` / aborted-read recovery.
 - **`tb/chip_e2e_tb.sv` & `tb/chip_gls_tb.sv`:** Full host boot, program write + readback verification, `CMD_RUN`, `STATUS.DONE` polling, `CMD_HALT`, result readback, and multi-program back-to-back runs (`make e2e-stress`).
+
+---
+
+## 6. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.g_hostif.u_mailbox.*`:
+
+- **Program load via FIFO (`214.91 – 340.31 µs`):** `state` enters `1 (S_WRITE)`; watch `fifo_push` / `fifo_pop` / `fifo_cnt` absorb SDRAM latency & refreshes while streaming all 88 words of `tb/walkthrough.s` into Bank 0.
+- **SPI readback verify (`346.01 – 347.19 µs`, `352.51 – 353.69 µs`):** `state` steps `2 (S_R_PRIME) → 3 (S_READ) → 0` to prefetch and return `prog[0]` (`0x020000DB`) and `prog[87]` (`0x00000013`).
+- **`CMD_RUN` → `STATUS.DONE` → `CMD_HALT` → Result readback (`357.59 – 422.89 µs`):** `mb_core_rst_n` rises at `357.59 µs`, host polls `REG_STATUS` until `done_i = 1` (`412.31 µs`), drops `mb_core_rst_n` via `CMD_HALT` (`416.01 µs`), and runs `CMD_READ` (`421.71 – 422.89 µs`) to read back `0x00A0_1010`.

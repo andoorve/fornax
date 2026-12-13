@@ -115,3 +115,12 @@ mul_acc_q <= {mul_acc_q[39:0], 8'b0} + {{16{1'b0}}, ppi};
 - **`tb/backend_tb.sv`:** Verifies FPU integration through `decode` + `register_file` + `WB_SEL_FPU`.
 - **`tb/collective_tb.sv`:** Exercises the `ENABLE_MUL = 0` instance inside `collective.sv`.
 - **`tb/chip_e2e_tb.sv` (`tb/e2e_prog.s`):** Runs `fsub.s`, `fmin.s`, `flt.s`, `fcvt.w.s`, `fcvt.s.w`, `fmul.s`, and `fadd.s` on all 4 cores end-to-end.
+
+---
+
+## 5. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_datapath.gen_core[0].u_backend.u_fpu.*` alongside `gen_core[0].u_fetch.pc`:
+
+- **Single-cycle FP (`364.49 – 364.54 µs`):** At `pc = 0x05C` (`fmin.s`) and `0x060` (`flt.s`), `busy` stays `0` and results (`x15 = 0xC000_0000`, `x16 = 1`) write back in 1 `clk_cpu` cycle.
+- **Multi-cycle FP stalls (`365.19 – 366.54 µs`):** Watch `busy` assert and hold `ctlpath.stall` until `done` pulses for `fsub.s` (`365.24 µs`, 2 cyc → `x17 = 0xBF00_0000`), `fcvt.s.w` (`365.39 µs`, 2 cyc), `fmul.s` (`365.54 µs`, 5 cyc), `fadd.s` (`366.34 µs`, 2 cyc → `x19 = -0.5, 1.0, 2.5, 4.0`), and `fcvt.w.s` (`366.44 µs`, 2 cyc → `x20 = 0, 1, 2, 4`).

@@ -114,3 +114,12 @@ Because `we_d` is delayed by exactly 1 `clk_2x` cycle (matching the SRAM's 1-`cl
   - **Port address isolation:** writing `0x0BAD_C0DE` to P0 offset 16 and `0x1BAD_C0DE` to P1 offset 16, confirming neither corrupts the other.
   - **Cross-port write-during-read stress:** Port 0 streams `SWS` every single cycle for 8 cycles while Port 1 performs `LWS` to two different rows (and the reverse: Port 1 streams `SWS` while Port 0 performs `LWS`). Because `sram512x8m8wm1_wrapper.sv` injects `8'hXX` on write cycles, any bug in `we_d` or phase alignment immediately fails with `X` or stale data.
 - **`tb/chip_e2e_tb.sv` (`e2e_prog.s`):** Exercises 0-gap `SWS → LWS` and `SBS` on all 4 cores (both `SMEM0` and `SMEM1`) through real GF180 SRAM models in both RTL and post-PnR SDF GLS.
+
+---
+
+## 5. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_datapath.gen_smem[0].u_scratchpad.*` alongside `dut.clk`, `dut.clk_div_en`, and `dut.clk_cpu`:
+
+- **2× TDM interleaving (`362.14 – 363.59 µs`):** Because all 4 cores are lockstepped in one cohort (`0xFFFF`), Core 0 (Port 0) and Core 1 (Port 1) submit `sws`/`lws`/`sbs`/`lbus` on the **exact same `clk_cpu` cycle**. Watch `clk_div_en = 1` steer Core 0 (`addr0_q` → `{1'b0, addr}`) and `clk_div_en = 0` steer Core 1 (`addr1_q` → `{1'b1, addr}`) onto the single 2× 512×32 SRAM macro with zero stalls.
+- **Byte write mask & isolation (`363.19 – 363.59 µs`):** `sbs x9, 34(x0)` writes only byte lane 2 (`0xA0` on Core 0, `0xA1` on Core 1); the final `lws` returns `0x00A0_1010` on Core 0 and `0x00A1_1111` on Core 1 (`g_vcd_core[0..1].g_vcd_reg[8].x`).

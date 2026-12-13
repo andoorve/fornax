@@ -109,3 +109,14 @@ Gating `coll_ready` (and `SHUFFLE`/`SCATTER_B` output routing) on the **latched 
   - Staggered barrier arrival, mask mismatch isolation, and `is_coll` without `inst_vld` ignored.
   - **Non-associative `COLL_FADD` determinism regression:** inputs `(1e7, -1e7, 1.0, 1.0)` must produce `2.0` (`(1e7 - 1e7) + (1 + 1)`) identically whether all 4 arrive together, Core 3 arrives first, or Cores 1–2 arrive first.
 - **`tb/datapath_tb.sv` & `tb/chip_e2e_tb.sv`:** Full-cluster execution of integer and FP collectives across real cores and cohort lockstep.
+
+---
+
+## 6. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_datapath.u_collective.*` (plus `u_collective.u_coll_fpu.*`):
+
+- **Non-blocking `coll.core_id` (`358.44 µs`):** Completes immediately (`coll_ready = 4'b1111`), loading `0, 1, 2, 3` into `x1`.
+- **Staggered `coll.barrier` (`360.59 – 362.09 µs`):** Cores 0, 1, 2, 3 arrive on different cycles after `div_loop`; `coll_ready = 4'b1111` fires at `362.09 µs` once the 4th core arrives, writing `0xF` to `x7` and re-merging `cohort_mask_q` to `0xFFFF`.
+- **Integer reduction & ring shuffle (`366.59`, `367.54 µs`):** `coll.add` (`366.59 µs`) sums `0+1+2+3 = 6` (`x21`); `coll.shuffle` (`367.54 µs`) rotates `x3` around the 4-core ring (`x23 = 0x1111, 0x1212, 0x1313, 0x1010`).
+- **Deterministic `coll.fadd` tree (`369.34 – 369.99 µs`):** Watch `u_coll_fpu` step through the fixed `(c0 + c1) + (c2 + c3)` reduction on `(1e7, -1e7, 1.0, 1.0)`, releasing all 4 cores at `369.99 µs` with exact `2.0f` (`x26 = 0x4000_0000`).

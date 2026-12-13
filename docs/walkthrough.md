@@ -1,10 +1,52 @@
-# Fornax — End-to-End Walkthrough (`docs/walkthrough.md`)
+# Fornax — Interactive End-to-End Walkthrough (`docs/walkthrough.md`)
 
-Read this before diving into individual module docs. It explains the whole chip by tracing **five concrete flows** across modules using exact RTL signal names from `src/`.
+Read this before diving into individual module docs. It explains the whole chip by tracing **five concrete flows** across modules using exact RTL signal names from `src/`, paired with an **interactive waveform tour** of a single full-chip VCD (`tb/walkthrough.vcd`).
+
+Each module doc (`docs/*.md`) also has a **Waveform Tour** section pointing into this same `tb/walkthrough.vcd`, so you can generate the waveform once and jump straight to the exact timestamps for any block.
 
 ---
 
-## 1. The Whole Chip in 30 Seconds
+## 1. Generate the Shared E2E Waveform (`tb/walkthrough.vcd`)
+
+Run the dedicated 8-phase walkthrough program (`tb/walkthrough.s`) on the zero-force full-chip RTL testbench (`tb/chip_e2e_tb.sv` + `tb/chip_e2e_env.svh`) with real `sdram_ctrl`, 2× `W9825G6KH` SDR SDRAM models, async host SPI mailbox BFM, and the `switch/spi_mport.sv` CRC-16 network loopback:
+
+```bash
+make e2e PROG=tb/walkthrough.s PLUSARGS="+VCD=tb/walkthrough.vcd"
+```
+
+Open it in **Surfer** or **GTKWave**:
+
+```bash
+surfer tb/walkthrough.vcd
+# or: gtkwave tb/walkthrough.vcd
+```
+
+- **Vendor SDRAM note:** By default, `make e2e` uses the Apache-2.0 cycle-accurate behavioral `W9825G6KH` model (`tb/sdram_model.sv`, `-DT5CL2 -DSDRAM_HAS_TIMING_ERRORS`). If you have an unencrypted Winbond `W9825G6KH.v` + `Config-AC.v` placed in `tb/`, pass `SDRAM_MODEL=tb/W9825G6KH.v` to the same command — all cycle-by-cycle timestamps match.
+- **200 µs SDRAM power-up init:** By default, `$dumpoff` skips the 200 µs SDRAM power-up wait so the VCD stays small and starts right at `202.87 µs` (`STATUS.MEM_RDY == 1`). Pass `PLUSARGS="+VCD=tb/walkthrough.vcd +VCD_FULL"` if you also want to inspect the power-up `PRECHARGE ALL` / `AUTO-REFRESH` / `LMR` sequence.
+- **Inspecting registers:** Icarus omits unpacked register arrays from VCDs, so `chip_e2e_tb.sv` mirrors every core's `x1..x31` as scalar wires at `chip_e2e_tb.g_vcd_core[0..3].g_vcd_reg[1..31].x`.
+- **Root hierarchy:** All DUT signals live under `chip_e2e_tb.dut` (`chip_core`). Host/NET SPI + mailbox + NI live under `chip_e2e_tb.dut.g_hostif.*`; cores, I$, SMEM, and collectives live under `chip_e2e_tb.dut.u_datapath.*`.
+
+---
+
+## 2. Master Waveform Timeline (`tb/walkthrough.vcd`)
+
+Use this table as your interactive index. Jump to any window in Surfer/GTKWave, load the signals listed, and follow the linked module doc for the deep dive:
+
+| Window (µs) | Phase | What Happens | Module Waveform Tour |
+|---|---|---|---|
+| `202.87 – 357.59` | **0 · Boot & SPI Load** | `spi_mport` sends `OP_CFG` (`board=1, rank=5`); host enables `NETCTL=1`, streams 88 words of `tb/walkthrough.s` via `CMD_WRITE` into SDRAM Bank 0, verifies via `CMD_READ`, then sends `CMD_RUN` (`357.59 µs`) | [host_spi_slave.md](host_spi_slave.md), [mailbox.md](mailbox.md), [chip_core.md](chip_core.md) |
+| `357.59 – 360.34` | **1 · I$ Miss, 1-CPI ALU, JAL/JALR** | Cold 4-word I$ refill from Bank 0; `coll.core_id` + 1-CPI ALU ops (`0x004–0x010`) broadcast to all 4 cores; `jal`/`jalr`/`beq` demonstrate the 2-cycle redirect penalty | [fetch.md](fetch.md), [icache.md](icache.md), [backend.md](backend.md) |
+| `360.34 – 362.14` | **2 · Cohort Split & Barrier** | Divergent loop (`x6 = core_id + 1`) splits `cohort_mask_q` step-by-step (`0xffff → 0xeee1 → 0xcc21 → 0x8421`); `coll.barrier` (`362.09 µs`) rejoins all 4 back to `0xffff` | [datapath.md](datapath.md), [collective.md](collective.md) |
+| `362.14 – 363.59` | **3 · TDM Scratchpad** | 1-cycle `sws` (`sp_store_1cyc`), 0-gap back-to-back 3-cycle `lws` (`u_lsu.state: 0→3→2→0`), byte-masked `sbs`, unsigned byte `lbus`, and final `lws` (`0x00A0_1010 + c*0x0001_0101`) | [lsu.md](lsu.md), [scratchpad.md](scratchpad.md) |
+| `363.59 – 366.54` | **4 · Zfinx FPU** | Single-cycle `fmin.s`/`flt.s` (`364.49–364.54 µs`, `fpu.busy=0`) vs multi-cycle `fsub.s` (2 cyc), `fcvt.s.w` (2 cyc), `fmul.s` (5 cyc), `fadd.s` (2 cyc), `fcvt.w.s` (2 cyc) | [fpu.md](fpu.md) |
+| `366.54 – 370.04` | **5 · Collectives** | `coll.add` (`366.59 µs`, sum=6), `coll.shuffle` ring rotate (`367.54 µs`), and non-associative `coll.fadd` sequential FPU tree (`369.34–369.99 µs`, `(1e7 + -1e7) + (1 + 1) = 2.0f`) | [collective.md](collective.md) |
+| `370.04 – 382.09` | **6 · Bank-Striped SDRAM** | All 4 cores write private banks (`0x400`, row 1 miss → `ACTIVATE`+`WRITE`), hit open row (`0x404–0x40C`, `sw`+`lw`), then miss on row 4 (`0x1000` → `PRECHARGE`+`ACTIVATE`), interleaved with `AUTO-REFRESH` | [sdram_ctrl.md](sdram_ctrl.md), [datapath.md](datapath.md) |
+| `382.09 – 411.44` | **7 · Off-Chip NET Loopback** | All 4 read `NET_ID` (`0x0001_0005`); Core 0 pushes 4-word packet to `NET_TX_DATA` (`tx_pick_v=1` at `391.39 µs`); `spi_mport` reads (`394.11 µs`), checks CRC-16, reflects via `OP_WRITE` (`403.00 µs`); Core 3 pops (`408.64 µs`) → `0xCAFE_3333` | [net_ni.md](net_ni.md) |
+| `390.94 – 422.89` | **8 · FENCE.I, HALT & Readback** | Staggered `fence.i` I$ flushes (`390.94`, `395.69`, `411.44 µs`) and halts (`cores_halted: 0110 → 0111 → 1111`); `quiescent` (`412.24 µs`) → `cleanup_done_q` (`412.31 µs`) → host `CMD_HALT` (`416.01 µs`) → `CMD_READ` (`421.71–422.89 µs`) | [icache.md](icache.md), [chip_core.md](chip_core.md), [mailbox.md](mailbox.md) |
+
+---
+
+## 3. The Whole Chip in 30 Seconds
 
 **Fornax** is a **4-core RV32I + Zfinx FP cluster** (`chip_top` → `chip_core` → `datapath`) that shares almost everything expensive:
 
@@ -20,16 +62,16 @@ Everything splits into two synchronous clock domains derived from one external `
 
 | Domain | Clock | Modules | Reset |
 |---|---|---|---|
-| **2×** | `clk` | `sdram_ctrl`, `host_spi_slave` (clk side), `mailbox`, `net_spi_slave` (clk side), `net_ni`, TDM scratchpad SRAMs | `rst_n_sdram` (external `rst_n` only — survives HALT) |
+| **2×** | `clk` (40 MHz) | `sdram_ctrl`, `host_spi_slave` (clk side), `mailbox`, `net_spi_slave` (clk side), `net_ni`, TDM scratchpad SRAMs | `rst_n_sdram` (external `rst_n` only — survives HALT) |
 | **SPI** | `mb_sclk`, `spi_s_sclk` | `host_spi_slave` & `net_spi_slave` Mode-0 shift registers (2-FF toggle CDC to `clk`) | `rst_n_sdram` (async reset; sync frame-epoch toggle) |
-| **1×** | `clk_cpu` (ICG `icgtp_4` gated by toggling `clk_div_en`) | `datapath` (4 cores, `icache`, `collective`, arbiters) | `rst_n_datapath = rst_n_q1 & mb_core_rst_n` (held low until host sends `CMD_RUN`) |
+| **1×** | `clk_cpu` (20 MHz, ICG `icgtp_4` gated by `clk_div_en`) | `datapath` (4 cores, `icache`, `collective`, arbiters) | `rst_n_datapath = rst_n_q1 & mb_core_rst_n` (held low until host sends `CMD_RUN`) |
 
 **Crossing 1× → 2×:** `chip_core` registers 1× requests (`dp_mem_valid` → `req_valid_2x`, `dp_net_req_valid` → `net_req_valid_2x`) on `clk`.
 **Crossing 2× → 1×:** Responses stage *only* on the midpoint edge (`clk_div_en == 0`) into `ready_mid_q`/`dout_mid_q` (and `net_ready_mid_q`/`net_rdata_mid_q`) so they never change on an active `clk_cpu` edge (zero ICG hold-skew hazard), then latch into `dp_ready_1x`/`dp_dout_1x` on `clk_cpu`.
 
 ---
 
-## 2. Where Every Memory Access Goes
+## 4. Where Every Memory Access Goes
 
 A core has **three** disjoint data destinations, chosen by opcode and top address nibble:
 
@@ -47,46 +89,52 @@ A core has **three** disjoint data destinations, chosen by opcode and top addres
 
 ---
 
-## 3. Five End-to-End Traces
+## 5. Five End-to-End Traces (with Waveform Checkpoints)
 
 ### Trace 1: Boot & Program Load (Host → SDRAM → Cores Start)
 
 ```
 Host SPI pins (input_in[2:0], bidir[46])
-  → host_spi_slave (sclk / 2× clk) : Mode-0 48-bit frames (8b cmd + 8b dummy + 32b data), toggle CDC → byte8_i / frame_done_i
-  → mailbox   (2× clk)         : cores are held in reset (mb_core_rst_n = 0)
+  → g_hostif.u_host_spi_slave : Mode-0 48-bit frames (8b cmd + 8b dummy + 32b data), toggle CDC → byte8_i / frame_done_i
+  → g_hostif.u_mailbox        : cores held in reset (mb_core_rst_n = 0)
       • CMD_WRITE + DATA frames → queues words in 8-deep fifo_q → drives mb_sd_valid/addr/din
       • chip_core mux (mb_busy=1) routes mailbox directly to u_sdram_ctrl (no datapath conflict)
-      • Host writes program into Bank 0 and initial per-core data into Banks 0..3
-  → Host sends CMD_RUN (ARG0 = entry word addr)
-      • mailbox latches mb_entry_pc = ARG0 << 2 and raises mb_core_rst_n = 1
+  → Host sends CMD_RUN (ARG0 = entry word addr 0)
+      • mailbox latches mb_entry_pc = 0 and raises mb_core_rst_n = 1
   → chip_core releases rst_n_datapath → datapath syncs rst_n_1x → core_rst_n (same clk_cpu edge)
-  → All 4 fetch units exit reset at imem_addr_r = entry_pc with cohort_mask_q[c] = 4'b1111
+  → All 4 fetch units exit reset at imem_addr_r = 0 with cohort_mask_q = 16'hFFFF
 ```
+
+> **Verify in `tb/walkthrough.vcd` (`214.91 – 357.59 µs`):**
+> Add `dut.g_hostif.u_mailbox.state`, `dut.mb_busy`, `dut.mb_core_rst_n`, `dut.rst_n_datapath`.
+> 1. At **`214.91 µs`**, `u_mailbox.state` enters `1` (`S_WRITE`) and streams all 88 words of `tb/walkthrough.s` into SDRAM Bank 0 until `340.31 µs`.
+> 2. At **`346.01 µs`** and **`352.51 µs`**, `u_mailbox.state` steps `2 → 3 → 0` (`CMD_READ`) to verify `prog[0]` (`0x020000DB`) and `prog[87]` (`0x00000013`).
+> 3. At **`357.59 µs`**, `mb_core_rst_n` rises `0 → 1`, releasing `rst_n_datapath` on the next `clk` edge.
 
 ---
 
 ### Trace 2: Instruction Fetch, I$ Miss, and Broadcast to 4 Cores
 
 ```
-4× fetch (imem_addr[0..3] == entry_pc)
+4× fetch (imem_addr[0..3] == 0x000)
   → datapath broadcast arbiter:
       • leader_q (starts at 0) drives ic_addr = imem_addr[leader_q][25:0] into u_icache
       • addr_match_q[c] <= (imem_addr[c][25:0] == ic_addr) for every core c
   → u_icache misses (cold tag):
-      • ic_ready drops to 0; fetch rewinds/parks bus at `want`
-      • ic_ram_valid asserts with line-aligned ic_ram_addr
+      • ic_ready = 0; ic_ram_valid asserts with line-aligned ic_ram_addr = 0x000
   → datapath 5-port SDRAM arbiter (port 4 = IMiss):
       • grants port 4 with sdram_burst4_q = 1, bank = 2'b00
-      • streams 4 beats (arb_burst_cnt 0..3) across the 1:2 bridge:
-          dp_mem_valid → req_valid_2x → u_sdram_ctrl → ready_mid_q (clk_div_en==0) → dp_ready_1x
-      • each beat asserts ic_ram_ready; icache writes the 4 words into its SRAM line
-  → Next cycle: u_icache certifies word at ic_addr (ic_ready = 1, ic_dout = instruction)
+      • streams 4 beats across the 1:2 bridge into u_icache SRAM
+  → Next cycle: u_icache certifies word 0 (ic_ready = 1, ic_dout = 0x020000DB)
   → Broadcast: imem_ready[c] = ic_ready && !cores_halted[c] && addr_match_q[c]
-      • ALL 4 cores whose previous-cycle address matched latch inst_r simultaneously!
+      • ALL 4 cores latch inst_r simultaneously and stream 0x004..0x010 at 1 CPI!
 ```
 
-*Why this stays fast:* while cores stay at the same PC, `leader_q` rotates every 4 deliveries (`quantum_q == 3`), `ic_addr` never jumps, and all 4 cores sustain **1 instruction/core/cycle** off a single 1 KB I$.
+> **Verify in `tb/walkthrough.vcd` (`357.59 – 360.29 µs`):**
+> Add `u_datapath.leader_q`, `ic_addr`, `ic_ready`, `ic_ram_valid`, `gen_core[0].u_fetch.pc`, `gen_core[0].u_fetch.aligned_r`.
+> 1. Between **`357.6 – 358.4 µs`**, watch `ic_ram_valid=1` refill the first 4-word line (`0x000..0x00C`) from SDRAM Bank 0.
+> 2. At **`358.49 – 358.69 µs`**, `pc` advances `0x004 → 0x008 → 0x00C → 0x010` on consecutive 50 ns `clk_cpu` edges (**1 CPI** across all 4 cores!).
+> 3. At **`358.69 µs`** (`jal x4, sub_fn` at `0x010`), `aligned_r` drops for the 2-cycle redirect and `pc` lands on `sub_fn` (`0x01C`, `359.34 µs`), then returns via `jalr` (`0x020`) to `0x014` (`360.14 µs`).
 
 ---
 
@@ -94,71 +142,61 @@ Host SPI pins (input_in[2:0], bidir[46])
 
 On the cycle `fetch` presents a valid instruction (`inst_vld[c] == 1`):
 1. `datapath` gates execution once per instruction via `inst_vld_exec[c] = inst_vld[c] && !lane_done_q[c] && !cores_halted[c]`.
-2. `backend` decodes (`decode`), reads `register_file` (`rd1`, `rd2`), computes effective address `lsu_addr = alu_result` (`rs1 + imm`), and passes `lsu_wdata = rd2`.
+2. `backend` decodes (`decode`), reads `register_file`, computes `lsu_addr = alu_result`, and passes `lsu_wdata = rd2`.
 3. `ctlpath` asserts `lsu_req_valid = inst_vld_exec & is_mem` and holds `stall = 1` until `lsu_resp_valid` returns.
 
 From `u_lsu`, the transaction branches into one of three paths:
 
-- **Path A — Scratchpad (`is_scratchpad == 1`, `LWS`/`SWS`):**
-  - *Store (`SWS`):* `lsu` asserts `sp_store_1cyc` and `resp_valid = 1` **in `S_IDLE`** (1-cycle retire). `scratchpad` latches `addr0_q`/`addr1_q` on `clk_cpu`, then `sp_clk_div_en` steers Even core (`addr0_q`, `clk_div_en=1`) and Odd core (`addr1_q`, `clk_div_en=0`) onto the single 2×-clocked 512×32 SRAM (`{1'b0, sp_addr}` vs `{1'b1, sp_addr}`).
-  - *Load (`LWS`):* `lsu` steps `S_IDLE → S_SPWAIT → S_RESP` (3 `clk_cpu` cycles) while the request crosses the input pipeline register, runs in its 2× TDM slot, and lands in `rdata0_hold`/`rdata1_hold`. In `S_RESP`, `lsu` byte/halfword-extracts `sp_rdata` and pulses `resp_valid`.
+- **Path A — Scratchpad (`LWS`/`SWS`/`SBS`/`LBUS`):**
+  - *Store:* `lsu` asserts `sp_store_1cyc` and `resp_valid = 1` **in `S_IDLE`** (1-cycle retire). `scratchpad` TDM-steers Even core (`clk_div_en=1`) and Odd core (`clk_div_en=0`) onto one 2× 512×32 SRAM.
+  - *Load:* `lsu` steps `S_IDLE (0) → S_SPWAIT (3) → S_RESP (2) → S_IDLE (0)` (3 `clk_cpu` cycles).
+- **Path B — SDRAM (`LW`/`SW`, `addr[31:28] != 4'hF`):**
+  - `lsu` enters `S_MEM (1)` with `lsu_sdram_is_net = 0`. The 5-port arbiter maps Core `c` onto Bank `c[1:0]` and crosses the 1:2 bridge into `u_sdram_ctrl`.
+- **Path C — Off-Chip Network (`LW`/`SW`, `addr[31:28] == 4'hF`):**
+  - `lsu` enters `S_MEM (1)` with `op_is_net = 1`, diverting to the dedicated NET round-robin arbiter and 1:2 NET bridge into `g_hostif.u_net_ni`.
 
-- **Path B — SDRAM (`is_scratchpad == 0`, `addr[31:28] != 4'hF`):**
-  - `lsu` enters `S_MEM`, raising `lsu_sdram_valid[c]` with `lsu_sdram_is_net[c] = 0`.
-  - `datapath` maps port `c` onto bank `c[1:0]`. The 5-port arbiter prioritizes LSU ports (`0..3`) over IMiss (`4`), with an escape counter (`ESC_THRESH = 64`) so IMiss cannot starve.
-  - Request crosses the 1:2 bridge (`req_valid_2x` → `sdram_ctrl` → `ready_mid_q` → `dp_ready_1x`) and pulses `lsu_sdram_ready[c]`.
-  - `lsu` captures `rdata_q <= sdram_dout`, transitions to `S_RESP` (`resp_valid = 1`), `ctlpath` pulses `reg_wen` (`wb_sel = WB_SEL_MEM`), and drops `stall`.
-
-- **Path C — Off-Chip Network (`is_scratchpad == 0`, `addr[31:28] == 4'hF`):**
-  - `lsu` enters `S_MEM` with `op_is_net = 1`; `is_net[c]` diverts it **away from SDRAM** into the dedicated NET round-robin arbiter (`net_req_valid`, `net_req_core = net_g`, `net_req_addr = addr[4:2]`).
-  - Request crosses the 1:2 NET bridge (`net_req_valid_2x` → `u_net_ni` → `net_ready_mid_q` → `net_ready_1x`).
-  - Inside `net_ni`, `0x08` (`NET_TX_DATA`) pushes words into core `core_id`'s TX buffer (`2 + LEN` words queue it for the external SPI switch to `READ`), `0x0C` (`NET_RX_DATA`) pops from its RX queue, `0x04` reads `NET_STATUS`, and `0x00` reads `NET_ID`.
-  - `net_resp` pulses `lsu_sdram_ready[c]` → `S_RESP` → writeback.
-
-*Note on non-memory ops:* ALU, branch, jump, and single-cycle FP ops (`FSGNJ`/`FMIN`/`FCMP`) retire in **1 cycle** with no forwarding muxes needed (decode + execute + writeback all happen in one backend stage). Multi-cycle FP ops (`FADD`/`FMUL`/`FCVT`) simply hold `fpu_busy` → `ctlpath.stall = 1` until `fpu_done`.
+> **Verify all 3 paths in `tb/walkthrough.vcd`:**
+> - **Path A (SMEM, `362.14 – 363.59 µs`):** Watch `gen_core[0].u_lsu.sp_store_1cyc` pulse at **`362.19 µs`** (`sws`) and **`363.19 µs`** (`sbs`), immediately followed by `u_lsu.state` stepping `0 → 3 → 2 → 0` for the 0-gap back-to-back `lws` (`362.34–362.44 µs`) and `lbus` (`363.34–363.44 µs`). Check `g_vcd_core[0..3].g_vcd_reg[8].x` = `0x00A0_1010..0x00A3_1313`.
+> - **Path B (SDRAM, `370.04 – 382.09 µs`):** Watch `u_datapath.arb_grant_q` serve Cores 0..3 into Banks 0..3 (`u_sdram_ctrl.state`: row-1 miss `ACTIVATE`+`WRITE` at `370.04 µs`, row-1 hits at `372.09–376.99 µs`, row-4 `PRECHARGE`+`ACTIVATE` at `379.84 µs`).
+> - **Path C (NET MMIO, `382.14 – 409.00 µs`):** Watch `u_datapath.net_req_valid` serve `NET_ID` reads (`382.14 µs`), Core 0's 4 `NET_TX_DATA` writes (`384.59–390.84 µs` → `u_net_ni.tx_pick_v=1` at **`391.39 µs`**), `u_mport.cmd_read` (`394.11 µs`) + `cmd_write` (`403.00 µs`), and Core 3's `NET_RX_DATA` pops (`408.64 µs` → `x30 = 0xCAFE_3333`).
 
 ---
 
 ### Trace 4: Cohort Lockstep & Fast Collectives (`OP_COLL`)
 
-Because 4 cores share 1 I$, letting cores drift apart on asymmetric stalls (e.g., Core 0 hits an open SDRAM row, Core 1 misses) would thrash the fetch arbiter.
+Because 4 cores share 1 I$, letting cores drift apart on asymmetric stalls would thrash the fetch arbiter.
 
-- **Cohorts (`datapath.sv`, 20 FFs):** `cohort_mask_q[c]` lists cores locked to core `c`'s PC. When Core 0 finishes its instruction (`lane_complete_now[0] = 1`) while cohort mate Core 1 is still stalled, Core 0 sets `lane_done_q[0] = 1` (suppressing `inst_vld_exec[0]` so its instruction does not re-execute) and holds `fetch_stall[0] = 1`. Once all mates in `cohort_mask_q` finish, `cohort_release` fires and they advance together. If mates branch to different PCs, `next_mask` splits them into separate cohorts; if separate cohorts land on the same PC in compatible fetch phase, `pair_match` merges them back.
-- **Collectives (`collective.sv`, `OP_COLL = 7'h5B`):** Collectives *bypass* cohort wait (avoiding deadlock across cohorts). Each core presents `coll_op`, `coll_data = rd1`, and `coll_meta = rd2[5:0]` (`[3:0]` = participating mask, `0` = all 4). When every core in `coll_eff_mask` arrives, `collective` runs a 2-cycle shared reduction (or sequential FPU tree for `COLL_FADD`), drives `coll_rdata`, and pulses `coll_ready` to release the group — which then naturally re-merges into one cohort on `pc + 4`.
+- **Cohorts (`datapath.sv`, 20 FFs):** `cohort_mask_q[c]` lists cores locked to core `c`'s PC. When a core finishes early (`lane_complete_now = 1`), it sets `lane_done_q[c] = 1` and waits for its cohort mates. Divergent branches split `cohort_mask_q`; converging PCs merge it back.
+- **Collectives (`collective.sv`, `OP_COLL = 7'h5B`):** Collectives bypass cohort wait (avoiding cross-cohort deadlock). When every core in `coll_eff_mask` arrives, `u_collective` runs a 2-cycle integer op or sequential FPU tree (`coll.fadd`) and pulses `coll_ready` to release the group together.
+
+> **Verify in `tb/walkthrough.vcd`:**
+> Add `u_datapath.cohort_mask_q` (hex), `u_datapath.lane_done_q`, and `u_datapath.u_collective.coll_ready`.
+> 1. **Cohort split (`360.59 – 362.14 µs`):** Watch `cohort_mask_q` step `0xFFFF` (all 4 together) → **`0xEEE1`** (`360.59 µs`, Core 0 exits `div_loop`) → **`0xCC21`** (`361.54 µs`, Core 1 exits) → **`0x8421`** (`361.84 µs`, all 4 solo).
+> 2. **Barrier reconvergence (`362.09 µs`):** `u_collective.coll_ready` pulses `4'b1111`; one cycle later (`362.14 µs`), `cohort_mask_q` snaps back to **`0xFFFF`**.
+> 3. **Reductions (`366.59`, `367.54`, `369.99 µs`):** `coll_ready = 4'b1111` completes `coll.add` (`x21 = 6`), `coll.shuffle` (`x23 = 0x1111/1212/1313/1010`), and `coll.fadd` (`x26 = 0x4000_0000` = `2.0f`).
 
 ---
 
-### Trace 5: HALT, Quiescence, and Host Readback
+### Trace 5: `FENCE.I`, HALT, Quiescence, and Host Readback
 
 ```
+Core executes FENCE.I → u_icache.flush = 1 (clears valid0[63:0], forces fresh refill for HALT)
 Core executes HALT (0x0000_007B, OP_HALT)
-  → datapath sets halted_q[c] = 1:
-      • gates imem_ready[c] = 0 (fetch bus freezes, no new I$ misses)
-      • strips core c from every live peer's cohort_mask_q (live cores never stall on halted cores)
-  → Once all 4 cores halt AND arb_busy==0, net_busy==0, ic_ram_valid==0, lsu_sdram_valid==0:
+  → datapath sets cores_halted[c] = 1 (freezes fetch bus, strips core c from live peer cohorts)
+  → Once cores_halted == 4'b1111 AND all arbiters/LSUs/I$ idle:
       • datapath asserts quiescent (1×) → chip_core captures dp_done_2x (2×)
-  → chip_core waits for bridges_idle (both 1:2 bridges empty) → sets net_cleanup_q = 1
-  → u_net_ni drains in-flight packets and asserts net_quiescent
-  → cluster_done = start_cleanup && net_quiescent → feeds mailbox STATUS.DONE
-  → Host polls STATUS via SPI, sees DONE=1, sends CMD_HALT (drops mb_core_rst_n=0),
-    then issues CMD_READ frames to pull results out of SDRAM Banks 0..3.
+  → chip_core waits for 1:2 bridges idle → asserts net_cleanup_q → u_net_ni drains → cleanup_done_q = 1
+  → mailbox STATUS.DONE = 1 → Host sends CMD_HALT (mb_core_rst_n = 0) → Host CMD_READ pulls SDRAM results
 ```
+
+> **Verify in `tb/walkthrough.vcd` (`390.94 – 422.89 µs`):**
+> Add `u_icache.flush`, `u_datapath.cores_halted`, `u_datapath.quiescent`, `g_hostif.u_net_ni.cleanup_done_q`, `dut.mb_core_rst_n`, `g_hostif.u_mailbox.state`.
+> 1. **Staggered `fence.i` + `halt`:** Cores 1 & 2 flush (`390.94 µs`) and halt (`cores_halted = 4'b0110` at **`391.69 µs`**); Core 0 flushes (`395.69 µs`) and halts (`4'b0111` at **`396.54 µs`**); Core 3 finishes NET RX, flushes (`411.44 µs`), and halts (`4'b1111` at **`412.19 µs`**).
+> 2. **Clean shutdown:** `quiescent` rises at **`412.24 µs`**, `u_net_ni.cleanup_done_q` rises at **`412.31 µs`** (`STATUS.DONE = 1`).
+> 3. **Host handover:** Host sends `CMD_HALT` (`mb_core_rst_n → 0` at **`416.01 µs`**) and `CMD_READ` (`421.71 – 422.89 µs`) to read back `0x00A0_1010` from Bank 0 word `0x100`.
 
 ---
 
-## 4. Watch It Live in GTKWave (Fastest Way to Cement It)
+## 6. Next Steps
 
-Run the full-chip RTL testbench with VCD dumping enabled (it automatically skips the 200 µs SDRAM init wait):
-
-```bash
-make e2e PLUSARGS="+VCD=tb/e2e.vcd"
-gtkwave tb/e2e.vcd
-```
-
-Add these ~15 signals (grouped by trace) and step through one run — everything above maps 1:1 to what you'll see:
-
-1. **Clocks & Boot (`dut` = `chip_core`):** `clk`, `clk_div_en`, `clk_cpu`, `mb_core_rst_n`, `rst_n_datapath`, `mb_busy`
-2. **Fetch & Cohorts (`dut.u_datapath`):** `leader_q`, `ic_addr`, `ic_ready`, `ic_ram_valid`, `gen_core[0].u_fetch.pc`, `gen_core[0].u_fetch.inst`, `cohort_mask_q`, `lane_done_q`
-3. **Memory & Arbiters (`dut.u_datapath` + `dut`):** `arb_busy`, `arb_grant_q`, `sdram_valid`, `dp_mem_ready`, `net_busy`, `net_req_valid`, `quiescent` (per-core regs `x1..x31` are also exposed under `g_vcd_core[0..3].g_vcd_reg[1..31].x`)
-
-Once this clicks, jump into the module docs in [README.md](README.md) only for the specific block you're modifying.
+Keep `tb/walkthrough.vcd` open and jump to the **Waveform Tour** section at the bottom of any module doc in [README.md](README.md) to zoom into that block's internal FSMs and edge cases.

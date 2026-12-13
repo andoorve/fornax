@@ -99,3 +99,17 @@ When `quiesce_i` asserts and the core port is idle, `net_ni` clears all RX queue
   7. Bad-MAGIC and `LEN > MAXP` `OP_WRITE` rejection, `LINK_OK = 0` blocking, mid-frame aborted `OP_WRITE` atomicity, bad-LEN TX word 0 ignored, re-push word 0 restart, over-read desync/resync, `quiesce_i` cleanup, and **Test 17: empty `cs_n` pulse + 1-bit & 13-bit mid-word abort recovery** (verifying `c_frame_tog`/`fr_end_d` epoch resync).
 - **`tb/spi_mport_ni_tb.sv`:** Connects real `switch/spi_mport.sv` (switch-side SPI master) directly to `src/net_ni.sv` on detuned (`~48.8 MHz`) and slow (`20 MHz`) clocks across all 4 link ops, `LEN = 0/1/2/6`, RR, CRC-16, and `ENABLE` gating.
 - **`tb/chip_quiescence_tb.sv` & `tb/chip_e2e_tb.sv`:** Full-chip quiescence and live core-0-to-core-3 loopback over real `input[5:3]` + `bidir[47]` pads via `spi_mport.sv`.
+
+---
+
+## 7. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.g_hostif.u_net_ni.*`, `u_net_spi_slave.*`, and `chip_e2e_tb.u_mport.*`:
+
+- **Link bringup (`202.88 µs`):** `u_mport.cmd_cfg` sends `OP_CFG` (`link_ok=1, board=1, rank=5`); host writes `NETCTL = 1`. At `382.14 µs`, all 4 cores read `NET_ID` (`0x0001_0005`).
+- **TX push → Switch `OP_READ` → CRC-16 → Switch `OP_WRITE` → RX pop (`384.59 – 409.00 µs`):**
+  1. Core 0 writes 4 words (`hdr=0x8001_6002, src, 0xCAFE_1111, 0xCAFE_2222`) to `NET_TX_DATA` (`384.59 – 390.84 µs`); `tx_pick_v` rises at **`391.39 µs`**.
+  2. `u_mport.cmd_read` fires at **`394.11 µs`** to drain the packet and verify CRC-16 (`tx_crc`).
+  3. `u_mport.cmd_write` fires at **`403.00 µs`** to reflect the packet into Core 3's RX buffer.
+  4. Core 3 exits `rx_wait` and pops all 4 words from `NET_RX_DATA` at **`408.64 µs`**, computing `x30 = 0xCAFE_3333`.
+- **Quiescence cleanup (`412.24 – 412.31 µs`):** Once `datapath.quiescent = 1`, `u_net_ni` asserts `cleanup_done_q = 1` at `412.31 µs`.

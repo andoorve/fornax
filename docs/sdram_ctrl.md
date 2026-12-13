@@ -141,3 +141,16 @@ Addresses `0x00`–`0x0D` read/write all 7 timing counters (`tRP`, `tRCD`, `tMRD
   9. Checks `timing_errors == 0` across **all 8** SDRAM models (verifying every AC timing & JEDEC protocol rule).
 - **`formal/sdram_ctrl.sby`** (`make formal`): unbounded `abc pdr` (`prove_c0b0`, `prove_c7b3`) + depth-100 `bmc` proving JEDEC command timing (`tRP`/`tRCD`/`tRAS`/`tRC`/`tWR`/`tRFC`), bank-state legality, refresh cadence, and credit invariants.
 - **`tb/prog_sdram_tb.sv`, `tb/chip_e2e_tb.sv`, `tb/chip_gls_tb.sv`:** Full-chip runs against SDR SDRAM models (checking `timing_errors == 0`).
+
+---
+
+## 6. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_sdram_ctrl.*` alongside external pad wires `chip_e2e_tb.sdram_ba`, `sdram_addr`, `sdram_rasn`, `sdram_casn`, `sdram_wen`, `sdram_dq`:
+
+- **Bank-striped row miss → open-row hits → row change (`370.04 – 382.09 µs`):**
+  1. At `370.04 µs` (`sw x8, 0x400(x0)`), all 4 cores miss on row 1 in their private banks (`sdram_ba = 0..3`), issuing `ACTIVATE` + `WRITE` (`BL=2`, two 16-bit halfwords per 32-bit word).
+  2. Between `372.09 – 376.99 µs` (`0x404..0x40C`), row 1 stays open (keep-open policy), so subsequent `sw` and `lw` issue `WRITE`/`READ` directly with no `PRECHARGE`/`ACTIVATE`.
+  3. At `379.84 µs` (`sw x23, 0(x25)` at `0x1000` = row 4), watch `u_sdram_ctrl` issue `PRECHARGE` on row 1, wait `tRP`, `ACTIVATE` row 4, and `WRITE`.
+- **Periodic `AUTO-REFRESH` (`357.61`, `361.76`, `365.66`, `369.56`, `373.46 µs`…):** Watch `ref_credit` decrement `1 → 0` every `3.9 µs` (`156` cycles at 40 MHz) without violating any `W9825G6KH` AC timing checks.
+- *(Optional)* Pass `+VCD_FULL` to also view the 200 µs power-up `PRECHARGE ALL` + `AUTO-REFRESH` + `LMR` sequence.

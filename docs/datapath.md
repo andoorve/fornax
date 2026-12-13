@@ -208,3 +208,14 @@ esc_rank = {esc_wait_bus[idx*ESC_W +: ESC_W] >= ESC_THRESH, (idx != 3'd4)};
 - **`tb/arb_starve_tb.sv`:** Forces all 5 SDRAM arbiter ports valid forever (4 continuous LSU store storms + 1 IMiss read) for 3,000 cycles; proves every port gets grants, `esc_wait[4]` actually hits `64`, and no port ever waits longer than `ESC_THRESH + 32 = 96` cycles.
 - **`tb/prog_tb.sv` & `tb/prog_sdram_tb.sv`:** Generic 4-core assembly runners (`make run-prog`, `make run-prog-sdram`), including `tb/halt_quiesce.s` (`+EXPECT_HALT_PENDING`) testing halt-during-prefetch quiescence.
 - **`tb/chip_e2e_tb.sv`:** Runs `e2e_prog.s` plus `make e2e-stress` (`stress_hazards.s`, `stress_stagger_net.s`, `stress_smc_fencei.s`).
+
+---
+
+## 8. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_datapath.*`:
+
+- **4-core broadcast fetch (`358.44 – 358.69 µs`):** Watch `leader_q` drive `ic_addr` while `addr_match_q == 4'b1111` delivers each instruction to all 4 cores simultaneously.
+- **Cohort split & barrier merge (`360.59 – 362.14 µs`):** During `div_loop`, watch `cohort_mask_q` (display in hex) split `0xFFFF → 0xEEE1` (`360.59 µs`, Core 0 exits) → `0xCC21` (`361.54 µs`, Core 1 exits) → `0x8421` (`361.84 µs`, all 4 solo). At `362.09 µs`, `u_collective.coll_ready = 4'b1111` releases the barrier and `cohort_mask_q` snaps back to `0xFFFF` (`362.14 µs`).
+- **5-port SDRAM arbiter (`370.04 – 382.09 µs`):** Watch `arb_busy` and `arb_grant_q` round-robin across LSU ports `0..3` (and port `4` for I$ refills) as all 4 cores store to private banks `0..3`.
+- **Staggered halt & quiescence (`391.69 – 412.24 µs`):** `cores_halted` steps `4'b0110` (`391.69 µs`) → `4'b0111` (`396.54 µs`) → `4'b1111` (`412.19 µs`), immediately followed by `quiescent = 1` at `412.24 µs`.

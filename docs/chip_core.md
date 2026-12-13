@@ -199,3 +199,13 @@ Notice the subtle `net_cleanup_q` lifecycle:
 - **`formal/chip_core_bridges.sby`** (`make formal`): unbounded multiclock `abc pdr` proof of the 1:2 SDRAM/NET staging FFs, zero `mb_busy` cross-leak, and `cluster_done` quiescence safety.
 - **`tb/prog_sdram_tb.sv`** (`make run-prog-sdram PROG=tb/halt_quiesce.s PLUSARGS=+EXPECT_HALT_PENDING`):
   - Replicates `chip_core`'s 1:2 bridge and verifies that halting at the end of a cache line while a prefetched refill is in flight never asserts `DONE` early and hands SDRAM cleanly back to the host.
+
+---
+
+## 8. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.*`:
+
+- **Two-clock divider & ICG (`357.59 µs` onward):** Add `clk` (25 ns, 40 MHz), `clk_div_en`, and `clk_cpu` (50 ns, 20 MHz). Observe `clk_cpu` rising strictly on alternating `clk` edges when `clk_div_en = 1`, and `rst_n_datapath` releasing cleanly after `mb_core_rst_n = 1` (`357.59 µs`).
+- **Midpoint 2× → 1× staging (`370.04 – 372.50 µs`):** Watch `dp_mem_valid → req_valid_2x` launch into `u_sdram_ctrl`, and `ready_mid_q` / `dout_mid_q` update *only* when `clk_div_en == 0` so `dp_ready_1x` / `dp_dout_1x` have a full 25 ns setup/hold margin into `clk_cpu`.
+- **SDRAM mux handover & quiescence (`412.19 – 422.89 µs`):** Watch `u_datapath.quiescent = 1` (`412.24 µs`) → `g_hostif.u_net_ni.cleanup_done_q = 1` (`412.31 µs`) → `mb_core_rst_n = 0` (`416.01 µs`), after which `mb_busy = 1` hands `u_sdram_ctrl` back to `u_mailbox` for host `CMD_READ` (`421.71 µs`).

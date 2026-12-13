@@ -117,3 +117,12 @@ fpu #(.ENABLE_MUL(`FPU_ENABLE_MUL)) u_fpu (
   4. `OP_COLL` (`COLL_ADD`, `COLL_SCATTER_B`), verifying `coll_data`, `coll_meta`, `WB_SEL_COLL`, and `x0` write protection.
   5. All 6 branch conditions (`BEQ`, `BNE`, `BLT`, `BGE`, `BLTU`, `BGEU`) plus reserved `funct3 = 3'h2` not-taken check using negative (`0xDEAD_BEEF`) vs positive (`100`) operands.
   6. Zfinx FP execution through the real `u_fpu`: 1-cycle (`fsgnj`, `fmin`, `fmax`, `feq`, `flt`, `fle`, NaN propagation), 2-cycle (`fadd`, `fsub`, `fcvt.s.w`, `fcvt.w.s`), 5-cycle (`fmul` under `FPU_HW_MUL`), and back-to-back dependent `fadd` chains verifying the no-forwarding contract.
+
+---
+
+## 5. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_datapath.gen_core[0].u_backend.*` alongside the mirrored register wires `chip_e2e_tb.g_vcd_core[0..3].g_vcd_reg[1..31].x`:
+
+- **1-cycle decode + execute + writeback (`358.44 – 358.69 µs`):** Watch `x1` (`coll.core_id` = `0..3`), `x2` (`addi` = `0x10..0x13`), and `x3` (`slli` + `or` = `0x1010..0x1313`) update on consecutive `clk_cpu` edges with no forwarding stalls.
+- **Branch/jump link writeback (`358.69 – 360.14 µs`):** `jal x4, sub_fn` latches return address `0x0000_0014` into `x4` on all 4 cores; `sub_fn` computes `x5 = 0x11..0x14` and returns via `jalr`.

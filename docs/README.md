@@ -2,7 +2,7 @@
 
 This directory contains a deep-dive guide to every Verilog/SystemVerilog source file in `src/` — including block schematics, timing waveforms, exact RTL snippets, subtle design invariants, and how the testbenches in `tb/` verify each behavior.
 
-> **New to the chip?** Start with **[walkthrough.md](walkthrough.md)** — it traces 5 end-to-end flows (boot, I$ broadcast, scratchpad/SDRAM/NET loads, cohorts/collectives, HALT) across modules with exact RTL signal names before you dive into per-module docs.
+> **New to the chip?** Start with **[walkthrough.md](walkthrough.md)** — it generates one shared full-chip waveform (`tb/walkthrough.vcd` from `tb/walkthrough.s`), provides a master timestamp index across all 8 execution phases, and links into the **Waveform Tour** section at the bottom of each module doc below.
 
 ---
 

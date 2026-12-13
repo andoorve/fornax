@@ -131,3 +131,12 @@ On `branch_taken = 1`:
   9. Simultaneous `stall = 1` and `imem_ready = 0`.
   10. Back-to-back branches + `stall = 1` asserted during a bubble (`vld_r = 0`, must still latch `0x600`).
   11–13. Short-distance branch regressions: branch to `pc + 4` (beat already on bus), branch skipping 1 word (`pc + 8`, in-flight read), and branch skipping 2 words (`pc + 12`) — specifically catching edge cases that broke earlier `want_q` variants.
+
+---
+
+## 6. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_datapath.gen_core[0].u_fetch.*`:
+
+- **Cold boot & 1-CPI streaming (`358.44 – 358.69 µs`):** After the first I$ refill completes, `inst_vld` stays `1` and `pc` advances `0x000 → 0x004 → 0x008 → 0x00C → 0x010` on consecutive 50 ns `clk_cpu` edges with `aligned_r = 1`.
+- **2-cycle `JAL` / `JALR` redirect (`358.69 – 360.29 µs`):** At `pc = 0x010` (`jal x4, sub_fn`), watch `branch_taken = 1` redirect `imem_addr` to `0x01C`, drop `aligned_r` and `inst_vld` for the skew-1 bubble, then resume at `0x01C` (`359.34 µs`) and return via `jalr` (`0x020`) to `0x014` (`360.14 µs`).

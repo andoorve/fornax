@@ -128,3 +128,13 @@ If `FENCE.I` asserts `flush` while `S_MREQ` is mid-fill (even on exact beat 3!),
   - **Flush-during-refill (`4b`):** Injects `flush` on exact beat `0`, `1`, `2`, and `3` while backing RAM switches from `0xBAD0_xxxx` to `0xC0DE_xxxx`; verifies `fill_aborted_q` never lets stale `0xBAD0` data be certified and forces a clean 4-beat re-miss.
   - **Halt behavior (`5`):** `cpu_halted_i` suppresses new misses while letting an already-accepted refill finish cleanly.
 - **`tb/datapath_tb.sv` & `tb/stress_smc_fencei.s`:** Full self-modifying code + staggered `FENCE.I` through the broadcast arbiter.
+
+---
+
+## 6. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_datapath.u_icache.*`:
+
+- **Cold 4-word refill (`357.59 – 358.44 µs`):** On release of `rst_n_datapath`, `valid0` is `0`, so `cpu_addr_i = 0x000` misses, `ram_valid_o` asserts for a 4-beat SDRAM Bank 0 burst, and `cpu_ready_o` rises once word 0 is certified.
+- **1-CPI broadcast hits (`358.49 – 358.69 µs`):** `cpu_addr_i` streams `0x004..0x010` with `cpu_ready_o = 1` every `clk_cpu` cycle and `ram_valid_o = 0`.
+- **Staggered `FENCE.I` flushes (`390.94`, `395.69`, `411.44 µs`):** Watch `u_icache.flush` pulse as Cores 1–2, Core 0, and Core 3 each execute `fence.i` (`0x148`), clearing `valid0[63:0]` and forcing a fresh refill for `halt` (`0x14C`).

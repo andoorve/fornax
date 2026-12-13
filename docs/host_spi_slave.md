@@ -77,3 +77,12 @@ No flip-flop uses `cs_n_i` as an asynchronous reset:
   - **Back-to-back fast `CMD_READ` overlap (Test 15j):** Streams 3 consecutive `REG_DATA` reads against 25-cycle SDRAM latency with zero errors.
   - **Empty `cs_n` pulse, 1-bit abort, aborted mid-read & free-running `sclk` recovery (Tests 15k–15l):** Verifies `c_frame_tog`/`fr_end_d` immunity, zero `miso_oe_o` leaks, and free-running `sclk` write/read operation.
 - **`tb/chip_e2e_tb.sv` & `tb/chip_gls_tb.sv`:** Full host SPI boot and multi-program streaming over pads `input[2:0]` + `bidir[46]` at ~38.1 MHz `sclk` (40 MHz `clk`).
+
+---
+
+## 5. Waveform Tour (`tb/walkthrough.vcd`)
+
+Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.g_hostif.u_host_spi_slave.*` alongside external pins `chip_e2e_tb.mb_sclk`, `mb_mosi`, `mb_miso`, `mb_cs_n`:
+
+- **48-bit Mode-0 frame & toggle CDC (`214.91 µs` & `346.01 µs`):** Zoom into any SPI transaction during `CMD_WRITE` (`214.91 – 340.31 µs`) or `CMD_READ` (`346.01 µs`, `421.71 µs`). Watch `mb_cs_n = 0` shift `{RnW, addr[6:0], 8'h00, data[31:0]}` on detuned `~38.1 MHz` `mb_sclk`, pulse `byte8_o` after the command byte (triggering `tx_load_i` for read frames), and pulse `frame_done_o` cleanly in the 40 MHz `clk` domain.
+- **MISO tri-state discipline:** Verify `miso_oe_o` is `1` only during the 32-bit data phase of read frames (`RnW = 1`) and `0` on writes and idle gaps.

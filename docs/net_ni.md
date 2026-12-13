@@ -75,7 +75,10 @@ Mapped at `0xF000_0000 + (core_addr << 2)` via `datapath.sv`:
 | `3'd1` | `0x04` | `NET_STATUS` | R | `{8'b0, link_errs[7:0], 13'b0, link_ok, ~(t_queued[c]\|t_sending[c]), q_full[c]}` |
 | `3'd2` | `0x08` | `NET_TX_DATA` | W | Word 0 latches `LEN` (ignored if `> 6`); `1 + LEN` more pushes set `t_queued[c] = 1`. Re-pushing a MAGIC word 0 while queued (not sending) restarts the count. Pushes while `t_sending` are ignored. |
 | `3'd3` | `0x0C` | `NET_RX_DATA` | R | Pops `q_buf[c][q_len - q_rem]` and decrements `q_rem`; hitting `q_rem == 1` clears `q_full[c]`. Persistent counter: stopping mid-pop holds the slot occupied (backpressuring the switch via `~q_full`); over-reads wrap into the next packet until resynced. |
+| `3'd4` | `0x10` | `GPIO` | R/W | Bidirectional pad `bidir[43]` (Schmitt input, slow slew, PU when `OE=0`, reset `0` on external `rst_n`). Write: `bit 0 = OUT`, `bit 1 = OE`. Read: `{29'b0, IN, OE, OUT}` where `IN` is 2-FF synced in `chip_core`. Preserved across `quiesce_i`/`CMD_HALT`. |
 | `3'd6` | `0x18` | `NET_CTRL` | R | `{31'b0, net_enable}` (written only by host sideband `host_we && host_sel`; `0→1` clears `link_errs`). |
+
+`net_ni` also exports a registered switch hint `tx_rdy_o` (`tx_rdy_q <= |tx_elig`, `clk` domain) routed to `bidir[44]` (`net_tx_rdy`).
 
 **Quiescence (`quiesce_i` → `quiescent_o`):**
 ```systemverilog
@@ -89,7 +92,7 @@ When `quiesce_i` asserts and the core port is idle, `net_ni` clears all RX queue
 
 ## 6. Verification
 
-- **`tb/spi_net_engine_tb.sv`** (17 directed unit tests against a standard Mode-0 multi-mode switch BFM):
+- **`tb/spi_net_engine_tb.sv`** (18 directed unit tests against a standard Mode-0 multi-mode switch BFM):
   1. `OP_CFG` (`NET_ID`, `LINK_OK`, `LINK_ERRS`), `ENABLE = 0` gating TX/RX, `ENABLE 0→1` clearing `LINK_ERRS`.
   2. Full `OP_POLL` + `OP_READ` (`LEN = 0, 1, 2, 6`) + bit-exact CRC-16/CCITT-FALSE checks (plus known-answer vectors `"1234" → 0x5349`, `"12345678" → 0xA12B`, `0xDEADBEEFCAFEBABE → 0x07BA`).
   3. Multicast `OP_WRITE` (`mask = 4'b0011`), core pop & `RX_AVAIL` clearing.

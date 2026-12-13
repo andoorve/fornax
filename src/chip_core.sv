@@ -126,10 +126,15 @@ module chip_core #(
   wire        mux_burst4;
 
   // NET (v3, off-chip switch; NET_SWITCH_PLAN.md §2.1): inputs[3..5]
-  // (sclk, mosi, cs_n) + bidir[47] (miso) on North; bidir[45:43] spare on
-  // West. Present only in the SLOT_1X0P5 slot (same condition as SPI_EN).
-  wire spi_s_miso;
-  wire spi_s_miso_oe;
+  // (sclk, mosi, cs_n) + bidir[47] (miso) on North; bidir[45:43] on West:
+  // [43] = bidir GPIO (0xF000_0010), [44] = net_tx_rdy, [45] = clk_cpu_div2.
+  // Present only in the SLOT_1X0P5 slot (same condition as SPI_EN).
+  wire        spi_s_miso;
+  wire        spi_s_miso_oe;
+  wire        gpio_out;
+  wire        gpio_oe;
+  wire        net_tx_rdy;
+  logic       clk_cpu_div2_q;
   logic       net_ready_1x;
   logic [31:0] net_rdata_1x;
 
@@ -249,11 +254,13 @@ module chip_core #(
   always_ff @(posedge clk_cpu) begin
     rst_n_cpu <= rst_n_datapath;
     if (!rst_n_cpu) begin
-      dp_ready_1x <= 1'b0;
-      dp_dout_1x  <= 32'd0;
+      dp_ready_1x    <= 1'b0;
+      dp_dout_1x     <= 32'd0;
+      clk_cpu_div2_q <= 1'b0;
     end else begin
-      dp_ready_1x <= ready_mid_q;
-      dp_dout_1x  <= dout_mid_q;
+      dp_ready_1x    <= ready_mid_q;
+      dp_dout_1x     <= dout_mid_q;
+      clk_cpu_div2_q <= ~clk_cpu_div2_q;
     end
   end
 
@@ -486,6 +493,13 @@ module chip_core #(
       end
 
 `ifdef NET_RING_EN
+      // 2-FF CDC synchronizer for async bidir[43] GPIO input (keeps net_ni single-clock)
+      logic [1:0] gpio_in_sync;
+      always_ff @(posedge clk) begin
+        if (!rst_n_sdram) gpio_in_sync <= 2'b00;
+        else              gpio_in_sync <= {gpio_in_sync[0], bidir_in[43]};
+      end
+
       wire        ni_cs_active;
       wire        ni_fr_start;
       wire        ni_fr_end;
@@ -542,7 +556,11 @@ module chip_core #(
           .host_sel   (mb_net_sel),
           .host_wdata (mb_net_wdata),
           .cfg_rdata  (net_cfg_rdata),
-          .ctrl_rdata (net_ctrl_rdata)
+          .ctrl_rdata (net_ctrl_rdata),
+          .gpio_in_i  (gpio_in_sync[1]),
+          .gpio_out_o (gpio_out),
+          .gpio_oe_o  (gpio_oe),
+          .tx_rdy_o   (net_tx_rdy)
       );
 `else
       // No NI: NET-window accesses complete immediately with 0 (same
@@ -552,6 +570,9 @@ module chip_core #(
       assign nr_core_rdata  = 32'h0;
       assign spi_s_miso     = 1'b0;
       assign spi_s_miso_oe  = 1'b0;
+      assign gpio_out       = 1'b0;
+      assign gpio_oe        = 1'b0;
+      assign net_tx_rdy     = 1'b0;
       assign net_quiescent  = 1'b1;
       assign net_cfg_rdata  = 32'h0;
       assign net_ctrl_rdata = 32'h0;
@@ -588,10 +609,14 @@ module chip_core #(
       assign net_rdata_1x  = 32'h0;
       assign spi_s_miso    = 1'b0;
       assign spi_s_miso_oe = 1'b0;
+      assign gpio_out      = 1'b0;
+      assign gpio_oe       = 1'b0;
+      assign net_tx_rdy    = 1'b0;
       wire _unused_legacy  = &{1'b0, dp_net_req_valid, dp_net_req_core, dp_net_req_we,
                                dp_net_req_addr, dp_net_req_wdata, mb_sd_valid, mb_sd_addr,
                                mb_sd_din, mb_sd_wmask, mb_sd_burst4, mb_miso, mb_miso_oe,
-                               spi_s_miso, spi_s_miso_oe};
+                               spi_s_miso, spi_s_miso_oe, gpio_out, gpio_oe, net_tx_rdy,
+                               clk_cpu_div2_q};
     end
   endgenerate
 
@@ -616,7 +641,9 @@ module chip_core #(
   //   [38]    : sdram_clk
   //   [39]    : sdram_init_done
   //   [42:40] : sdram_cs_id[2:0]
-  //   [45:43] : spare inputs (West, PU, IE=0)
+  //   [43]    : bidir GPIO (0xF000_0010; West, Schmitt, slow slew, PU/IE=~oe)
+  //   [44]    : net_tx_rdy (West, registered output, slow slew)
+  //   [45]    : clk_cpu_div2 (West, diagnostic toggle output, slow slew)
   //   [46]    : mailbox spi_miso (North, tri-state, no pull, IE=0)
   //   [47]    : NET spi_s_miso   (North, tri-state, no pull, IE=0)
   assign sdram_dq_in = bidir_in[15:0];
@@ -644,6 +671,9 @@ module chip_core #(
         bidir_oe  = {{(NUM_BIDIR_PADS - 16) {1'b1}}, {16{sdram_dq_oe}}};
         bidir_out = NUM_BIDIR_PADS'({sdram_ctrl_pins, sdram_dq_out});
         bidir_pu  = '0;
+        bidir_cs  = '0;
+        bidir_sl  = '0;
+        bidir_ie  = {{(NUM_BIDIR_PADS - 16) {1'b0}}, {16{~sdram_dq_oe}}};
 
         // Dedicated SPI inputs on North (mode 0): PD on sclk/mosi (default),
         // PU on active-low cs_n (never drive PU and PD high together).
@@ -652,10 +682,22 @@ module chip_core #(
         input_pu[5] = 1'b1;         // NET spi_s_cs_n (active-low)
         input_pd[5] = 1'b0;
 
-        // Spare pads on West (disabled output/input, pulled up so pad never floats)
-        bidir_oe[45:43]  = 3'b000;
-        bidir_out[45:43] = 3'b000;
-        bidir_pu[45:43]  = 3'b111;
+        // Auxiliary West pads: [43] bidir GPIO, [44] net_tx_rdy, [45] clk_cpu_div2.
+        // Slow slew on [45:43] limits SSO noise onto adjacent sdram_cs_id[2:0].
+        bidir_oe[43]  = gpio_oe;
+        bidir_out[43] = gpio_out;
+        bidir_ie[43]  = ~gpio_oe;
+        bidir_pu[43]  = ~gpio_oe;
+        bidir_cs[43]  = 1'b1;       // Schmitt trigger input
+        bidir_sl[43]  = 1'b1;
+
+        bidir_oe[44]  = 1'b1;
+        bidir_out[44] = net_tx_rdy;
+        bidir_sl[44]  = 1'b1;
+
+        bidir_oe[45]  = 1'b1;
+        bidir_out[45] = clk_cpu_div2_q;
+        bidir_sl[45]  = 1'b1;
 
         // Mailbox SPI MISO on North (tri-state output, no pull)
         bidir_oe[46]  = mb_miso_oe;   // driven during read data phase
@@ -674,12 +716,12 @@ module chip_core #(
         bidir_out = NUM_BIDIR_PADS'({sdram_ctrl_pins, sdram_dq_out});
         /* verilator lint_on WIDTHTRUNC */
         bidir_pu  = '0;
+        bidir_cs  = '0;
+        bidir_sl  = '0;
+        bidir_ie  = {{(NUM_BIDIR_PADS - 16) {1'b0}}, {16{~sdram_dq_oe}}};
       end
     end
   endgenerate
-  assign bidir_cs = '0;
-  assign bidir_sl = '0;
-  assign bidir_ie = {{(NUM_BIDIR_PADS - 16) {1'b0}}, {16{~sdram_dq_oe}}};
   assign bidir_pd = '0;
 
   logic _unused_ok;

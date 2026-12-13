@@ -37,8 +37,13 @@
   assign input_pad[2] = mb_cs_n;
   wire   mb_miso      = bidir_pad[46];
 
-  // Spare inputs pulled high
-  assign bidir_pad[45:43] = 3'b111;
+  // Auxiliary West pads: [43] bidir GPIO (weak external pull-up so chip OE=1
+  // overrides cleanly in RTL and GLS), [44] net_tx_rdy, [45] clk_cpu_div2.
+  logic gpio_ext_drv = 1'b1;
+  assign (weak0, weak1) bidir_pad[43] = gpio_ext_drv;
+  wire   gpio_pad     = bidir_pad[43];
+  wire   net_tx_rdy   = bidir_pad[44];
+  wire   clk_cpu_div2 = bidir_pad[45];
 
   // SDRAM pins from chip pads
   wire [15:0] sdram_dq    = bidir_pad[15:0];
@@ -334,17 +339,29 @@
     end
   endtask
 
-  // Output pad X-monitor (active after reset settles)
-  logic xmon_en = 1'b0;
+  // Output pad X-monitor & auxiliary West pad monitors (active after reset settles)
+  logic   xmon_en = 1'b0;
   integer x_leaks = 0;
+  logic   aux_mon_en = 1'b0;
+  logic   tx_rdy_seen = 1'b0;
+  logic   gpio_low_seen = 1'b0;
+  integer clk_div2_edges = 0;
+  logic   clk_div2_prev = 1'b0;
   always @(posedge clk) begin
     if (xmon_en) begin
-      if (^bidir_pad[39:16] === 1'bx || ^bidir_pad[42:40] === 1'bx) begin
+      if (^bidir_pad[39:16] === 1'bx || ^bidir_pad[45:40] === 1'bx) begin
         if (x_leaks < 5)
-          $display("[FAIL] X-leak on SDRAM output pads @ %0t: [42:40]=%b [39:16]=%h",
-                   $time, bidir_pad[42:40], bidir_pad[39:16]);
+          $display("[FAIL] X-leak on output pads @ %0t: [45:40]=%b [39:16]=%h",
+                   $time, bidir_pad[45:40], bidir_pad[39:16]);
         x_leaks <= x_leaks + 1;
       end
+    end
+    clk_div2_prev <= clk_cpu_div2;
+    if (aux_mon_en) begin
+      if (net_tx_rdy === 1'b1) tx_rdy_seen <= 1'b1;
+      if (gpio_pad === 1'b0)   gpio_low_seen <= 1'b1;
+      if (clk_cpu_div2 === 1'b1 && clk_div2_prev === 1'b0)
+        clk_div2_edges <= clk_div2_edges + 1;
     end
   end
 
@@ -611,8 +628,16 @@
       end
       chk("spi_mport CRC errors == 0", net_crc_errs[31:0], 32'd0);
     end else begin
-      // Built-in e2e_prog.s 48-check regression (RUN 1 + host clobber + RUN 2)
+      // Built-in e2e_prog.s regression (RUN 1 + host clobber + RUN 2)
       load_and_stream_prog(hex_list[0], 1);
+
+      chk("Pre-RUN: clk_cpu_div2 == 0", {31'b0, clk_cpu_div2}, 32'd0);
+      chk("Pre-RUN: net_tx_rdy == 0",   {31'b0, net_tx_rdy},   32'd0);
+      chk("Pre-RUN: gpio_pad == 1",     {31'b0, gpio_pad},     32'd1);
+      tx_rdy_seen    = 1'b0;
+      gpio_low_seen  = 1'b0;
+      clk_div2_edges = 0;
+      aux_mon_en     = 1'b1;
 
       wr_reg(REG_ARG0, 32'h0);
       wr_reg(REG_CMD,  32'h04);  // CMD_RUN
@@ -622,12 +647,19 @@
         rd_reg(REG_STATUS, rval);
         polls = polls + 1;
       end
+      aux_mon_en = 1'b0;
       chk("RUN 1: STATUS.DONE == 1", {31'b0, rval[3]}, 32'd1);
       chk("RUN 1: STATUS.ERR == 0", {24'b0, rval[15:8]}, 32'd0);
+      chk("RUN 1: clk_cpu_div2 toggled", {31'b0, (clk_div2_edges > 10)}, 32'd1);
+      chk("RUN 1: net_tx_rdy pulsed",    {31'b0, tx_rdy_seen},           32'd1);
+      chk("RUN 1: gpio drove LOW",       {31'b0, gpio_low_seen},         32'd1);
 
       wr_reg(REG_CMD, 32'h05);
       rd_reg(REG_STATUS, rval);
       chk("RUN 1: CORES_RUN == 0 & DONE == 0 after HALT", {30'b0, rval[3], rval[1]}, 32'd0);
+      chk("Post-HALT: clk_cpu_div2 == 0", {31'b0, clk_cpu_div2}, 32'd0);
+      chk("Post-HALT: net_tx_rdy == 0",   {31'b0, net_tx_rdy},   32'd0);
+      chk("Post-HALT: gpio_pad == 1",     {31'b0, gpio_pad},     32'd1);
 
       for (cc = 0; cc < 4; cc++) begin
         start_read((cc << 19) | 32'h100, 32'd7);

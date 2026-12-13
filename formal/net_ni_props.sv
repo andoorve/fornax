@@ -33,7 +33,8 @@ module net_ni_props #(
     input logic        quiesce_i,
     input logic        host_we,
     input logic        host_sel,
-    input logic [31:0] host_wdata
+    input logic [31:0] host_wdata,
+    input logic        gpio_in_i
 );
 
   localparam logic [1:0] OP_READ = 2'd1;
@@ -48,6 +49,7 @@ module net_ni_props #(
 
   logic [31:0] tx_word_o, core_rdata, cfg_rdata, ctrl_rdata;
   logic        core_ready, quiescent_o;
+  logic        gpio_out_o, gpio_oe_o, tx_rdy_o;
   logic [ 3:0] f_q_full, f_t_queued, f_t_sending;
   logic        f_op_active, f_s_null, f_w_bad, f_w_committed;
   logic [ 1:0] f_op;
@@ -81,6 +83,10 @@ module net_ni_props #(
       .host_wdata   (host_wdata),
       .cfg_rdata    (cfg_rdata),
       .ctrl_rdata   (ctrl_rdata),
+      .gpio_in_i    (gpio_in_i),
+      .gpio_out_o   (gpio_out_o),
+      .gpio_oe_o    (gpio_oe_o),
+      .tx_rdy_o     (tx_rdy_o),
       .f_core       (C),
       .f_q_full     (f_q_full),
       .f_t_queued   (f_t_queued),
@@ -124,9 +130,13 @@ module net_ni_props #(
   logic        p_link_ok, p_net_enable, p_quiesce, p_w_bad;
   logic        p_cp_is_rx_c;
   logic        p_core_req, p_cp_busy;
+  logic        p_gpio_wr, p_gpio_rd, p_gpio_in, p_gpio_out, p_gpio_oe;
+  logic [ 1:0] p_gpio_wdata;
 
   wire cp_accept   = core_req && !f_cp_busy;
   wire cp_is_rx_c  = cp_accept && !core_we && (core_addr == 3'd3) && (core_id == C);
+  wire cp_gpio_wr  = cp_accept &&  core_we && (core_addr == 3'd4);
+  wire cp_gpio_rd  = cp_accept && !core_we && (core_addr == 3'd4);
 
   always_ff @(posedge clk) begin
     p_live       <= f_live;
@@ -145,6 +155,12 @@ module net_ni_props #(
     p_cp_is_rx_c <= cp_is_rx_c;
     p_core_req   <= core_req;
     p_cp_busy    <= f_cp_busy;
+    p_gpio_wr    <= cp_gpio_wr;
+    p_gpio_rd    <= cp_gpio_rd;
+    p_gpio_in    <= gpio_in_i;
+    p_gpio_out   <= gpio_out_o;
+    p_gpio_oe    <= gpio_oe_o;
+    p_gpio_wdata <= core_wdata[1:0];
   end
 
   always_comb
@@ -195,6 +211,24 @@ module net_ni_props #(
           assert (!f_op_active);
           assert (tx_word_o == 32'd0);
           assert (f_t_sending == 4'b0000);
+        end
+
+        // 5. tx_rdy_o safety: never high if disabled, link-down, or no TX queued
+        if (!p_net_enable || !p_link_ok || (p_t_queued == 4'b0000)) begin
+          assert (!tx_rdy_o);
+        end
+
+        // 6. GPIO MMIO (core_addr == 3'd4) read/write contract
+        if (p_gpio_wr) begin
+          assert (gpio_out_o == p_gpio_wdata[0]);
+          assert (gpio_oe_o  == p_gpio_wdata[1]);
+        end else begin
+          assert (gpio_out_o == p_gpio_out);
+          assert (gpio_oe_o  == p_gpio_oe);
+        end
+        if (p_gpio_rd) begin
+          assert (core_ready);
+          assert (core_rdata == {29'b0, p_gpio_in, p_gpio_oe, p_gpio_out});
         end
       end
     end

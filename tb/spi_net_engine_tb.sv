@@ -56,6 +56,8 @@ module spi_net_engine_tb;
   wire        ni_cs_active, ni_fr_start, ni_fr_end, ni_wd_evt, ni_lat_evt;
   wire [ 7:0] ni_wd_idx, ni_lat_idx;
   wire [31:0] ni_rx_word, ni_tx_word;
+  logic       gpio_in_ext = 1'b0;
+  wire        gpio_out_w, gpio_oe_w, tx_rdy_w;
 
   net_spi_slave u_spi (
       .clk        (clk),
@@ -103,7 +105,11 @@ module spi_net_engine_tb;
       .host_sel   (host_sel),
       .host_wdata (host_wdata),
       .cfg_rdata  (cfg_rdata),
-      .ctrl_rdata (ctrl_rdata)
+      .ctrl_rdata (ctrl_rdata),
+      .gpio_in_i  (gpio_in_ext),
+      .gpio_out_o (gpio_out_w),
+      .gpio_oe_o  (gpio_oe_w),
+      .tx_rdy_o   (tx_rdy_w)
   );
 
   // ------------------------------------------------------------------
@@ -630,6 +636,53 @@ module spi_net_engine_tb;
       cw = cap_word(2);
       chk("epoch_recov: link_ok & enable after 13-bit abort", cw[18:17], 2'b11);
       sclk_gated = 1'b0;
+    end
+
+    // ----------------------------------------------------------------
+    // 18. Auxiliary West pads: tx_rdy_o + bidir GPIO (core_addr == 3'd4)
+    // ----------------------------------------------------------------
+    begin
+      logic [31:0] gr;
+      // GPIO defaults to OE=0, OUT=0; bit 2 reflects live gpio_in_ext
+      chk("gpio: reset oe=0",  {31'b0, gpio_oe_w},  32'd0);
+      chk("gpio: reset out=0", {31'b0, gpio_out_w}, 32'd0);
+      gpio_in_ext = 1'b1;
+      core_read(2'd0, 3'd4, gr);
+      chk("gpio: read in=1 oe=0 out=0", gr, 32'b100);
+      gpio_in_ext = 1'b0;
+      core_read(2'd2, 3'd4, gr);
+      chk("gpio: read in=0 oe=0 out=0", gr, 32'b000);
+
+      // Write OE=1, OUT=1 then OUT=0, then release OE=0
+      core_write(2'd1, 3'd4, 32'hFFFF_FF03);
+      chk("gpio: wr oe=1",  {31'b0, gpio_oe_w},  32'd1);
+      chk("gpio: wr out=1", {31'b0, gpio_out_w}, 32'd1);
+      core_read(2'd3, 3'd4, gr);
+      chk("gpio: rdback oe=1 out=1", gr, 32'b011);
+
+      core_write(2'd0, 3'd4, 32'h0000_0002);
+      chk("gpio: wr oe=1 out=0", {30'b0, gpio_oe_w, gpio_out_w}, 32'b10);
+
+      // Quiesce must not disturb GPIO state
+      quiesce = 1'b1;
+      repeat (4) @(posedge clk);
+      chk("gpio: preserved across quiesce", {30'b0, gpio_oe_w, gpio_out_w}, 32'b10);
+      quiesce = 1'b0;
+      core_write(2'd0, 3'd4, 32'h0000_0000);
+      chk("gpio: release oe=0 out=0", {30'b0, gpio_oe_w, gpio_out_w}, 32'b00);
+
+      // tx_rdy_o: 0 when idle, stays 0 before LOC_ARB_AGE, 1 after age, 0 once OP_READ drains
+      chk("tx_rdy: idle=0", {31'b0, tx_rdy_w}, 32'd0);
+      core_write(2'd0, 3'd2, {2'b10, 16'd0, 4'b0001, 10'd1});
+      core_write(2'd0, 3'd2, 32'h0);
+      core_write(2'd0, 3'd2, 32'h1357_2468);
+      @(posedge clk);
+      chk("tx_rdy: 0 before LOC_ARB_AGE", {31'b0, tx_rdy_w}, 32'd0);
+      repeat (20) @(posedge clk);
+      chk("tx_rdy: 1 after LOC_ARB_AGE", {31'b0, tx_rdy_w}, 32'd1);
+      spi_frame(2'd1, 6, '0);
+      repeat (2) @(posedge clk);
+      chk("tx_rdy: 0 after OP_READ drain", {31'b0, tx_rdy_w}, 32'd0);
     end
 
     $display("spi_net_engine_tb: %0d errors", errors);

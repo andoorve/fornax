@@ -11,8 +11,8 @@ unchanged.
 
 Chip pins are fixed by the wafer.space `1x0p5` bondout (`chip_top.sv`:
 `NUM_INPUT_PADS=6`, `NUM_BIDIR_PADS=48`; 43 bidir pads `[42:0]` are used by
-SDRAM, `[45:43]` are spare pulled-up pads on West, and all 6 Schmitt-trigger
-SPI inputs + 2 tri-state MISO pads sit on North).
+SDRAM, `[45:43]` are auxiliary West pads (`gpio`, `net_tx_rdy`, `clk_cpu_div2`),
+and all 6 Schmitt-trigger SPI inputs + 2 tri-state MISO pads sit on North).
 
 *v3 note:* mailbox SPI traffic may transit the off-chip switch transparently;
 mailbox sideband `0x20` reads `NET_ID` (read-only) and `0x24` reads/writes
@@ -25,7 +25,9 @@ mailbox sideband `0x20` reads `NET_ID` (read-only) and `0x24` reads/writes
 | `spi_cs_n` | `input_PAD[2]` (`in_s`, PU) | input | active-low frame |
 | `spi_miso` | `bidir_PAD[46]` (`bi_24t`) | tri-state output | driven during read data phase (`miso_oe`) |
 | `spi_s_*` | `input_PAD[5:3]`, `bidir_PAD[47]` | SPI slave | off-chip NET switch link (`docs/net_ni.md`) |
-| — | `bidir_PAD[45:43]` (`bi_24t`, PU) | unused | spare pads (West) |
+| `gpio` | `bidir_PAD[43]` (`bi_24t`, Schmitt, slow slew) | bidirectional | core MMIO `0xF000_0010` (`W:{OE,OUT}`, `R:{IN,OE,OUT}`; West, PU when `OE=0`) |
+| `net_tx_rdy` | `bidir_PAD[44]` (`bi_24t`, slow slew) | output | registered `net_ni` TX-ready hint (`\|tx_elig`; West) |
+| `clk_cpu_div2` | `bidir_PAD[45]` (`bi_24t`, slow slew) | output | `clk_cpu/2` diagnostic toggle (`0` when reset/halted; West) |
 
 `clk` and `rst_n` keep their dedicated pads and are not part of this count.
 

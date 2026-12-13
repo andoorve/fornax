@@ -118,7 +118,11 @@ module switch_top_tb;
           .host_sel   (host_sel[g]),
           .host_wdata (host_wdata[g]),
           .cfg_rdata  (cfg_rdata[g]),
-          .ctrl_rdata (ctrl_rdata[g])
+          .ctrl_rdata (ctrl_rdata[g]),
+          .gpio_in_i  (1'b0),
+          .gpio_out_o (),
+          .gpio_oe_o  (),
+          .tx_rdy_o   ()
       );
     end
   endgenerate

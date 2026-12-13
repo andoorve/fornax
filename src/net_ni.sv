@@ -29,6 +29,7 @@
 //   0x04 NET_STATUS R  {8'b0, errs[7:0], 13'b0, link_ok, tx_free, rx_avail}
 //   0x08 NET_TX_DATA W (per-core push)
 //   0x0C NET_RX_DATA R (per-core pop)
+//   0x10 GPIO       R/W W:{OE,OUT}=bits[1:0], R:{IN,OE,OUT}=bits[2:0] (bidir[43])
 //   0x18 NET_CTRL   R  {31'b0, enable} (host writes via mailbox sideband)
 
 `default_nettype none
@@ -68,7 +69,13 @@ module net_ni #(
     input  wire        host_sel,        // 0 = NET_ID slot (reads only), 1 = NET_CTRL
     input  wire [31:0] host_wdata,
     output wire [31:0] cfg_rdata,       // NET_ID readback {board, rank}
-    output wire [31:0] ctrl_rdata       // {31'b0, enable}
+    output wire [31:0] ctrl_rdata,      // {31'b0, enable}
+
+    // Auxiliary WEST pads (clk domain; gpio_in_i is 2-FF synced in chip_core)
+    input  wire        gpio_in_i,       // bidir[43] synchronized input
+    output wire        gpio_out_o,      // bidir[43] output level
+    output wire        gpio_oe_o,       // bidir[43] output enable
+    output wire        tx_rdy_o         // bidir[44] registered |tx_elig (switch hint)
 `ifdef FORMAL
     ,
     input  wire [ 1:0] f_core,
@@ -131,6 +138,14 @@ module net_ni #(
   logic        link_ok;
   logic [7:0]  link_errs;
   logic        net_enable;
+
+  // Auxiliary WEST pad registers (clk domain; reset on external rst_n)
+  logic        tx_rdy_q;
+  logic        gpio_out_q;
+  logic        gpio_oe_q;
+  assign tx_rdy_o   = tx_rdy_q;
+  assign gpio_out_o = gpio_out_q;
+  assign gpio_oe_o  = gpio_oe_q;
 
   assign cfg_rdata  = {id_board, id_rank};
   assign ctrl_rdata = {31'b0, net_enable};
@@ -266,7 +281,9 @@ module net_ni #(
       end
       cp_busy <= 1'b0;    core_rdata_r <= 32'd0;  core_ready <= 1'b0;
       cleanup_done_q <= 1'b0;
+      tx_rdy_q <= 1'b0;   gpio_out_q <= 1'b0;     gpio_oe_q <= 1'b0;
     end else begin
+      tx_rdy_q <= |tx_elig;
       // ------------------------------------------------------------
       // Frame edges from net_spi_slave
       // ------------------------------------------------------------
@@ -466,9 +483,13 @@ module net_ni #(
                                    ~(t_queued[core_id] | t_sending[core_id]),
                                    q_full[core_id]};
             3'd3: core_rdata_r <= q_full[core_id] ? q_buf[core_id][cp_rx_idx] : 32'h0;
+            3'd4: core_rdata_r <= {29'b0, gpio_in_i, gpio_oe_q, gpio_out_q};
             3'd6: core_rdata_r <= {31'b0, net_enable};
             default: core_rdata_r <= 32'h0;
           endcase
+        end else if (core_addr == 3'd4) begin
+          gpio_out_q <= core_wdata[0];
+          gpio_oe_q  <= core_wdata[1];
         end
       end else if (cp_busy && !core_req) begin
         cp_busy <= 1'b0;

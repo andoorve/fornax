@@ -81,6 +81,19 @@ do_cfadd:
         lui     x25, 0xCAFE2
         addi    x25, x25, 0x222         # 0xCAFE_2222
         sw      x25, 8(x22)             # NET_TX_DATA word 3 (pay1)
+
+        # 5b. Bidir GPIO pad check (0xF000_0010, bidir[43]):
+        # Verify default input read (IN=1 from external weak pull-up, OE=0, OUT=0),
+        # drive pad LOW (OE=1, OUT=0) and verify readback, then release (OE=0).
+        lw      x25, 16(x22)            # expect 0x4 (IN=1, OE=0, OUT=0)
+        addi    x26, x0, 4
+        bne     x25, x26, commit_results
+        addi    x25, x0, 2              # OE=1, OUT=0 -> drives bidir[43] LOW
+        sw      x25, 16(x22)
+        lw      x26, 16(x22)            # hold LOW across 1:2 bridge + check OE=1, OUT=0
+        andi    x26, x26, 3
+        bne     x26, x25, commit_results
+        sw      x0,  16(x22)            # release OE=0, OUT=0 -> external pull-up returns HIGH
         beq     x0, x0, commit_results
 
 check_c3:

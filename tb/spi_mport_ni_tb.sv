@@ -83,7 +83,11 @@ module spi_mport_ni_tb;
       .host_sel   (host_sel),
       .host_wdata (host_wdata),
       .cfg_rdata  (cfg_rdata),
-      .ctrl_rdata (ctrl_rdata)
+      .ctrl_rdata (ctrl_rdata),
+      .gpio_in_i  (1'b0),
+      .gpio_out_o (),
+      .gpio_oe_o  (),
+      .tx_rdy_o   ()
   );
 
   logic [31:0] id_word = 32'h0;

@@ -361,7 +361,11 @@ module net_ni #(parameter integer MAX_PAYLOAD_WORDS = 6) (
     input  wire        host_sel,
     input  wire [31:0] host_wdata,
     output wire [31:0] cfg_rdata,
-    output wire [31:0] ctrl_rdata
+    output wire [31:0] ctrl_rdata,
+    input  wire        gpio_in_i,
+    output wire        gpio_out_o,
+    output wire        gpio_oe_o,
+    output wire        tx_rdy_o
 );
   (* anyseq *) logic [31:0] any_nrdata;
   (* anyseq *) logic        ni_drained;
@@ -386,6 +390,9 @@ module net_ni #(parameter integer MAX_PAYLOAD_WORDS = 6) (
   assign tx_word_o   = 32'd0;
   assign cfg_rdata   = 32'd0;
   assign ctrl_rdata  = 32'd0;
+  assign gpio_out_o  = 1'b0;
+  assign gpio_oe_o   = 1'b0;
+  assign tx_rdy_o    = 1'b0;
 endmodule
 
 // ---- Top-level formal harness instantiating unmodified src/chip_core.sv ----

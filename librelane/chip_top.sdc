@@ -123,8 +123,10 @@ set_false_path -through [get_pins -quiet *pad/IE] -through [get_pins -quiet *pad
 # Asynchronous external reset pad (synchronized inside chip_core)
 set_false_path -from [get_ports rst_n_PAD]
 
-# Spare unused inputs (pulled up inside chip_core)
-set_false_path -from [get_ports {bidir_PAD[43] bidir_PAD[44] bidir_PAD[45]}]
+# Auxiliary West pads: bidir GPIO (bidir_PAD[43], 2-FF synced) and
+# async/diagnostic outputs (bidir_PAD[44] = net_tx_rdy, bidir_PAD[45] = clk_cpu_div2)
+set_false_path -from [get_ports {bidir_PAD[43]}]
+set_false_path -to [get_ports {bidir_PAD[43] bidir_PAD[44] bidir_PAD[45]}]
 
 # Midpoint-launched paths from 2x clk_PAD to 1x clk_cpu:
 #   - SDRAM & NET bridge outputs (ready_mid_q/dout_mid_q, net_ready_mid_q/net_rdata_mid_q)

@@ -177,11 +177,13 @@ Notice the subtle `net_cleanup_q` lifecycle:
 | `bidir[38:33]` | `csn`, `rasn`, `casn`, `wen`, `cke`, `clk` | `1` | `0` | `0` |
 | `bidir[39]` | `sdram_init_done` | `1` | `0` | `0` |
 | `bidir[42:40]` | `sdram_cs_id[2:0]` | `1` | `0` | `0` |
-| `bidir[45:43]` | Spare pads (disabled) | `0` | `0` | `PU = 1` |
+| `bidir[43]` | `gpio` (`0xF000_0010`) | `gpio_oe` | `~gpio_oe` | `PU = ~gpio_oe` |
+| `bidir[44]` | `net_tx_rdy` (`\|tx_elig`) | `1` | `0` | `0` |
+| `bidir[45]` | `clk_cpu_div2` (diag toggle) | `1` | `0` | `0` |
 | `bidir[46]` | Mailbox `spi_miso` | `mb_miso_oe` | `0` | `0` |
 | `bidir[47]` | Switch NET `spi_s_miso` | `spi_s_miso_oe` | `0` | `0` |
 
-`bidir_ie` is gated strictly to `sdram_dq[15:0]` (`{{(NUM_BIDIR_PADS - 16){1'b0}}, {16{~sdram_dq_oe}}}`) so tri-stated MISO and spare pads never enable unused input receivers. `bidir_cs = '0`, `bidir_sl = '0`, and `bidir_pd = '0`. In `librelane/slots/slot_1x0p5.yaml`, all 8 SPI pads (`input[5:0]`, `bidir[47:46]`) sit together on `PAD_NORTH` and `bidir[45:38]` sit on `PAD_WEST`.
+`bidir_ie` is gated to `sdram_dq[15:0]` (`~sdram_dq_oe`) and `bidir[43]` (`~gpio_oe` when `SPI_EN == 1`) so tri-stated MISO and output pads never enable unused input receivers. When `SPI_EN == 1`, `bidir_cs[43] = 1` (Schmitt trigger input on `gpio`) and `bidir_sl[45:43] = 3'b111` (slow slew to limit SSO noise on adjacent `sdram_cs_id[2:0]`); all other `bidir_cs`, `bidir_sl`, and `bidir_pd` bits are `0`. `bidir_in[43]` passes through a 2-FF `clk`-domain synchronizer (`gpio_in_sync`) before entering `net_ni`. In `librelane/slots/slot_1x0p5.yaml`, all 8 SPI pads (`input[5:0]`, `bidir[47:46]`) sit together on `PAD_NORTH` and `bidir[45:38]` sit on `PAD_WEST`.
 
 ---
 

@@ -1,6 +1,5 @@
 MAKEFILE_DIR := $(shell dirname $(realpath $(firstword $(MAKEFILE_LIST))))
 
-RUN_TAG = $(shell ls librelane/runs/ | tail -n 1)
 TOP = chip_top
 
 PDK_ROOT ?= $(MAKEFILE_DIR)/gf180mcu
@@ -193,8 +192,8 @@ e2e-stress: ## Run all 3 stress programs back-to-back in ONE chip session (host 
 .PHONY: e2e-stress
 
 PDK_LIBS_REF := $(PDK_ROOT)/ciel/gf180mcu/versions/$(PDK_COMMIT)/$(PDK)/libs.ref
-GLS_NL       ?= librelane/runs/$(RUN_TAG)/final/nl/chip_top.nl.v
-GLS_SDF      ?= librelane/runs/$(RUN_TAG)/final/sdf/nom_tt_025C_3v30/chip_top__nom_tt_025C_3v30.sdf
+GLS_NL       ?= final/nl/chip_top.nl.v
+GLS_SDF      ?= final/sdf/nom_tt_025C_3v30/chip_top__nom_tt_025C_3v30.sdf
 GLS_CLK_HALF ?= 12.5
 GLS_NET_HALF ?= 13.1
 GLS_PDK_SRCS := \

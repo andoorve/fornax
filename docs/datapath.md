@@ -1,221 +1,200 @@
 # `datapath.sv` — 4-Core Cluster, Broadcast I$ Arbiter, Cohort Lockstep & Arbiters
 
 **Source file:** `src/datapath.sv`
-**Clock domains:** `clk` (`clk_cpu`, 1×) for all cores/I$/arbiters; `clk_2x` for TDM scratchpad phase FFs
+**Clock domains:** `clk` (`clk_cpu`, 1× = 20 MHz) for all cores, I$, collective, and arbiters; `clk_2x` (`clk`, 2× = 40 MHz) for TDM scratchpad phase FFs
 
 ---
 
-## 1. Purpose
+## 1. The Big Idea
 
-`datapath.sv` is the heart of the 4-core processor. It instantiates:
-- **4 RV32I+Zfinx cores** (`fetch` + `backend` + `ctlpath` + `lsu` + per-core `halted_q` register)
-- **2 shared 2× TDM 2 KB scratchpads** (`SMEM0` for Cores 0–1, `SMEM1` for Cores 2–3) with hardened GF180 phase FFs
-- **1 shared 1× instruction cache** (`icache.sv`) fronted by a **broadcast fetch arbiter**
-- **Peer-mask cohort lockstep logic** (20 FFs) keeping same-PC cores synchronized across asymmetric stalls
-- **1 fast collective interconnect** (`collective.sv`)
-- **1 five-port SDRAM arbiter** (4 LSU ports + 1 IMiss refill port) with bank striping and starvation escape
-- **1 four-core NET MMIO arbiter** (`0xF000_0000` window) and cluster **quiescence** detector
+`datapath.sv` integrates all 4 RV32I + Zfinx cores with one shared 1 KB I$, two shared 2× TDM 2 KB scratchpads, one collective interconnect, one 5-port SDRAM arbiter, and one 4-core NET MMIO arbiter. Three coordinating blocks keep all 4 cores fed from one I$ and one SDRAM port:
+1. **Shared I$ Broadcast Arbiter:** Drives one leader's `imem_addr` to `u_icache`, and broadcasts certified words to *every* core whose previous-cycle address matched (`addr_match_q`).
+2. **20-FF Peer-Mask Cohort Lockstep:** Holds fast-finishing cores across asymmetric SDRAM/LSU stalls so converged cores never drift apart and thrash the broadcast I$.
+3. **5-Port SDRAM Arbiter + 4-Core NET Arbiter:** Bank-stripes core `c` onto SDRAM Bank `c`, prioritizes demand LSUs over IMiss refills with a 64-cycle starvation escape, and diverts `0xF000_0000` accesses to `net_ni`.
 
 ---
 
-## 2. Schematic
+## 2. Parameters & Port Interface
 
-```
-               ┌────────────────────────────────────────────────────────┐
-               │         Shared 1KB I$ (icache, 1x clk)                 │
-               │        ▲ ic_addr                │ ic_dout, ic_ready    │
-               └────────┼────────────────────────┼──────────────────────┘
-                        │                        │ broadcast + addr_match_q[c]
-               ┌────────┴────────┐      ┌────────▼──────────────────────┐
-               │  I$ Arbiter     │      │   Peer-Mask Cohort Control    │
-               │  leader_q/rr/q  │      │   cohort_mask_q[15:0]         │
-               └────────▲────────┘      │   lane_done_q[3:0]            │
-                        │ imem_addr[0:3]└────────┬──────────────────────┘
-                        │                        │ fetch_stall/br_taken/inst_vld_exec
-   ┌────────────────────┼────────────────────────┼──────────────────────┐
-   │  Core 0            │  Core 1                │  Core 2    │  Core 3 │
-   │  fetch/backend/    │  fetch/backend/        │  ...       │  ...    │
-   │  ctlpath/lsu       │  ctlpath/lsu           │            │         │
-   └──┬──────┬───────┬──┴───┬──────┬───────┬─────┴────┬───────┴───┬─────┘
-      │      │       │      │      │       │          │           │
-      │      └───────┼──────┘      │       │          │           │
-      │      ┌───────▼────────┐    │  ┌────▼──────────▼───────────▼──┐
-      │      │ SMEM0 (C0,C1)  │    │  │       collective.sv          │
-      │      │ SMEM1 (C2,C3)  │    │  │  (4-core barrier/int/FP ALU) │
-      │      │ 2x TDM SRAM    │    │  └──────────────────────────────┘
-      │      └────────────────┘    │
-      ▼                            ▼
-  ┌──────────────────────────┐  ┌──────────────────────────────────────┐
-  │ 4-Core NET MMIO Arbiter  │  │  5-Port SDRAM Arbiter (RR + Escape)  │
-  │ (addr[31:28] == 4'hF)    │  │  P0..3: LSU[c] (bank=c)              │
-  │ -> net_req_*             │  │  P4:    IMiss  (bank=0, burst4=1)    │
-  └──────────────────────────┘  └──────────────────┬───────────────────┘
-                                                   ▼
-                                            sdram_* (to 1:2 bridge)
-```
+| Parameter | Default | Meaning |
+|---|---|---|
+| `NUM_CORES` / `ADDR_WIDTH` / `DATA_WIDTH` | `4` / `32` / `32` | 4-core RV32 cluster |
+| `MEM_ADDR_W` / `CORE_MEM_W` | `28` / `26` | 28b global SDRAM byte addr (256 MB) / 26b per-core local addr (64 MB/core) |
+| `SP_ROWS` / `SP_ADDR_W` | `256` / `8` | Per-core 1 KB scratchpad half (512 rows per shared macro) |
+
+| Port | Dir | Width | Domain | Reset | Description |
+|---|---|---|---|---|---|
+| `clk`, `clk_2x`, `clk_div_en`, `rst_n`, `entry_pc` | in | 1/1/1/1/32 | `clk_cpu`/`clk_2x` | — | Clocks, TDM phase, `rst_n_datapath`, and reset PC |
+| `sdram_addr`, `sdram_din`, `sdram_wmask`, `sdram_valid`, `sdram_burst4` | out | 28/32/4/1/1 | `clk_cpu` | `0` | Bank-striped SDRAM request (`burst4=1` on Port 4 IMiss) |
+| `sdram_dout`, `sdram_ready` | in | 32 / 1 | `clk_cpu` | — | Response from `chip_core` 1:2 SDRAM bridge |
+| `net_req_valid`, `net_req_core`, `net_req_we`, `net_req_addr`, `net_req_wdata` | out | 1/2/1/3/32 | `clk_cpu` | `0` | Dedicated NET MMIO port (`net_req_core` enables per-core TX/RX aliases) |
+| `net_resp`, `net_rdata` | in | 1 / 32 | `clk_cpu` | — | Response from `chip_core` 1:2 NET bridge |
+| `cores_halted`, `quiescent` | out | 4 / 1 | `clk_cpu` | `0` | Per-core halt bitmap and registered all-drained status |
 
 ---
 
-## 3. Reset Alignment Inside `clk_cpu`
+## 3. Block-by-Block Annotated RTL Walkthrough (`src/datapath.sv`)
+
+### 3.1 Single-Entry Reset Synchronization (`rst_n_1x` → `rst_n_sync` / `core_rst_n`)
 
 ```systemverilog
-(* keep *) logic rst_n_1x;
-(* keep *) logic rst_n_sync;
-always_ff @(posedge clk) begin
-  rst_n_1x   <= rst_n;
-  rst_n_sync <= rst_n_1x;
-end
-// Inside each gen_core[c]:
-always_ff @(posedge clk) core_rst_n <= rst_n_1x;
-```
-
-Only a **single** flip-flop (`rst_n_1x`) crosses from `clk` (2×) into `clk_cpu` (1×). `rst_n_sync` and all four `core_rst_n` registers sample `rst_n_1x` strictly inside `clk_cpu`, guaranteeing all 4 cores, the I$, the collective unit, and the arbiters release reset on the exact same `clk_cpu` edge.
-
----
-
-## 4. Shared I$ Broadcast Arbiter — Detailed Walkthrough
-
-### 4.1 The Problem & Skew-1 Contract
-
-There are 4 fetch units (`imem_addr[0..3]`) but only **one** I$. `icache.sv` has a **skew-1** timing contract: `ic_ready` certifies `ic_dout` for the `ic_addr` driven on the **previous** clock edge.
-
-```
-cycle N:   ic_addr = A                     (SRAM read issued)
-cycle N+1: ic_ready = 1, ic_dout = mem[A]  (certified answer for A)
-```
-
-Naively rotating the leader every cycle across divergent cores would deliver cycle N's word while `ic_addr` already points at another core, breaking certification or wasting every other cycle.
-
-### 4.2 Address-Match Broadcast
-
-Instead of tracking "which core was leader last cycle," every core self-identifies by comparing its `imem_addr` against `ic_addr` before each clock edge:
-
-```systemverilog
-assign ic_addr = imem_addr[leader_q][CORE_MEM_W-1:0];
-
-always_ff @(posedge clk) begin
-  for (int ci = 0; ci < NUM_CORES; ci++) begin
-    addr_match_q[ci] <= (imem_addr[ci][CORE_MEM_W-1:0] == ic_addr);
+  (* keep *) logic rst_n_1x;
+  (* keep *) logic rst_n_sync;
+  always_ff @(posedge clk) begin
+    rst_n_1x   <= rst_n;
+    rst_n_sync <= rst_n_1x;
   end
-  ...
-end
-
-// Broadcast response (cycle N+1)
-assign imem_rdata[gi] = ic_dout;
-assign imem_ready[gi] = ic_ready && !cores_halted[gi] && addr_match_q[gi];
+  // Inside each gen_core[c]:
+  (* keep *) logic core_rst_n;
+  always_ff @(posedge clk) core_rst_n <= rst_n_1x;
 ```
+- **Why this matters:** `rst_n` (`rst_n_datapath`) crosses from 2× `clk` into 1× `clk_cpu`. Passing it through **one single `clk_cpu` FF (`rst_n_1x`)** and then fanning strictly inside `clk_cpu` to `rst_n_sync` and all 4 `core_rst_n` FFs guarantees all 4 cores, `icache`, `collective`, and both arbiters exit reset on the **exact same `clk_cpu` rising edge** — impossible for Core 0 to start 1 cycle ahead of Core 1!
 
-Timeline:
-```
-cycle N:   ic_addr = imem_addr[leader_q]. All 4 cores compare imem_addr[c] == ic_addr
-           -> latched into addr_match_q[3:0]
-cycle N+1: ic_ready = 1, ic_dout = mem[ic_addr_prev]
-           Every live core with addr_match_q[c] == 1 receives imem_ready[c] = 1
-           and latches the same ic_dout simultaneously!
-```
-
-### 4.3 Eligibility, Skew-1 Hold Rule & 4-Delivery Quantum
+### 3.2 Per-Core Halt Latch & Once-Only Execution Gate (`gen_core[0..3]`)
 
 ```systemverilog
-assign fetch_req[ga]  = !cores_halted[ga] && (!inst_vld[ga] || !fetch_stall[ga]);
-assign leader_holding = fetch_req[leader_q] && (!ic_ready || ic_ram_valid);
-assign leader_served  = ic_ready && addr_match_q[leader_q];
-```
+  logic halted_q;
+  always_ff @(posedge clk) begin
+    if (!core_rst_n) halted_q <= 1'b0;
+    else if (lane_complete_now[c] && is_halt[c]) halted_q <= 1'b1;
+  end
+  assign cores_halted[c] = halted_q;
 
-1. **Eligibility (`fetch_req`):** Halted or stalled cores (`inst_vld && fetch_stall`) are ineligible so they don't hog the I$ while waiting on memory/cohorts.
-2. **Skew-1 Hold (`leader_holding`):** While the leader is active and the I$ is either ramping (`!ic_ready`) or mid-SDRAM refill (`ic_ram_valid`), the arbiter **never switches leader** — preventing abandoned fills or broken `p0_cont` lineage.
-3. **4-Delivery Quantum (`quantum_q`):** After 4 certified deliveries (`leader_served && quantum_q == 2'd3`), or when the current leader stops requesting, circular RR (`rr_ptr_q`) picks `next_leader`:
-   - **Converged streams (SPMD):** All cores drive the same `imem_addr`, so rotating `leader_q` leaves `ic_addr` unchanged → **zero bubble, 1 inst/core/cycle** across all 4 cores.
-   - **Divergent streams (MPMD):** The 4-word quantum amortizes the skew-1 switch penalty over 4 instructions per core.
+  // Once-only execution gating: while waiting on cohort peers (or halted),
+  // decode/execute side effects are suppressed.
+  assign inst_vld_exec[c] = inst_vld[c] && !lane_done_q[c] && !cores_halted[c];
+```
+- **`inst_vld_exec[c]`** is what feeds `u_backend.inst_vld`, `u_ctlpath.inst_vld`, and `u_collective.inst_vld`! When Core 0 finishes a `LW` or `SWS` ahead of Core 3, `lane_done_q[0]` goes `1` on the next cycle, dropping `inst_vld_exec[0]` to `0` so Core 0 NEVER re-executes the store/FPU/writeback while waiting.
+- Inside `u_fetch`, `.imem_ready(imem_ready[c] && !halted_q)` freezes a halted core's fetch bus permanently at the halt PC.
+
+### 3.3 Hardened TDM Scratchpad Phase FFs (`gen_smem[0..1]`)
+
+```systemverilog
+  assign tdm_div_en_d = (!rst_n) ? 1'b1 : ~clk_div_en;
+`ifdef USE_GF180_HARD_CELLS
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_sp_clk_div_ff      (.CLK(clk_2x), .D(tdm_div_en_d), .Q(sp_clk_div_en));
+  (* keep *) gf180mcu_fd_sc_mcu7t5v0__dffq_4 u_sp_hold_clk_div_ff (.CLK(clk_2x), .D(tdm_div_en_d), .Q(sp_hold_clk_div_en));
+```
+- Instantiates two explicit `dffq_4` cells per scratchpad cluster so Yosys `opt_merge` cannot collapse them back into `chip_core.clk_div_en` (splitting input-mux and output-hold fanout locally beside each SRAM macro).
+
+### 3.4 Shared I$ Broadcast Fetch Arbiter
+
+```systemverilog
+  assign fetch_req[ga]  = !cores_halted[ga] && (!inst_vld[ga] || !fetch_stall[ga]);
+  assign leader_holding = fetch_req[leader_q] && (!ic_ready || ic_ram_valid);
+  assign leader_served  = ic_ready && addr_match_q[leader_q];
+  assign ic_addr        = imem_addr[leader_q][CORE_MEM_W-1:0];
+
+  always_ff @(posedge clk) begin
+    if (!rst_n_sync) begin
+      leader_q <= 2'd0; rr_ptr_q <= 2'd0; quantum_q <= 2'd0; addr_match_q <= '0;
+    end else begin
+      for (int ci = 0; ci < NUM_CORES; ci++)
+        addr_match_q[ci] <= (imem_addr[ci][CORE_MEM_W-1:0] == ic_addr);
+
+      if (leader_holding) begin
+        // Skew-1 hold rule: never switch address lineage mid-delivery/refill.
+      end else if (leader_found &&
+                   (!fetch_req[leader_q] || (leader_served && (quantum_q == 2'd3)))) begin
+        leader_q  <= next_leader;
+        rr_ptr_q  <= next_leader + 2'd1;
+        quantum_q <= 2'd0;
+      end else if (leader_served) begin
+        quantum_q <= quantum_q + 2'd1;
+      end
+    end
+  end
+
+  assign imem_rdata[gi] = ic_dout;
+  assign imem_ready[gi] = ic_ready && !cores_halted[gi] && addr_match_q[gi];
+```
+Walk through **why every line is necessary**:
+1. **`addr_match_q[ci] <= (imem_addr[ci] == ic_addr)`:** Because `u_icache` is skew-1, `ic_dout` on cycle N+1 belongs to cycle N's `ic_addr`. Latching which cores matched cycle N's `ic_addr` means **every** matching core accepts `ic_dout` on cycle N+1 — even if `leader_q` switched to a different core at the N→N+1 edge!
+2. **`leader_holding = fetch_req[leader_q] && (!ic_ready || ic_ram_valid)`:** Prevents switching `leader_q` away while the I$ is ramping up or mid-SDRAM refill (which would break `icache.p0_cont` and starve the leader).
+3. **4-delivery quantum (`quantum_q == 2'd3`):** Converged cores all drive the same `imem_addr`, so rotating `leader_q` leaves `ic_addr` unchanged (**0 bubbles, 1 CPI × 4 cores**); divergent cores get 4 words per turn to amortize the 1-cycle skew-1 switch penalty.
+
+### 3.5 Peer-Mask Cohort Control (`gen_cohort_comb` / `gen_pair_a` / `gen_cohort_seq`)
+
+```systemverilog
+  assign lane_complete_now[gc] = inst_vld_exec[gc] && !stall[gc];
+  assign lane_done_any[gc]     = lane_done_q[gc] || lane_complete_now[gc] || cores_halted[gc];
+  assign halted_next[gc]       = cores_halted[gc] || (lane_complete_now[gc] && is_halt[gc]);
+  assign eff_br_taken[gc]      = !lane_done_q[gc] && core_br_taken[gc];
+  assign fall_pc[gc]           = pc[gc] + 32'd4;
+  assign fall_park[gc]         = (imem_addr[gc] == fall_pc[gc]);
+  assign eff_next_pc[gc]       = eff_br_taken[gc] ? branch_target[gc] : fall_pc[gc];
+
+  assign cohort_release[gc]    = (inst_vld_exec[gc] && is_coll[gc])
+                                 ? lane_complete_now[gc]
+                                 : ((cohort_mask_q[gc*4 +: 4] & lane_done_any) == cohort_mask_q[gc*4 +: 4]);
+  assign releasing_live[gc]    = cohort_release[gc] && (lane_done_q[gc] || lane_complete_now[gc]) && !halted_next[gc];
+  assign fetch_stall[gc]       = !cohort_release[gc];
+  assign fetch_br_target[gc]   = eff_next_pc[gc];
+  assign fetch_br_taken[gc]    = cohort_release[gc] && (eff_br_taken[gc] || fall_join[gc]);
+```
+And the pairwise partition + update:
+```systemverilog
+  assign fall_pair_ok[gc*4 + gk]   = (gc != gk) && !cohort_mask_q[gc*4 + gk] &&
+                                     (fall_pc[gk] == fall_pc[gc]) && (fall_park[gc] == fall_park[gk]);
+  assign fall_join_pair[gc*4 + gk] = fall_pair_ok[gc*4 + gk] && releasing_live[gc] && releasing_live[gk] &&
+                                     !eff_br_taken[gc] && !eff_br_taken[gk];
+  assign pair_match[gc*4 + gk]     = (gc != gk) && releasing_live[gc] && releasing_live[gk] &&
+                                     (eff_next_pc[gk] == eff_next_pc[gc]) &&
+                                     (eff_br_taken[gk] == eff_br_taken[gc]) &&
+                                     (cohort_mask_q[gc*4 + gk] ||
+                                      ((imem_addr[gc] == eff_next_pc[gc]) == (imem_addr[gk] == eff_next_pc[gk])));
+```
+And sequential update (`gen_cohort_seq`):
+- On `releasing_live[gs]`: `cohort_mask_q[gs] <= next_mask[gs]` (self bit OR `pair_match[gs]`), `lane_done_q[gs] <= 0`.
+- Otherwise (not releasing): **strips** `~releasing_any & ~halted_next` from `cohort_mask_q[gs]` so bypass-released collectives and halted peers never stay inside a live core's mask! If `lane_complete_now && !cohort_release && !halted_next`, sets `lane_done_q[gs] <= 1`.
+- **Why `fall_join` instead of `cross_join` in `fetch_br_taken`?** A taken branch (`eff_br_taken == 1`) already redirects `fetch`, so cross-cohort merges only need to alter `fetch_br_taken` on **fall-through** exits (like `coll.barrier`). Precomputing `fall_pair_ok` from registered `pc`/`imem_addr`/`cohort_mask_q` keeps it completely off the branch-resolution critical path (`formal/opt_equiv.sby` proves equivalence!).
+
+### 3.6 Five-Port SDRAM Arbiter, Starvation Escape, NET Arbiter & Quiescence
+
+```systemverilog
+  // Ports 0..3 (LSU[c]): bank = c[1:0]; Port 4 (IMiss): fixed bank 2'b00
+  assign port_valid[c] = lsu_sdram_valid[c] && !is_net[c];
+  assign port_addr[c]  = {lsu_sdram_addr[c][25:21], CORE_BANK, lsu_sdram_addr[c][20:0]};
+  assign port_addr[4]  = {ic_ram_addr[25:21], 2'b00, ic_ram_addr[20:0]};
+```
+Priority selection (`always_comb`):
+```systemverilog
+  sum4 = {1'b0, rr_ptr} + 4'(p);
+  if (sum4 >= 4'(NUM_ARB_PORTS)) sum4 = sum4 - 4'(NUM_ARB_PORTS);
+  idx = sum4[2:0];
+  esc_rank = {esc_wait_bus[idx*ESC_W +: ESC_W] >= ESC_THRESH, (idx != 3'd4)};
+  if (port_valid_bus[idx] && (!any_req || esc_rank > pick_rank)) ...
+```
+- **Why 4-bit `sum4`?** With 5 ports (`0..4`), `rr_ptr = 4` + `p = 4` = `8` would overflow a 3-bit sum to `0` and silently skip port 3!
+- **Rank `{escaped, !is_ic}`:** Normal LSUs (`2'b01`) beat normal IMiss (`2'b00`). If IMiss waits `>= 64` cycles (`ESC_THRESH`), it promotes to `2'b10` and beats non-escaped LSUs (`2'b01`), guaranteeing bounded latency.
+- **Port 4 `burst4`:** Sets `sdram_burst4_q <= 1`, holding the grant across `arb_burst_cnt = 0..3` and incrementing `sdram_addr_q[3:2]` on each `sdram_ready`.
+- **Quiescence:** `quiescent <= (&cores_halted) && !arb_busy && !net_busy && !ic_ram_valid && !(|lsu_sdram_valid_bus)` registered in `clk_cpu`.
 
 ---
 
-## 5. Peer-Mask Cohort Lockstep
+## 4. Deep Cycle-by-Cycle Worked Traces
 
-### 5.1 Why It Exists
+### Trace 1: Broadcast I$ Switch Between Divergent Cores (Why `addr_match_q` Delivers Zero Corruption)
+Suppose Core 0 is at `0x100` (`leader_q = 0, quantum_q = 3`) and Core 1 is at `0x200` (`rr_ptr_q = 1`):
+- **T0:** `ic_addr = 0x10C`. `addr_match_q` was `4'b0001` → Core 0 gets `mem[0x108]` (`leader_served = 1`). `quantum_q == 3` switches `leader_q <= 1, quantum_q <= 0`, while `addr_match_q` latches `4'b0001` (Core 0 matched `0x10C`).
+- **T1:** `leader_q = 1` drives `ic_addr = 0x200`. SRAM finishes T0's `0x10C` (`ic_ready = 1`): because `addr_match_q == 4'b0001`, **Core 0 still receives `mem[0x10C]`** while Core 1 sees `addr_match_q[1] == 0` and latches `addr_match_q <= 4'b0010` for `0x200`.
+- **T2:** `ic_ready = 1` delivers `mem[0x200]` to Core 1!
 
-If all 4 cores start converged and execute `LW`, the 5-port SDRAM arbiter serves Core 0 first and Core 3 last (~20+ cycles later). Without lockstep, Core 0 would run ahead, diverge its PC from Cores 1–3, and collapse broadcast I$ efficiency from 4× down to 1×.
-
-### 5.2 State & Mechanics (20 Flip-Flops)
-
-- `cohort_mask_q[c*4 +: 4]` (4 bits/core, reset `4'b1111`): symmetric partition bitmask of peers lockstepped with core `c`.
-- `lane_done_q[c]` (1 bit/core): core `c` already retired its current instruction and is holding `fetch_stall` waiting for its cohort mates.
-
-```systemverilog
-// Suppress decode/exec side effects while waiting for peers (or halted)
-assign inst_vld_exec[c]      = inst_vld[c] && !lane_done_q[c] && !cores_halted[c];
-assign lane_complete_now[gc] = inst_vld_exec[gc] && !stall[gc];
-assign lane_done_any[gc]     = lane_done_q[gc] || lane_complete_now[gc] || cores_halted[gc];
-
-// Ordinary ops wait for entire cohort mask; collectives bypass to avoid circular wait
-assign cohort_release[gc]    = (inst_vld_exec[gc] && is_coll[gc])
-                               ? lane_complete_now[gc]
-                               : ((cohort_mask_q[gc*NUM_CORES +: NUM_CORES] & lane_done_any)
-                                  == cohort_mask_q[gc*NUM_CORES +: NUM_CORES]);
-assign fetch_stall[gc]       = !cohort_release[gc];
-```
-
-### 5.3 Split, Cross-Cohort Rejoin, Collective Bypass & Halt
-
-1. **Dynamic split on divergent branch:** When a cohort releases (`releasing_live`), `pair_match[gc*4 + gk]` groups releasing lanes that agree on `eff_next_pc` and `eff_br_taken`. Lanes branching differently split cleanly into separate sub-cohorts.
-2. **Cross-cohort rejoin (`cross_join` / `fall_join`):** Two lanes from *different* cohorts that release on the same cycle to the same `eff_next_pc` with compatible fetch phase (`(imem_addr[gc] == eff_next_pc[gc]) == (imem_addr[gk] == eff_next_pc[gk])`) merge into one cohort via `pair_match`. Because a taken branch already redirects, `fetch_br_taken = cohort_release && (eff_br_taken || fall_join)` precomputes fall-through pair geometry (`fall_pc = pc + 4`, `fall_park = (imem_addr == fall_pc)`) off the branch-resolution critical path (`formal/opt_equiv.sby` proves equivalence to `eff_br_taken || cross_join`).
-3. **Collective bypass:** Because `coll_ready` depends on software-chosen masks that can span cohorts, waiting inside a cohort could deadlock. Collectives retire immediately on `coll_ready`, strip themselves from non-releasing peers' masks (`~releasing_any`), and naturally re-merge on the cycle all barrier participants exit together.
-4. **Halted lanes:** Retiring `OP_HALT` sets `halted_q <= 1`, gates `imem_ready && !halted_q` so `fetch` freezes at the halt PC, and strips the halted bit (`~halted_next`) from every peer's mask.
-5. **Simulation invariants (`ifndef USE_GF180_HARD_CELLS`):** Every clock cycle asserts:
-   - `lane_done_q` is never set on a taken branch,
-   - `cohort_mask_q` is strictly symmetric (`mask[i][k] == mask[k][i]`),
-   - no halted lane appears in any live mask, and
-   - every pair of lanes sharing a cohort has identical `(inst_vld, pc, imem_addr)`.
+### Trace 2: Asymmetric `LW` Stall → Divergent Branch Split → Barrier Reconvergence
+1. **Asymmetric `LW` (`cohort_mask_q = 16'hFFFF`):** Core 0 finishes at T10 → `reg_wen[0]=1`, `lane_done_q[0] <= 1`. From T11..T29, `inst_vld_exec[0] = 0` (no side effects!) and `fetch_stall[0] = 1`. At T30 Core 3 finishes → `lane_done_any == 4'b1111` → all 4 release together at `pc + 4`, staying `16'hFFFF`!
+2. **Divergent branch (`bne x6, x0, div_loop`):** Core 0 not-taken (`0x034`), Cores 1–3 taken (`0x028`). `pair_match` partitions `next_mask` into `4'b0001` for Core 0 and `4'b1110` for Cores 1–3 → **`cohort_mask_q = 16'hEEE1`**.
+3. **Barrier reconvergence (`coll.barrier`):** All 4 solo (`16'h8421`) arrive on different cycles and wait with `imem_addr` parked at `0x03C`. When Core 3 arrives, `coll_ready = 4'b1111` releases all 4 on the same cycle; `pair_match` sets all 4 masks to `4'b1111` (`16'hFFFF`) and `fall_join` redirects all 4 `fetch` units into exact lockstep!
 
 ---
 
-## 6. Five-Port SDRAM Arbiter & NET Arbiter
+## 5. Verification & Waveform Tour
 
-### 6.1 Address Bank Striping
+- **`tb/datapath_tb.sv`**: 135-instruction 4-core SPMD + MPMD program with continuous simulation assertions checking cohort symmetry, no halted lanes in live masks, and exact `(inst_vld, pc, imem_addr)` equality within every cohort.
+- **`tb/arb_starve_tb.sv`**: Forces all 5 SDRAM ports valid for 3,000 cycles; proves `esc_wait[4]` hits `64` and max wait ≤ `96` cycles.
+- **`formal/opt_equiv.sby`**: Proves `fall_join` precomputation bit-exact equivalent to `eff_br_taken || cross_join`.
 
-```systemverilog
-// Ports 0..3 (LSU[c]): core c owns bank c[1:0] of every SDRAM chip
-assign port_valid[c] = lsu_sdram_valid[c] && !is_net[c];
-assign port_addr[c]  = {lsu_sdram_addr[c][25:21], c[1:0], lsu_sdram_addr[c][20:0]};
-
-// Port 4 (IMiss): fixed code bank 0
-assign port_valid[4] = ic_ram_valid;
-assign port_addr[4]  = {ic_ram_addr[25:21], 2'b00, ic_ram_addr[20:0]};
-```
-
-### 6.2 Demand-Over-Prefetch Priority + 64-Cycle Starvation Escape
-
-Each port computes a 2-bit rank:
-```systemverilog
-esc_rank = {esc_wait_bus[idx*ESC_W +: ESC_W] >= ESC_THRESH, (idx != 3'd4)};
-```
-- **Normal (`esc_wait < 64`):** LSU ports (`rank = 2'b01`) outrank IMiss (`rank = 2'b00`), with `rr_ptr` breaking ties.
-- **Starvation escape (`esc_wait >= 64`):** Waiting port promotes to bit 1 = `1` (`2'b10` for IMiss, beating non-escaped LSUs `2'b01`), guaranteeing bounded wait under continuous LSU storms.
-- **4-word `burst4` refill:** When port 4 wins, `sdram_burst4_q <= 1'b1` holds the grant across `arb_burst_cnt = 0..3`, incrementing `sdram_addr_q[3:2]` on each `sdram_ready`.
-
-### 6.3 NET Arbiter, Hardened TDM Phase FFs & Quiescence
-
-- **NET arbiter:** Simple 4-core RR over `is_net[c] = lsu_sdram_valid[c] && lsu_sdram_is_net[c]`, holding `net_busy` until `net_resp`, then muxing `net_rdata` back onto `lsu_sdram_dout[c]`.
-- **Hardened TDM phase FFs:** Under `USE_GF180_HARD_CELLS`, `gen_smem[0..1]` instantiate explicit `gf180mcu_fd_sc_mcu7t5v0__dffq_4` cells (`u_sp_clk_div_ff`, `u_sp_hold_clk_div_ff`) so Yosys `opt_merge` cannot collapse per-cluster TDM clocks back into `chip_core.clk_div_en`.
-- **Quiescence:** `quiescent` registers `(&cores_halted) && !arb_busy && !net_busy && !ic_ram_valid && !(|lsu_sdram_valid_bus)` before crossing to the 2× clock domain.
-
----
-
-## 7. Verification
-
-- **`tb/datapath_tb.sv`:** Runs a 135-instruction 4-core SPMD + MPMD program exercising:
-  - Private SMEM (`SWS`/`LWS`/`SBS`/`LHUS`), asymmetric delay loops (divergent cohorts), all 14 integer collectives (all-4 + subgroup masks `{0,1}` / `{2,3}`), per-core SDRAM bank isolation + multi-chip routing (`local_addr[25:23] -> sdram_addr[27:25]`), staggered `FENCE.I` + self-modifying code at `0x204`, and continuous cohort invariant assertions.
-- **`tb/arb_starve_tb.sv`:** Forces all 5 SDRAM arbiter ports valid forever (4 continuous LSU store storms + 1 IMiss read) for 3,000 cycles; proves every port gets grants, `esc_wait[4]` actually hits `64`, and no port ever waits longer than `ESC_THRESH + 32 = 96` cycles.
-- **`tb/prog_tb.sv` & `tb/prog_sdram_tb.sv`:** Generic 4-core assembly runners (`make run-prog`, `make run-prog-sdram`), including `tb/halt_quiesce.s` (`+EXPECT_HALT_PENDING`) testing halt-during-prefetch quiescence.
-- **`tb/chip_e2e_tb.sv`:** Runs `e2e_prog.s` plus `make e2e-stress` (`stress_hazards.s`, `stress_stagger_net.s`, `stress_smc_fencei.s`).
-
----
-
-## 8. Waveform Tour (`tb/walkthrough.vcd`)
-
-Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_datapath.*`:
-
-- **4-core broadcast fetch (`358.44 – 358.69 µs`):** Watch `leader_q` drive `ic_addr` while `addr_match_q == 4'b1111` delivers each instruction to all 4 cores simultaneously.
-- **Cohort split & barrier merge (`360.59 – 362.14 µs`):** During `div_loop`, watch `cohort_mask_q` (display in hex) split `0xFFFF → 0xEEE1` (`360.59 µs`, Core 0 exits) → `0xCC21` (`361.54 µs`, Core 1 exits) → `0x8421` (`361.84 µs`, all 4 solo). At `362.09 µs`, `u_collective.coll_ready = 4'b1111` releases the barrier and `cohort_mask_q` snaps back to `0xFFFF` (`362.14 µs`).
-- **5-port SDRAM arbiter (`370.04 – 382.09 µs`):** Watch `arb_busy` and `arb_grant_q` round-robin across LSU ports `0..3` (and port `4` for I$ refills) as all 4 cores store to private banks `0..3`.
-- **Staggered halt & quiescence (`391.69 – 412.24 µs`):** `cores_halted` steps `4'b0110` (`391.69 µs`) → `4'b0111` (`396.54 µs`) → `4'b1111` (`412.19 µs`), immediately followed by `quiescent = 1` at `412.24 µs`.
+### Waveform Tour (`tb/walkthrough.vcd`)
+Inspect `chip_e2e_tb.dut.u_datapath.*`:
+- **Broadcast fetch (`358.44 – 358.69 µs`):** `addr_match_q == 4'b1111` delivers each instruction to all 4 cores simultaneously.
+- **Cohort split & merge (`360.59 – 362.14 µs`):** `cohort_mask_q` steps `0xFFFF → 0xEEE1 → 0xCC21 → 0x8421`, snapping back to `0xFFFF` at `362.14 µs` after `coll.barrier`.
+- **Staggered halt & quiescence (`391.69 – 412.24 µs`):** `cores_halted` steps `0110 → 0111 → 1111`, followed by `quiescent = 1` at `412.24 µs`.

@@ -5,118 +5,116 @@
 
 ---
 
-## 1. Purpose
+## 1. The Big Idea
 
-Provides single-instruction hardware barriers, integer & floating-point reductions, ballots, broadcasts, and byte shuffles/scatters across any participating subset of the 4 cores (`OP_COLL = 7'h5B`).
+`collective.sv` executes hardware barriers, integer & FP reductions, ballots, broadcasts, and byte shuffles/scatters across any participating subset of the 4 cores in a **single instruction** (`OP_COLL = 7'h5B`).
 
----
-
-## 2. Schematic
-
-```
-  From 4 Cores: inst_vld[3:0], is_coll[3:0], coll_op[0:3], coll_data[0:3], coll_meta[0:3]
-        │
-        ├──► COLL_CORE_ID fast path ──────────────────────────────► {30'd0, core_id} (1 cyc)
-        │
-        ├──► Stage 1 (Combinational, parallel with regfile rd2):
-        │      • Pre-flip operands -> coll_cmp_in[0..3] (int flip / fp_key)
-        │      • Parallel pairwise compares: coll_ge_01, coll_ge_23
-        │      • Group mask matching -> coll_group_rdy[3:0] -> lowest lead core wins
-        │      • NaN detection (nan_0..3) & identity fill (0 / -1 / -inf / +inf)
-        │                          │
-        │                    (posedge clk — Stage 1 -> Stage 2 Regs)
-        │                          ▼
-        │      coll_done_q, coll_mask_q, coll_op_q, coll_data_q[0..3],
-        │      coll_src_q[0..3], coll_cmp01_q, coll_cmp23_q, nan_any_q
-        │                          │
-        │         ┌────────────────┴──────────────────────┐
-        │         ▼ (Int / FMAX / FMIN / Shuffle)         ▼ (COLL_FADD only)
-        │   Stage 2 Shared ALU                      Shared fpu #(.ENABLE_MUL(0))
-        │   • Final compare (cmp01 >= cmp23)        FP_W01: r01 = d0 + d1  (2 cyc)
-        │   • Balanced 4-way ADD/XOR/OR/AND         FP_W23: r23 = d2 + d3  (2 cyc)
-        │   • BALLOT, ALLGATHER_B, BARRIER          FP_WFIN: fin = r01+r23 (2 cyc)
-        │   • Per-core SHUFFLE / SCATTER_B          FP_DONE -> coll_ready
-        │         │                                       │
-        └─────────┴───────────────────► coll_rdata[0:3], coll_ready[3:0]
-```
+To meet 40 MHz timing without a deep 2-level 32-bit comparator chain across all 4 cores in one cycle, it splits every collective into **2 pipeline stages**:
+- **Stage 1 (combinational, before barrier commit):** Each core locally pre-transforms its own `rs1` (`coll_cmp_in[c]`), runs two pairwise 32-bit compares (`0 vs 1` and `2 vs 3`) *in parallel* with barrier mask matching, and latches the pair winners + all 4 operands into `*_q` registers on the cycle the group matches.
+- **Stage 2 (combinational, 1 cycle later):** Runs only **one** final 32-bit compare (`coll_cmp01_q >= coll_cmp23_q`) or balanced 4-way ALU op, and asserts `coll_ready = coll_done_q`.
+- *(Exceptions: `COLL_CORE_ID` returns `{30'd0, core_id}` locally in 1 cycle; `COLL_FADD` runs a 6-cycle sequential FP tree on one shared add-only `fpu` after Stage 1, totaling 8 cycles.)*
 
 ---
 
-## 3. Group Matching & Supported Operations
+## 2. Parameters & Port Interface
 
-Each core encodes its metadata in `rs2[5:0]` (`coll_meta[c]`):
-- `coll_meta[c][3:0]`: 4-bit participating core mask (`4'b0000` is shorthand for `4'b1111`, all 4 cores).
-- `coll_meta[c][5:4]`: 2-bit source/root core index (for `SHUFFLE` and `SCATTER_B`).
+| Parameter | Default | Constraint |
+|---|---|---|
+| `NUM_CORES` | `4` | Fixed at `4` (`$fatal` check in `initial`) |
 
-**Barrier firing rule:** Core `i`'s group is ready (`coll_group_rdy[i] = 1`) iff core `i` is in its own mask (`coll_eff_mask[i][i] == 1`) and **every** core `k` in `coll_eff_mask[i]` is requesting (`coll_req[k] == 1`) with the **exact same mask** (`coll_eff_mask[k] == coll_eff_mask[i]`). When two disjoint subgroups (e.g., `{0,1}` and `{2,3}`) are ready simultaneously, the lowest-numbered core leads on cycle N and the second group fires immediately on cycle N+1 (as long as `fp_free == 1`).
-
-| Op | Code | Latency | Result |
-|---|---|---|---|
-| `COLL_CORE_ID` | `5'h08` | **1 cyc** | `{30'd0, core_id}` (local; no barrier wait) |
-| `COLL_BARRIER` | `5'h00` | **2 cyc** | `{28'd0, coll_mask_q}` |
-| `COLL_ADD` | `5'h01` | **2 cyc** | `(d0 + d1) + (d2 + d3)` (non-members filled with `0`) |
-| `COLL_MAX`/`MIN`/`MAXU`/`MINU` | `5'h02/03/0A/0B` | **2 cyc** | Signed or unsigned max/min over masked cores |
-| `COLL_XOR`/`OR`/`AND` | `5'h04/05/06` | **2 cyc** | Bitwise reduction (`AND` fills non-members with `0xFFFFFFFF`) |
-| `COLL_BALLOT` | `5'h09` | **2 cyc** | 4-bit mask where bit `c` = `(coll_data_q[c] != 0)` |
-| `COLL_ALLGATHER_B` | `5'h0C` | **2 cyc** | `{d3[7:0], d2[7:0], d1[7:0], d0[7:0]}` |
-| `COLL_SHUFFLE` | `5'h07` | **2 cyc** | Per-core: `coll_data_q[coll_src_q[c]]` |
-| `COLL_SCATTER_B` | `5'h0D` | **2 cyc** | Per-core: `{24'd0, coll_data_q[coll_src_q[c]][c*8 +: 8]}` |
-| `COLL_FMAX` / `COLL_FMIN` | `5'h12/13` | **2 cyc** | IEEE binary32 max/min (`nan_any_q` → `0x7FC00000`; non-members `±inf`) |
-| `COLL_FADD` | `5'h10` | **8 cyc** | Deterministic `(d0 + d1) + (d2 + d3)` via shared `fpu` |
+| Port | Dir | Width | Domain | Reset | Description |
+|---|---|---|---|---|---|
+| `clk`, `rst_n` | in | 1 each | `clk_cpu` | — | Core clock & synchronous active-low reset |
+| `inst_vld`, `is_coll` | in | 4 each | comb | — | Per-core `inst_vld_exec` and `OP_COLL` decode flag |
+| `coll_op`, `coll_data`, `coll_meta` | in | 4×5 / 4×32 / 4×6 | comb | — | Per-core opcode, `rd1`, and `rd2[5:0]` (`[3:0]` mask, `[5:4]` root) |
+| `coll_rdata`, `coll_ready` | out | 4×32 / 4 | comb/`clk_cpu` | `0` | Per-core result and 1-cycle retire handshake |
 
 ---
 
-## 4. Key Implementation Tricks
+## 3. Block-by-Block Annotated RTL Walkthrough (`src/collective.sv`)
 
-### 4.1 Unified Pre-Flipped Compare Tree (Stage 1 + Stage 2)
-
-To avoid a 2-level 32-bit comparator chain in one cycle, Stage 1 transforms each core's local operand so a **single unsigned `>=` tree** handles signed/unsigned max/min *and* `FMAX`/`FMIN`:
+### 3.1 Per-Core Pre-Flip & Parallel Pairwise Compares (Stage 1)
 
 ```systemverilog
-assign c_flip_mask    = {c_signed_cmp ^ c_min_cmp, {31{c_min_cmp}}};
-assign coll_cmp_in[c] = c_fp
-    ? ((coll_op[c] == `COLL_FMIN) ? ~fp_key(coll_data[c]) : fp_key(coll_data[c]))
-    : (coll_data[c] ^ c_flip_mask);
+  for (c = 0; c < NUM_CORES; c++) begin : gen_coll_meta
+    assign c_fp         = (coll_op[c] == `COLL_FMAX) || (coll_op[c] == `COLL_FMIN);
+    assign c_signed_cmp = (coll_op[c] == `COLL_MAX)  || (coll_op[c] == `COLL_MIN);
+    assign c_min_cmp    = (coll_op[c] == `COLL_MIN)  || (coll_op[c] == `COLL_MINU);
+    assign c_flip_mask  = {c_signed_cmp ^ c_min_cmp, {31{c_min_cmp}}};
+    assign coll_cmp_in[c] = c_fp ?
+        ((coll_op[c] == `COLL_FMIN) ? ~fp_key(coll_data[c]) : fp_key(coll_data[c])) :
+        (coll_data[c] ^ c_flip_mask);
 
-assign coll_ge_01 = (coll_cmp_in[0] >= coll_cmp_in[1]);
-assign coll_ge_23 = (coll_cmp_in[2] >= coll_cmp_in[3]);
+    assign coll_eff_mask[c] = (coll_meta[c][3:0] == 4'b0000) ? 4'b1111 : coll_meta[c][3:0];
+    assign coll_src_core[c] = coll_meta[c][5:4];
+    assign coll_req[c]      = inst_vld[c] && is_coll[c] && (coll_op[c] != `COLL_CORE_ID) && !coll_done_q[c];
+  end
+
+  assign coll_ge_01 = (coll_cmp_in[0] >= coll_cmp_in[1]);
+  assign coll_ge_23 = (coll_cmp_in[2] >= coll_cmp_in[3]);
 ```
+- **Why this is fast:** `coll_cmp_in[c]` depends *only* on local `coll_op[c]` and `coll_data[c]` — NOT on `rd2`/`coll_meta` or barrier matching! So `coll_ge_01` and `coll_ge_23` compute **in parallel** with `coll_group_rdy` instead of serially after it.
+- **Why `!coll_done_q[c]` is in `coll_req[c]`:** On the Stage-2 cycle when a core is retiring (`coll_done_q[c] == 1`), `inst_vld[c]` is still `1` — `!coll_done_q[c]` stops that core from immediately re-triggering Stage 1 for the same instruction!
 
-Because `coll_cmp_in[c]` depends only on local `coll_op[c]` and `coll_data[c]` (not on `rd2`/`coll_meta` or barrier matching), `coll_ge_01` and `coll_ge_23` compute **in parallel** with `coll_group_rdy`. Stage 2 only runs one final compare (`coll_cmp01_q >= coll_cmp23_q`) and un-flips the winner (`k_best ^ flip_mask` or `fp_unkey`).
-
-### 4.2 Deterministic `COLL_FADD` Tree
-
-Because floating-point addition is non-associative, `collective.sv` instantiates one add-only `fpu #(.ENABLE_MUL(0))` and always evaluates `(d0 + d1) + (d2 + d3)` in fixed order (`FP_W01 → FP_W23 → FP_WFIN → FP_DONE`). Regardless of which core arrives at the barrier first, every core receives the exact same bit pattern.
-
-### 4.3 Mismatched-Op Safety
+### 3.2 Group Mask Matching, Lead Priority & Mismatched-Op Ready Gate
 
 ```systemverilog
-if (coll_op[i] == `COLL_CORE_ID)    coll_ready[i] = 1'b1;
-else if (coll_op_q == `COLL_FADD)   coll_ready[i] = coll_done_q[i] && (fp_state_q == FP_DONE);
-else                                coll_ready[i] = coll_done_q[i];
+  for (int i = 0; i < NUM_CORES; i++) begin
+    if (coll_req[i] && coll_eff_mask[i][i]) begin
+      coll_group_rdy[i] = 1'b1;
+      for (int k = 0; k < NUM_CORES; k++) begin
+        if (coll_eff_mask[i][k] && (!coll_req[k] || (coll_eff_mask[k] != coll_eff_mask[i])))
+          coll_group_rdy[i] = 1'b0;
+      end
+    end else coll_group_rdy[i] = 1'b0;
+  end
 ```
-Gating `coll_ready` (and `SHUFFLE`/`SCATTER_B` output routing) on the **latched group op** `coll_op_q` ensures a buggy program where one core disagrees on the collective op still retires without deadlocking.
+- Core `i`'s group fires iff `i` is in its own mask (`coll_eff_mask[i][i]`) AND every member `k` in its mask is requesting with the **exact same mask**.
+- If two disjoint groups (e.g., `{0,1}` and `{2,3}`) are ready simultaneously, priority picks lowest core (`0 > 1 > 2 > 3`) when `fp_free == 1`, and the second group fires immediately on the next cycle.
+- **Deadlock immunity on mismatched ops:** `coll_ready[i]` checks the **latched group op `coll_op_q`** (`(coll_op_q == COLL_FADD) ? (coll_done_q[i] && fp_state_q == FP_DONE) : coll_done_q[i]`), so a buggy member whose local op disagrees with the lead core never deadlocks waiting for an FP FSM that never started.
+
+### 3.3 Stage-1 Latch & `COLL_FADD` Sequential FSM (`always_ff`)
+
+```systemverilog
+  assign fill_val = (coll_active_op == `COLL_AND) ? 32'hFFFFFFFF : fp_fill(coll_active_op);
+  assign sel_c0   = coll_active_mask[0] && (!coll_active_mask[1] || coll_ge_01);
+  assign sel_c2   = coll_active_mask[2] && (!coll_active_mask[3] || coll_ge_23);
+```
+- When `|coll_group_rdy && fp_free`:
+  - Latches `coll_done_q <= coll_active_mask`, `coll_mask_q <= coll_active_mask`, `coll_op_q <= coll_active_op`.
+  - Latches pair winners `coll_cmp01_q` / `coll_cmp23_q` (masking out non-members via `sel_c0` / `sel_c2`!).
+  - Fills non-member `coll_data_q[k]` slots with the op's identity (`0xFFFF_FFFF` for `AND`, `-inf` for `FMAX`, `+inf` for `FMIN`, `0` for `ADD`/`XOR`/`OR`/`FADD`/`BALLOT`).
+  - Sets `fp_state_q <= (coll_active_op == COLL_FADD) ? FP_W01 : FP_IDLE`.
+- While `fp_busy` (`FP_W01 → FP_W23 → FP_WFIN → FP_DONE`), Stage-1 registers are held steady while one shared `fpu #(.ENABLE_MUL(0))` executes `(d0 + d1)`, then `(d2 + d3)`, then `(r01 + r23)` in **fixed deterministic order** (2 cycles each + 1 Stage-1 + 1 `FP_DONE` = **8 cycles total**).
+
+### 3.4 Stage-2 Shared ALU & Per-Core Output Routing (`always_comb`)
+
+```systemverilog
+  ge_final = (coll_cmp01_q >= coll_cmp23_q);
+  sel_01   = (|coll_mask_q[1:0]) && (!(|coll_mask_q[3:2]) || ge_final);
+  k_best   = sel_01 ? coll_cmp01_q : coll_cmp23_q;
+```
+- Evaluates the single final compare (`k_best ^ flip_mask`, or `nan_any_q ? FP_CANON_NAN : fp_unkey(...)` for `FMAX`/`FMIN`) or balanced 4-way `ADD`/`XOR`/`OR`/`AND`/`BALLOT`/`ALLGATHER_B`.
+- Per-core output mux routes `COLL_CORE_ID` (`{30'd0, i[1:0]}`), `COLL_SHUFFLE` (`coll_data_q[coll_src_q[i]]`), and `COLL_SCATTER_B` (`{24'd0, coll_data_q[coll_src_q[i]][i*8 +: 8]}`), falling back to `coll_shared_res` if a member's local op mismatched `coll_op_q`.
 
 ---
 
-## 5. Verification
+## 4. Deep Worked Example: Signed `COLL_MIN` on `(-5, +3, -10, +1)`
 
-- **`tb/collective_tb.sv`** exercises all 17 ops and edge cases:
-  - `CORE_ID` single-core & all-4.
-  - All-4 `ADD`, `MAX`, `MIN`, `MAXU`, `MINU`, `BARRIER`, `BALLOT`, `ALLGATHER_B`, `SHUFFLE`, `SCATTER_B`.
-  - Partial masks (`1010`, `0001`, `0101`, `0110`, `0011`) proving non-members never leak into `MAX` (negative operands), `AND` (`0xFFFFFFFF` fill), `FMIN` (NaN on non-member ignored), or `FADD` (`+inf` on non-member ignored).
-  - Two disjoint groups firing concurrently (`{0,1} ADD` + `{2,3} XOR`, and `{0,1} FADD` + `{2,3} ADD`).
-  - Staggered barrier arrival, mask mismatch isolation, and `is_coll` without `inst_vld` ignored.
-  - **Non-associative `COLL_FADD` determinism regression:** inputs `(1e7, -1e7, 1.0, 1.0)` must produce `2.0` (`(1e7 - 1e7) + (1 + 1)`) identically whether all 4 arrive together, Core 3 arrives first, or Cores 1–2 arrive first.
-- **`tb/datapath_tb.sv` & `tb/chip_e2e_tb.sv`:** Full-cluster execution of integer and FP collectives across real cores and cohort lockstep.
+- `c_signed_cmp = 1, c_min_cmp = 1` → `flip_mask = 32'h7FFF_FFFF` (flips bits `[30:0]` while keeping sign bit `[31]`, mapping `-2^31 → 0xFFFF_FFFF` and `+2^31-1 → 0x0000_0000`).
+- **Stage 1 pre-flip:** `-5 (0xFFFF_FFFB) → 0x8000_0004`; `+3 → 0x7FFF_FFFC`; `-10 (0xFFFF_FFF6) → 0x8000_0009` *(largest unsigned!)*; `+1 → 0x7FFF_FFFE`.
+- **Stage 1 compares:** `coll_ge_01 = 1` → `coll_cmp01_q <= 0x8000_0004` (`-5`); `coll_ge_23 = 1` → `coll_cmp23_q <= 0x8000_0009` (`-10`).
+- **Stage 2:** `ge_final = (0x8000_0004 >= 0x8000_0009) = 0` → `k_best = 0x8000_0009` → un-flip `0x8000_0009 ^ 0x7FFF_FFFF = 0xFFFF_FFF6 = -10`!
 
 ---
 
-## 6. Waveform Tour (`tb/walkthrough.vcd`)
+## 5. Verification & Waveform Tour
 
-Generate the shared E2E waveform via [walkthrough.md](walkthrough.md#1-generate-the-shared-e2e-waveform-tbwalkthroughvcd) and inspect `chip_e2e_tb.dut.u_datapath.u_collective.*` (plus `u_collective.u_coll_fpu.*`):
+- **`tb/collective_tb.sv`**: All 17 ops, partial masks (`1010`, `0001`, `0101`, `0110`, `0011`), concurrent disjoint groups, staggered arrival, mask mismatch isolation, `inst_vld = 0` suppression, and non-associative `COLL_FADD` determinism `(1e7, -1e7, 1.0, 1.0) == 2.0`.
+- **`formal/collective.sby`**: Unbounded proof of group-match safety, non-member isolation, and deadlock freedom.
 
-- **Non-blocking `coll.core_id` (`358.44 µs`):** Completes immediately (`coll_ready = 4'b1111`), loading `0, 1, 2, 3` into `x1`.
-- **Staggered `coll.barrier` (`360.59 – 362.09 µs`):** Cores 0, 1, 2, 3 arrive on different cycles after `div_loop`; `coll_ready = 4'b1111` fires at `362.09 µs` once the 4th core arrives, writing `0xF` to `x7` and re-merging `cohort_mask_q` to `0xFFFF`.
-- **Integer reduction & ring shuffle (`366.59`, `367.54 µs`):** `coll.add` (`366.59 µs`) sums `0+1+2+3 = 6` (`x21`); `coll.shuffle` (`367.54 µs`) rotates `x3` around the 4-core ring (`x23 = 0x1111, 0x1212, 0x1313, 0x1010`).
-- **Deterministic `coll.fadd` tree (`369.34 – 369.99 µs`):** Watch `u_coll_fpu` step through the fixed `(c0 + c1) + (c2 + c3)` reduction on `(1e7, -1e7, 1.0, 1.0)`, releasing all 4 cores at `369.99 µs` with exact `2.0f` (`x26 = 0x4000_0000`).
+### Waveform Tour (`tb/walkthrough.vcd`)
+Inspect `chip_e2e_tb.dut.u_datapath.u_collective.*` (plus `u_coll_fpu.*`):
+- **`coll.core_id` (`358.44 µs`):** Immediate `coll_ready = 4'b1111`.
+- **Staggered `coll.barrier` (`360.59 – 362.09 µs`):** Fires at `362.09 µs`, re-merging `cohort_mask_q` to `0xFFFF`.
+- **`coll.add` (`366.59 µs`), `coll.shuffle` (`367.54 µs`), `coll.fadd` (`369.34 – 369.99 µs`):** Fixed `(c0+c1)+(c2+c3)` returns exact `2.0f` (`0x4000_0000`).

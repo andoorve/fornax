@@ -148,6 +148,14 @@ set_load $cap_load [all_outputs]
 puts "\[INFO] Setting clock uncertainty to: $::env(CLOCK_UNCERTAINTY_CONSTRAINT)"
 set_clock_uncertainty $::env(CLOCK_UNCERTAINTY_CONSTRAINT) [all_clocks]
 
+# Extra hold margin on 3.3V gf180mcu_ocd_ip_sram macros (liberty uses 5V timing)
+set sram_clk_pins [get_pins -quiet *u_prim/CLK]
+if { [llength $sram_clk_pins] > 0 } {
+    puts "\[INFO] Setting 1.5 ns hold uncertainty on [llength $sram_clk_pins] SRAM CLK pins..."
+    set_clock_uncertainty -setup $::env(CLOCK_UNCERTAINTY_CONSTRAINT) $sram_clk_pins
+    set_clock_uncertainty -hold 1.5 $sram_clk_pins
+}
+
 puts "\[INFO] Setting clock transition to: $::env(CLOCK_TRANSITION_CONSTRAINT)"
 set_clock_transition $::env(CLOCK_TRANSITION_CONSTRAINT) [all_clocks]
 

@@ -58,7 +58,7 @@ make gls-sdf
 ```
 
 > [!NOTE]
-> Gate-level simulation requires a completed LibreLane run under `librelane/runs/<timestamp>/` (or `GLS_NL=final/nl/chip_top.nl.v`).
+> Gate-level simulation requires a completed LibreLane run; `GLS_NL` and `GLS_SDF` default to `final/` (override with `GLS_NL=<path>` / `GLS_SDF=<path>` for a specific `librelane/runs/<timestamp>/` run).
 >
 > Simulations default to the Apache-2.0 behavioral SDR SDRAM model (`tb/sdram_model.sv`). To simulate against an unpatched Winbond `W9825G6KH.v` + `Config-AC.v` vendor model, place both files in `tb/` (gitignored) and pass `SDRAM_MODEL=tb/W9825G6KH.v` to `make test`, `make e2e`, `make e2e-stress`, `make gls`, or `make gls-sdf`.
 

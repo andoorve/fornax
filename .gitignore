@@ -16,3 +16,4 @@ tb/W9825G6KH.v
 tb/Config-AC.v
 formal/*/
 *_PLAN.md
+scripts/surfer_fornax/target/

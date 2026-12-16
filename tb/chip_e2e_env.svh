@@ -374,7 +374,7 @@
   logic        have_diff;
   logic [31:0] exp_fpu [0:3];
   integer sdram_terr;
-  string  vcd_file, mem_prefix, hex_tmp;
+  string  vcd_file, mem_prefix, hex_tmp, data_file;
   string  hex_list [0:3];
   logic   vcd_en = 1'b0;
   logic   custom_prog = 1'b0;
@@ -428,6 +428,44 @@
       start_read(pw[31:0] - 32'd1, 32'd1);
       rd_reg(REG_DATA, rw);
       chk($sformatf("RUN %0d: prog[last] SPI readback", rnum), rw, prog[pw - 1]);
+    end
+  endtask
+
+  task automatic load_and_stream_data(input string fname);
+    integer dw, per_bank, bk, k, p_polls;
+    logic [31:0] sr;
+    begin
+      for (k = 0; k < MAX_PROG; k++) prog[k] = 32'hx;
+      $readmemh(fname, prog);
+      dw = 0;
+      begin : cnt_d
+        for (k = 0; k < MAX_PROG; k++) begin
+          if (^prog[k] === 1'bx) begin
+            dw = k;
+            disable cnt_d;
+          end
+        end
+        dw = MAX_PROG;
+      end
+      if (dw == 0 || (dw & 3) != 0)
+        $fatal(1, "e2e: +DATA %s must have non-zero multiple of 4 words (got %0d)", fname, dw);
+      per_bank = dw >> 2;
+      $display("--- Prepopulating %s (%0d words, %0d/bank @ word 0x400) via SPI CMD_WRITE ---",
+               fname, dw, per_bank);
+      for (bk = 0; bk < 4; bk++) begin
+        wr_reg(REG_ARG0, (bk << 19) | 32'h400);
+        wr_reg(REG_ARG1, per_bank[31:0]);
+        wr_reg(REG_CMD,  32'h02);
+        for (k = 0; k < per_bank; k++) wr_reg(REG_DATA, prog[bk * per_bank + k]);
+        p_polls = 0;
+        sr = 32'h1;
+        while (sr[0] !== 1'b0 && p_polls < 100) begin
+          rd_reg(REG_STATUS, sr);
+          p_polls = p_polls + 1;
+        end
+        chk($sformatf("DATA bank %0d: SPI WRITE idle + ERR == 0", bk),
+            {23'b0, sr[15:8], sr[0]}, 32'd0);
+      end
     end
   endtask
 
@@ -525,6 +563,9 @@
     chk("NET bringup: NETCTL == 1", rval, 32'h0000_0001);
 
     if (custom_prog) begin
+      if ($value$plusargs("DATA=%s", data_file))
+        load_and_stream_data(data_file);
+
       // Multi-program host session (NO chip reset between programs!):
       // For each program: SPI CMD_WRITE code -> SPI CMD_READ verify -> CMD_RUN ->
       // STATUS.DONE -> CMD_HALT -> host SPI CMD_READ back of SDRAM output + diff.

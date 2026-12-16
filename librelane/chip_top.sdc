@@ -36,8 +36,11 @@ set main_clocks [all_clocks]
 
 set mb_sclk_pin [get_pins -quiet {inputs[0].pad/Y}]
 if { [llength $mb_sclk_pin] > 0 } {
-    puts "\[INFO] Creating asynchronous clock mb_sclk on [get_full_name $mb_sclk_pin]…"
-    create_clock -name mb_sclk -period $::env(CLOCK_PERIOD) $mb_sclk_pin
+    # Host SPI is an async external boot/control link; +3ns (28ns = 35.7MHz @ 25ns clk)
+    # gives +1.5ns half-cycle margin on negedge->bidir_PAD[46] (miso_oe) across PnR jitter.
+    set mb_sclk_period [expr {$::env(CLOCK_PERIOD) + 3.0}]
+    puts "\[INFO] Creating asynchronous clock mb_sclk (period $mb_sclk_period) on [get_full_name $mb_sclk_pin]…"
+    create_clock -name mb_sclk -period $mb_sclk_period $mb_sclk_pin
     # Bound CDC bus & sync datapath delay without masking skew under set_clock_groups;
     # hold across asynchronous clocks is meaningless.
     set_max_delay -ignore_clock_latency $::env(CLOCK_PERIOD) -from $main_clocks -to [get_clocks mb_sclk]
